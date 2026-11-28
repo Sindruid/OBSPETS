@@ -176,6 +176,14 @@ const state = {
 		moods_server_on: true,
 		automod_on: true, automod: ['bots', 'scams', 'slurs'], ai_gap: 5, react_on: true, daily_cap: 2000,
 		mood_note: 'AI chat reactions active',
+		// the account's credit: CREDIT=ok (default), low, out or unknown (a site that doesn't say)
+		...({
+			ok: { credit_micro: 250000, credit_state: 'ok', reactions_left: 1366 },
+			low: { credit_micro: 18300, credit_state: 'low', reactions_left: 100 },
+			out: { credit_micro: 0, credit_state: 'out', reactions_left: 0 },
+			unknown: { credit_micro: -1, credit_state: '', reactions_left: 0 },
+		})[process.env.CREDIT || 'ok'],
+		credit_page: 'https://sindruid.com/streamtools/obspets#credit',
 		reward_title: 'Pet Blob',
 		reward: 'there',
 		reward_msg: 'Reward active on Twitch',

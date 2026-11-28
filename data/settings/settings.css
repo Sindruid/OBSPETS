@@ -350,6 +350,7 @@ input[type=range]::-moz-range-thumb {
 }
 .nav-dot { width: 7px; height: 7px; background: var(--ok); }
 .nav-dot.warn { background: var(--warn); }
+.nav-dot.err { background: var(--danger); }
 
 /* ---- quick test pad ---- */
 .test-pad {

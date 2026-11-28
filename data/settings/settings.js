@@ -595,6 +595,17 @@ function syncPolling() {
 		clearInterval(S.pollTimer);
 		S.pollTimer = null;
 	}
+	// Out of credit: ask again every 20 s (each ask also makes OBS check sindruid.com soon:
+	// Hub::settings_seen), so the banner goes away by itself once credit is added.
+	const out = S.data?.account?.credit_state === 'out';
+	if (out && !S.creditTimer) {
+		S.creditTimer = setInterval(() => {
+			if (!document.hidden) refreshState({ preserveFocus: true }).catch(() => {});
+		}, 20000);
+	} else if (!out && S.creditTimer) {
+		clearInterval(S.creditTimer);
+		S.creditTimer = null;
+	}
 }
 
 function patchSource(srcName, patch, { immediate = false, refreshAfter = false } = {}) {
@@ -1101,6 +1112,25 @@ function renderBanners() {
 		));
 	}
 
+	// Credit pays for reactions to chat and Auto mod: say so before it runs out, and when it has
+	// (on every page, since it stops them on every pet). sindruid.com decides what "low" is.
+	const credit = acct.signed_in && !acct.linking && acct.react_on !== false ? acct.credit_state : '';
+	if (credit === 'out' || credit === 'low') {
+		const out = credit === 'out';
+		wrap.append(h('div', { class: 'banner ' + (out ? 'err' : 'warn') },
+			h('div', { class: 'banner-body' },
+				h('div', { class: 'banner-title', text: out ? 'Out of credit: no reactions to chat or Auto mod' : 'Credit is running low' }),
+				h('div', {
+					class: 'banner-sub',
+					text: out
+						? 'Your pets don’t react to chat, and Auto mod doesn’t delete spam. Alerts, channel points and everything else still work. Add credit and they start again within a minute or so, by themselves.'
+						: `About ${Number(acct.reactions_left || 0).toLocaleString()} reactions to chat left (${creditText(acct.credit_micro)}). When it runs out, reactions to chat and Auto mod stop.`,
+				}),
+			),
+			h('div', { class: 'banner-actions' }, addCreditLink(acct, 'primary small')),
+		));
+	}
+
 	if (cur?.kind === 'pet' && !cur.meta?.pack_ok) {
 		wrap.append(h('div', { class: 'banner err' },
 			h('div', { class: 'banner-body' },
@@ -1258,10 +1288,13 @@ function renderPetRail(src) {
 	const nav = h('nav', { class: 'rail-nav' }, ...PET_SECTIONS.map((sec) => {
 		let right = null;
 		if (sec.id === 'pets') right = h('span', { class: 'nav-badge', text: String(nPets) });
+		// out of credit (or low): both stop with it
+		const credit = acct.signed_in && acct.react_on !== false && (acct.credit_state === 'out' || acct.credit_state === 'low') ? acct.credit_state : '';
 		if (sec.id === 'automod' && acct.signed_in) {
 			if (/auto mod/i.test(acct.twitch_missing + acct.kick_missing)) right = h('span', { class: 'nav-dot warn' });
-			else if (automodRunning(src)) right = h('span', { class: 'nav-dot' });
+			else if (automodRunning(src)) right = h('span', { class: 'nav-dot' + (credit === 'out' ? ' err' : credit ? ' warn' : ''), title: credit === 'out' ? 'Out of credit' : credit ? 'Credit is running low' : '' });
 		}
+		if (sec.id === 'reactions' && credit) right = h('span', { class: 'nav-dot ' + (credit === 'out' ? 'err' : 'warn'), title: credit === 'out' ? 'Out of credit' : 'Credit is running low' });
 		if (sec.id === 'account') {
 			if (acct.twitch_missing || acct.kick_missing) right = h('span', { class: 'nav-dot warn' });
 			else if (acct.signed_in) right = h('span', { class: 'nav-dot' });
@@ -1914,14 +1947,14 @@ function buildPetReactionsSection(src) {
 					),
 				), 'stack',
 			),
-			h('div', { class: 'info-box inline' },
-				h('span', { class: 'grow', text: 'Usage and credit are on sindruid.com.' }),
-				h('button', {
+			(() => {   // the account's credit, and the chat tester
+				const box = creditInfoBox(acct);
+				box.insertBefore(h('button', {
 					type: 'button', class: 'small ghost', text: 'Test chat',
 					onclick: () => { S.section = 'try'; renderPetRail(src); renderPetContent(src); },
-				}),
-				S.data.backend ? h('a', { class: 'btn small', href: S.data.backend + '/streamtools/obspets', target: '_blank', rel: 'noopener', text: 'sindruid.com ↗' }) : null,
-			),
+				}), box.children[1] || null);
+				return box;
+			})(),
 		),
 	);
 
@@ -1953,6 +1986,26 @@ function gapText(g) {   // 5 -> "5 s", 90 -> "1½ min", 75 -> "1 min 15 s"
 	const m = Math.floor(g / 60), s = g % 60;
 	return s === 30 ? `${m}½ min` : `${m} min` + (s ? ` ${s} s` : '');
 }
+// The account's credit (from sindruid.com, through Hub::status): "$0.25", and a line for the cards.
+function creditText(micro) {
+	const d = Math.max(0, Number(micro) || 0) / 1e6;
+	return '$' + d.toFixed(d > 0 && d < 0.01 ? 4 : 2);
+}
+function addCreditLink(acct, cls = 'btn small') {
+	const url = acct.credit_page || (S.data.backend ? S.data.backend + '/streamtools/obspets#credit' : '');
+	return url ? h('a', { class: cls.includes('btn') ? cls : 'btn ' + cls, href: url, target: '_blank', rel: 'noopener', text: 'Add credit ↗' }) : null;
+}
+// One line in an info box: what's left and how far it goes, or where to see it (before the site says).
+function creditInfoBox(acct) {
+	const st = acct.credit_state;
+	const text = !st ? 'Credit and usage are on sindruid.com.'
+		: st === 'out' ? 'Credit: used up. Reactions to chat and Auto mod are paused until you add some.'
+		: `Credit: ${creditText(acct.credit_micro)}, about ${Number(acct.reactions_left || 0).toLocaleString()} reactions to chat${st === 'low' ? '. Running low.' : '.'}`;
+	return h('div', { class: 'info-box inline' + (st === 'out' ? ' err' : st === 'low' ? ' warn' : '') },
+		h('span', { class: 'grow', text }),
+		st ? addCreditLink(acct) : (S.data.backend ? h('a', { class: 'btn small', href: S.data.backend + '/streamtools/obspets', target: '_blank', rel: 'noopener', text: 'sindruid.com ↗' }) : null),
+	);
+}
 function buildAccountChatCard(acct) {
 	const cur = { on: acct.react_on !== false, gap: Number(acct.ai_gap) || 5, daily_cap: Number(acct.daily_cap) || 0 };
 	const stops = GAPS.includes(cur.gap) ? GAPS : GAPS.concat(cur.gap).sort((a, b) => a - b);
@@ -1981,10 +2034,7 @@ function buildAccountChatCard(acct) {
 				onChange: (i, imm) => { if (imm) save({ gap: stops[i] }, false); },
 			}),
 			makeRow('Reactions a day, at most', 'Also caps how much credit a day can use. 0 stops them.', cap),
-			h('div', { class: 'info-box inline' },
-				h('span', { class: 'grow', text: 'Credit, usage and how long your credit lasts are on sindruid.com.' }),
-				S.data.backend ? h('a', { class: 'btn small', href: S.data.backend + '/streamtools/obspets', target: '_blank', rel: 'noopener', text: 'sindruid.com ↗' }) : null,
-			),
+			creditInfoBox(acct),
 		),
 	);
 }

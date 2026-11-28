@@ -1462,6 +1462,12 @@ static std::string account_text(const HubStatus &st, const std::string &pet)
 			    : "Reacting to your subs, gifts, Kicks, hosts, channel points and chat.";
 		if (!st.moods_server_on)
 			s += "\nChat reactions are turned off in the OBSPETS settings (Reactions & AI).";
+		std::string cs = st.credit_state();
+		if (cs == "out")
+			s += "\nOut of credit: it doesn't react to chat, and Auto mod doesn't delete spam. Add credit on sindruid.com/streamtools/obspets and they start again by themselves.";
+		else if (cs == "low")
+			s += "\nCredit is running low: about " + std::to_string(st.reactions_left()) +
+			     " reactions to chat left. Add some on sindruid.com/streamtools/obspets.";
 		if (!st.mood_note.empty())
 			s += "\n" + st.mood_note;
 	} else if (st.signed_in) {

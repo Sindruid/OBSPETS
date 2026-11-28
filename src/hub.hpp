@@ -88,6 +88,21 @@ struct HubStatus {
 	// and its daily limit on reactions
 	bool react_on = true;
 	int daily_cap = 0;
+	// the account's credit, as sindruid.com last said (its config, and each reaction's answer), in
+	// millionths of a dollar: -1 = not known yet (signed out, or a site that doesn't say). Reactions
+	// to chat and Auto mod stop when it's out.
+	long long credit_micro = -1, credit_low_micro = 0, avg_charge_micro = 0;
+	std::string credit_page;   // where to add credit
+	bool settings_open = false;   // OBSPETS Settings is open (it asked for the state lately)
+	std::string settings_saw;     // the credit state it was last given (see credit_state())
+	int pets = 0;                 // Pet sources there are (in any scene)
+	// "" (not known), "ok", "low" (fewer than ~250 reactions left: the site's line) or "out"
+	const char *credit_state() const { return credit_state_of(credit_micro, credit_low_micro); }
+	static const char *credit_state_of(long long micro, long long low)
+	{
+		return micro < 0 ? "" : micro == 0 ? "out" : micro < low ? "low" : "ok";
+	}
+	long long reactions_left() const { return avg_charge_micro > 0 && credit_micro > 0 ? credit_micro / avg_charge_micro : 0; }
 };
 
 class Hub {
@@ -101,6 +116,9 @@ public:
 	void set_profile(PetClient *p, const MoodProfile &m);
 
 	HubStatus status();
+	// The settings page is open (it asked for the state): while it is, an account that's out of
+	// credit has its config read every minute, so adding credit shows up there soon.
+	void settings_seen();
 	std::string api_token();   // this OBS's Stream Tools token ("" = signed out)
 	void sign_in(const std::string &platform);   // "twitch" or "kick": signs in, or adds it to the account
 	void sign_out();
@@ -212,6 +230,12 @@ private:
 	double cfg_gap_ = 5, cfg_at_ = -1e9;
 	bool cfg_react_on_ = true;
 	int cfg_daily_cap_ = 0;
+	// the account's credit (see HubStatus). set_credit (with m_ held) says if its state changed
+	long long credit_micro_ = -1, credit_low_micro_ = 0, avg_charge_micro_ = 0;
+	std::string credit_page_;
+	bool set_credit(long long micro);
+	double settings_seen_at_ = -1e9;   // when the settings page last asked for the state
+	long long settings_saw_micro_ = -1;  // the credit it was given then
 	// moods
 	std::deque<Line> lines_;
 	double last_ask_ = -1e9, paused_until_ = 0, last_react_at_ = -1e9, prev_react_at_ = -1e9;

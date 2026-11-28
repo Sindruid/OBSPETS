@@ -22,6 +22,8 @@ static const char *KICK_API = "https://api.kick.com/public/v1";
 static const char *KICK_PUSHER_KEY = "34bf7a0ff419a2a775b9";
 static const char *KICK_PUSHER_CLUSTER = "us2";
 static const double CONFIG_EVERY = 300;   // s between fetching the page's settings
+static const double CREDIT_OUT_EVERY = 60;   // ... while out of credit with the settings page open
+static const double SETTINGS_OPEN_FOR = 120;  // s the settings page counts as open after it last asked
 
 static double wall() { return (double)time(nullptr); }
 
@@ -104,6 +106,17 @@ void Hub::stop()
 	for (auto *t : {&worker_, &mood_, &twitch_, &kick_})
 		if (t->joinable())
 			t->join();
+	// The character editor closes with OBS: tell the website, so its "Edit characters" says OBS isn't
+	// running instead of linking to a port nothing answers on (for up to 12 minutes). After the
+	// threads, so a check-in in flight can't report the port again after this. At most ~1 s.
+	std::string tok;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		if (acct_.valid())
+			tok = acct_.api_token;
+	}
+	if (!tok.empty() && chat_server::port() > 0)
+		net_last_word(backend() + "/streamtools/api/pet/editor/closed", {"Authorization: Bearer " + tok}, 1000);
 	net_shutdown();
 }
 
@@ -168,6 +181,13 @@ HubStatus Hub::status()
 	s.ai_gap = cfg_gap_;
 	s.react_on = cfg_react_on_;
 	s.daily_cap = cfg_daily_cap_;
+	s.credit_micro = acct_.valid() ? credit_micro_ : -1;
+	s.credit_low_micro = credit_low_micro_;
+	s.avg_charge_micro = avg_charge_micro_;
+	s.credit_page = credit_page_;
+	s.settings_open = now_s() - settings_seen_at_ < SETTINGS_OPEN_FOR;
+	s.settings_saw = HubStatus::credit_state_of(acct_.valid() ? settings_saw_micro_ : -1, credit_low_micro_);
+	s.pets = (int)pets_.size();
 	s.mood_note = mood_note_;
 	s.reward_title = reward_title_;
 	s.reward = rewards_["twitch"].r;
@@ -432,6 +452,7 @@ void Hub::signed_out(const std::string &why)
 		message_ = why;
 		rewards_.clear();
 		reward_title_.clear();
+		credit_micro_ = -1;   // (another account's, next time)
 	}
 	twitch_gen_++;
 	kick_gen_++;
@@ -566,12 +587,25 @@ std::string Hub::api_token()
 	return acct_.api_token;
 }
 
+// The account's credit, as the site just said (m_ held). -> its state ("ok", "low", "out") changed,
+// so whatever shows it should update (a reaction's answer only notifies then, not every time).
+bool Hub::set_credit(long long micro)
+{
+	auto state = [this] { return credit_micro_ < 0 ? 0 : credit_micro_ == 0 ? 1 : credit_micro_ < credit_low_micro_ ? 2 : 3; };
+	int before = state();
+	credit_micro_ = std::max(0LL, micro);
+	return state() != before;
+}
+
 void Hub::fetch_config()
 {
 	std::string tok;
 	{
 		std::lock_guard<std::mutex> g(m_);
-		if (!acct_.valid() || now_s() - cfg_at_ < CONFIG_EVERY)
+		// out of credit with the settings page open (someone may be adding credit): look every minute.
+		// Otherwise every 5 minutes, like the mood pause, so an idle OBS out of credit costs no more.
+		bool fast = credit_micro_ == 0 && now_s() - settings_seen_at_ < SETTINGS_OPEN_FOR;
+		if (!acct_.valid() || now_s() - cfg_at_ < (fast ? CREDIT_OUT_EVERY : CONFIG_EVERY))
 			return;
 		cfg_at_ = now_s();
 		tok = acct_.api_token;
@@ -590,8 +624,20 @@ void Hub::fetch_config()
 	if (!r.ok() || !d)
 		return;
 	std::vector<std::string> gone;
+	// what the config changes that's shown (properties, settings page): only a change notifies, so a
+	// look that changed nothing doesn't rebuild an open properties window
+	auto shown = [this] {
+		std::string s = std::to_string(cfg_moods_on_) + std::to_string(cfg_allow_delete_) + std::to_string((int)cfg_gap_) + "|" + std::to_string(cfg_react_on_) +
+				std::to_string(cfg_daily_cap_) + "|" + mood_note_ + "|" + std::to_string(credit_micro_ < 0 ? -1 : credit_micro_ == 0 ? 0 : credit_micro_ < credit_low_micro_ ? 1 : 2);
+		for (auto &a : cfg_automod_)
+			s += "|" + a;
+		return s;
+	};
+	std::string before;
+	bool changed;
 	{
 		std::lock_guard<std::mutex> g(m_);
+		before = shown();
 		cfg_moods_on_ = obs_data_get_bool(d.get(), "moods_on");
 		cfg_allow_delete_ = obs_data_get_bool(d.get(), "allow_delete");
 		cfg_gap_ = std::max(3.0, (double)obs_data_get_int(d.get(), "min_gap_s"));
@@ -602,6 +648,18 @@ void Hub::fetch_config()
 			cfg_automod_ = am;
 		if (cfg_moods_on_ && mood_note_.find("turned off") != std::string::npos)
 			mood_note_.clear();
+		// the credit (sites before 0.9's don't say: then it stays unknown)
+		if (obs_data_has_user_value(d.get(), "credit_micro")) {
+			credit_low_micro_ = obs_data_get_int(d.get(), "credit_low_micro");
+			avg_charge_micro_ = obs_data_get_int(d.get(), "avg_charge_micro");
+			std::string pg = str(d.get(), "credit_page");
+			if (!pg.empty())
+				credit_page_ = pg;
+			bool was_out = credit_micro_ == 0;
+			set_credit(obs_data_get_int(d.get(), "credit_micro"));
+			if (was_out && credit_micro_ > 0)
+				paused_until_ = 0;   // credit was added: ask about chat again now, not in 5 minutes
+		}
 		// a platform disconnected on the website (or swapped for another account): stop using it here
 		Data pl(obs_data_get_obj(d.get(), "platforms"));
 		for (const char *pf : {"twitch", "kick"}) {
@@ -609,10 +667,22 @@ void Hub::fetch_config()
 			if (pl && plat(pf).on() && (!one || str(one.get(), "user_id") != plat(pf).user_id))
 				gone.push_back(pf);
 		}
+		changed = shown() != before;
 	}
 	for (auto &pf : gone)
 		drop(pf, pname(pf) + " was disconnected from your Stream Tools account on sindruid.com, so this OBS stopped using it.");
-	notify();
+	if (changed)   // (drop() notifies by itself)
+		notify();
+}
+
+void Hub::settings_seen()
+{
+	std::lock_guard<std::mutex> g(m_);
+	settings_seen_at_ = now_s();
+	settings_saw_micro_ = credit_micro_;
+	// out of credit: the streamer may be back from adding some, so look now (at most every 15 s)
+	if (credit_micro_ == 0 && now_s() - cfg_at_ > 15)
+		cfg_at_ = -1e9;
 }
 
 // Access tokens last a few hours. The Worker holds the apps' secrets, so refreshing goes through it.
@@ -1092,7 +1162,17 @@ ChatTry Hub::try_chat(PetClient *pet, const std::string &user, const std::string
 		std::string err = d ? str(d.get(), "error") : "", msg = d ? str(d.get(), "message") : "";
 		if (!r.status)
 			out.error = "Can't reach sindruid.com right now. Check your connection and try again.";
-		else if (err == "paused" && !msg.empty())
+		else if (err == "paused" && str(d.get(), "reason") == "credit") {
+			out.error = "Your credit is used up, so the AI can't look at chat. Add credit on sindruid.com/streamtools/obspets, then try again.";
+			bool changed;
+			{
+				std::lock_guard<std::mutex> g(m_);
+				changed = set_credit(0);
+				cfg_at_ = -1e9;
+			}
+			if (changed)
+				notify();
+		} else if (err == "paused" && !msg.empty())
 			out.error = "Chat reactions are paused: " + msg;
 		else if (err == "too_soon")
 			out.error = "Chat was just checked. Try again in a couple of seconds.";
@@ -1362,7 +1442,21 @@ void Hub::mood_tick()
 	if (!r.ok()) {
 		std::string note;
 		double pause = 30;
-		if (err == "paused") {
+		if (err == "paused" && d && str(d.get(), "reason") == "credit") {
+			// out of credit: the status says so (credit_state), with where to add some. The config is
+			// then read every minute, and credit coming back ends the pause at once.
+			pause = 300;
+			bool changed;
+			{
+				std::lock_guard<std::mutex> g(m_);
+				changed = set_credit(0);
+				cfg_at_ = -1e9;
+			}
+			if (changed) {
+				warn("out of credit: no reactions to chat (or Auto mod) until some is added on sindruid.com/streamtools/obspets");
+				notify();
+			}
+		} else if (err == "paused") {
 			note = "Reactions to chat are paused: " + (d ? str(d.get(), "message") : "");
 			pause = 300;
 			std::lock_guard<std::mutex> g(m_);
@@ -1388,6 +1482,9 @@ void Hub::mood_tick()
 		std::lock_guard<std::mutex> g(m_);
 		had = !mood_note_.empty();
 		mood_note_.clear();
+		// what's left after this one (0.9+ sites say): running low shows up without waiting for the config
+		if (d && obs_data_has_user_value(d.get(), "credit_micro") && set_credit(obs_data_get_int(d.get(), "credit_micro")))
+			had = true;
 	}
 	if (had)
 		notify();

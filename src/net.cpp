@@ -111,6 +111,32 @@ HttpResult http(const std::string &method, const std::string &url, const std::ve
 	return r;
 }
 
+void net_last_word(const std::string &url, const std::vector<std::string> &headers, long timeout_ms)
+{
+	CURL *c = curl_easy_init();
+	if (!c)
+		return;
+	curl_slist *hs = nullptr;
+	for (auto &h : headers)
+		hs = curl_slist_append(hs, h.c_str());
+	std::string sink;
+	curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+	curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https");
+	curl_easy_setopt(c, CURLOPT_HTTPHEADER, hs);
+	curl_easy_setopt(c, CURLOPT_USERAGENT, user_agent());
+	curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, timeout_ms);
+	curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, timeout_ms);
+	curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+	curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, collect);
+	curl_easy_setopt(c, CURLOPT_WRITEDATA, &sink);
+	curl_easy_setopt(c, CURLOPT_POST, 1L);
+	curl_easy_setopt(c, CURLOPT_POSTFIELDS, "");
+	curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, 0L);
+	curl_easy_perform(c);   // (not abortable: g_abort is already set)
+	curl_slist_free_all(hs);
+	curl_easy_cleanup(c);
+}
+
 namespace {
 struct Download {
 	FILE *f = nullptr;

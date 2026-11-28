@@ -388,7 +388,7 @@ void ChatSource::tick(float seconds)
 		std::string sig = (st.signed_in ? "1" : "0") + std::string("|") + (st.linking ? "1" : "0") + "|" +
 				  st.code + "|" + st.login + "|" + st.kick_login + "|" + (st.twitch_live ? "1" : "0") + "|" +
 				  (st.kick_live ? "1" : "0") + "|" + st.twitch_missing + "|" + st.kick_missing + "|" +
-				  st.message + "|" + st.mood_note;
+				  st.message + "|" + st.mood_note + "|" + st.credit_state();
 		if (!last_hub_sig_.empty() && sig != last_hub_sig_)
 			refresh = true;
 		last_hub_sig_ = std::move(sig);

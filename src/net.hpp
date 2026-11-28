@@ -45,6 +45,9 @@ private:
 
 void net_init();
 void net_abort();   // ends every request and connect in flight, and fails new ones (OBS is closing)
+// A POST sent as OBS closes, after net_abort(): it goes anyway, but gives up after `timeout_ms`
+// (connecting included), so closing OBS never waits longer than that. Whether it got there isn't said.
+void net_last_word(const std::string &url, const std::vector<std::string> &headers, long timeout_ms);
 void net_shutdown();
 
 } // namespace obspet

@@ -52,6 +52,14 @@ target_sources(
     src/editor.cpp
     src/settings.cpp
     src/updater.cpp
+    src/notice-card.cpp
+    src/credit-notice.cpp
 )
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
+
+# tools/notice-preview.cpp: draws the credit notice cards to pictures (not part of the plugin)
+add_executable(notice-preview EXCLUDE_FROM_ALL tools/notice-preview.cpp src/notice-card.cpp)
+target_compile_features(notice-preview PRIVATE cxx_std_17)
+target_compile_definitions(notice-preview PRIVATE NOMINMAX UNICODE _UNICODE)
+target_link_libraries(notice-preview PRIVATE gdi32 user32)

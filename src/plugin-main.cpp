@@ -16,6 +16,7 @@ not, see <https://www.gnu.org/licenses/>
 
 #include "chat-server.hpp"
 #include "chat-source.hpp"
+#include "credit-notice.hpp"
 #include "hub.hpp"
 #include "pet.hpp"
 #include "settings.hpp"
@@ -87,6 +88,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 	switch (ev) {
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		updater_loaded();
+		credit_notice_start();
 		break;
 	// the Update card waits while any of these runs: updating closes OBS
 	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
@@ -104,6 +106,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 				       ev == OBS_FRONTEND_EVENT_REPLAY_BUFFER_STARTING);
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		credit_notice_stop();
 		updater_stop();
 		Hub::get().stop();
 		break;
@@ -130,6 +133,7 @@ bool obs_module_load(void)
 void obs_module_unload(void)
 {
 	obs_frontend_remove_event_callback(on_event, nullptr);
+	credit_notice_stop();
 	updater_stop();
 	Hub::get().stop();
 	chat_server::stop();

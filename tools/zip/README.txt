@@ -2,8 +2,10 @@ OBSPETS {version}
 ===============
 
 A small pet for your stream. It walks along the bottom of your screen and reacts to follows,
-subs, bits, raids, channel points and your chat. Its reactions to chat use credit on your
-Stream Tools account (https://sindruid.com/streamtools/obspets); everything else needs none.
+subs, bits, raids, channel points and your chat. OBSPETS is free. Its reactions to chat and
+Auto mod use credit on your Stream Tools account (https://sindruid.com/streamtools/obspets),
+and a new account starts with some for free. Everything else needs none. OBSPETS Settings warns
+you when your credit runs low, and says when it's used up.
 
 Needs: OBS Studio 33 or newer on Windows 10 or 11.
 

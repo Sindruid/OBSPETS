@@ -306,12 +306,18 @@ std::string account_json(const HubStatus &st)
 	o += ",\"ai_gap\":" + std::to_string((int)std::lround(st.ai_gap));
 	o += std::string(",\"react_on\":") + (st.react_on ? "true" : "false");
 	o += ",\"daily_cap\":" + std::to_string(st.daily_cap);
+	// the account's credit (-1 = not known yet), how far it goes, and where to add some
+	o += ",\"credit_micro\":" + std::to_string(st.credit_micro);
+	o += ",\"credit_state\":" + jstr(st.credit_state());
+	o += ",\"reactions_left\":" + std::to_string(st.reactions_left());
+	o += ",\"credit_page\":" + jstr(st.credit_page);
 	return o + "}";
 }
 
 HttpResp handle_state(const HttpReq &r)
 {
 	bool do_check = r.q("check") == "1";
+	Hub::get().settings_seen();
 	HubStatus st = Hub::get().status();
 
 	std::string sources_json = "[";
