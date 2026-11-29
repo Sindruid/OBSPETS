@@ -956,12 +956,6 @@ void Hub::mood_not_shown(const std::string &kind)
 	prev_react_at_ = -1e9;
 }
 
-double Hub::ai_gap()
-{
-	std::lock_guard<std::mutex> g(m_);
-	return cfg_gap_;
-}
-
 bool Hub::gone(const std::string &msg_id)
 {
 	if (msg_id.empty())
@@ -1479,8 +1473,8 @@ void Hub::hear(const std::string &pf, const std::string &user, const std::string
 
 // A check: one question for everything new, as soon as the account's pace allows (at once when
 // nothing was asked in the last few seconds, else when that time is up). Each one is an Auto mod
-// check, and also asks what the pet would do and how much that's worth: the pet's own pace decides
-// whether it acts it out (mood-pace.hpp). While it can't, the check only looks for deletes.
+// check, and also asks what the pet would do and how much that's worth (which decides whether its
+// sound is heard: mood-pace.hpp). While no pet is on screen, the check only looks for deletes.
 void Hub::mood_tick()
 {
 	MoodProfile prof;
@@ -1490,7 +1484,6 @@ void Hub::mood_tick()
 	std::vector<std::string> only;   // the reactions worth asking about now (empty: every one)
 	bool nothing = false;            // none: don't ask at all
 	bool full = false;               // it could react: the lines count as judged
-	int bar = MOOD_NEVER;            // the least score acted out (worked out now, so the answer's delay doesn't change it)
 	bool mod = false;                // Auto mod looks at this one
 	bool rip = false;                // the pet rips Auto mod's delete out on stream, this time
 	long long first = 0;             // lines no check had seen (what Auto mod checked, once it's answered)
@@ -1515,12 +1508,9 @@ void Hub::mood_tick()
 			return;
 		last_ask_ = asked = t;
 		// Only ask about what could still happen, so the model reads a shorter menu (and nothing is
-		// asked when nothing could): off screen, or too soon after the last reaction, only Auto
-		// mod's deletes matter.
+		// asked when nothing could): off screen, only Auto mod's deletes matter.
 		bool can_delete = prof.allow_delete && cfg_allow_delete_ && !cfg_automod_.empty();
-		if (!prof.automod_only)
-			bar = mp->on_screen() ? mood_bar(t - last_react_at_, prof.react_every) : MOOD_NEVER;
-		if (!prof.automod_only && bar == MOOD_NEVER) {
+		if (!prof.automod_only && !mp->on_screen()) {
 			if (can_delete)
 				only = {"yank"};
 			else
@@ -1700,12 +1690,6 @@ void Hub::mood_tick()
 			info("mood: %s at a message that was deleted meanwhile: skipped", kind.c_str());
 			return;
 		}
-		// (deletes always go ahead: they're Auto mod's)
-		int score = mood_score(kind, obs_data_has_user_value(d.get(), "score") ? obs_data_get_int(d.get(), "score") : -1);
-		if (!remove && score < bar) {
-			info("mood: %s, worth %d, held back (reacted %.0f s before)", kind.c_str(), score, asked - last_react_at_);
-			return;
-		}
 		// Auto mod's delete: ripped out on stream this time, or it just goes (Pet's "how often")
 		if (remove)
 			rip = prof.show_deletes && (prof.rip_pct >= 100 || (int)(rip_rng_() % 100) < prof.rip_pct);
@@ -1732,7 +1716,8 @@ void Hub::mood_tick()
 			}
 		}
 	}
-	info("mood: %s%s%s%s", kind.c_str(), viewer ? " at " : "", viewer ? viewer->user.c_str() : "", remove ? " (deleting it)" : "");
+	int score = mood_score(kind, obs_data_has_user_value(d.get(), "score") ? obs_data_get_int(d.get(), "score") : -1);
+	info("mood: %s, worth %d%s%s%s", kind.c_str(), score, viewer ? ", at " : "", viewer ? viewer->user.c_str() : "", remove ? " (deleting it)" : "");
 	if (remove) {
 		// Auto mod deletes it now, not when the pet gets there: nobody else in chat should read it
 		// any longer than it takes to catch. An OBSPETS Chat keeps the line, crossed out (or its
@@ -1760,6 +1745,7 @@ void Hub::mood_tick()
 			e.text += "\xC2\xA0";
 	}
 	e.remove = remove;
+	e.score = score;
 	std::lock_guard<std::mutex> g(m_);
 	if (PetClient *mp = mood_pet())
 		mp->hub_event(e);   // one pet acts it out (two pets doing the same thing looks odd)

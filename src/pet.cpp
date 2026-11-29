@@ -1,6 +1,7 @@
 // What the pet does: wandering, the chat perch, alerts, channel-point pets and chat moods.
 #include "pet.hpp"
 #include "chat-source.hpp"
+#include "mood-pace.hpp"
 
 #include <obs-frontend-api.h>
 #include <graphics/matrix4.h>
@@ -57,19 +58,20 @@ static bool play_file(Pet &d, const std::string &path, Hear h)
 	return true;
 }
 
-// Chat moods can come every few seconds, so a mood only makes a voice sound twice the account's
-// time between reactions (10 s at least) after its last one. Alerts and channel-point pets always do. Foley is never held back.
-bool sound(Pet &d, const std::string &key, bool from_mood, const char *kind)
+// A chat reaction that started too soon after the last one heard (chat_quiet, mood-pace.hpp)
+// makes no sound at all, voice or foley. Alerts, channel points and its own doings always do.
+bool sound(Pet &d, const std::string &key, const char *kind)
 {
-	Hear h = route(d, kind ? std::string(kind) : d.act);
+	std::string of = kind ? std::string(kind) : d.act;
+	Hear h = route(d, of);
 	if (!d.pack || h == Hear::Off)
 		return false;
 	auto it = d.pack->sounds.find(key);
 	if (it == d.pack->sounds.end() || it->second.files.empty())
 		return false;
 	const SoundRole &snd = it->second;
-	bool voice = is_voice(key);
-	if (voice && from_mood && d.now - d.voiced < std::max(10.0, 2 * Hub::get().ai_gap()))
+	bool chat = !d.chat_act.empty() && of == d.chat_act && d.act == d.chat_act;
+	if (chat && d.chat_quiet)
 		return false;
 	if (!obs_source_active(d.source))   // only while it is on screen
 		return false;
@@ -82,8 +84,8 @@ bool sound(Pet &d, const std::string &key, bool from_mood, const char *kind)
 	const std::string &path = snd.files[k];
 	if (!play_file(d, path, h))
 		return false;
-	if (voice)
-		d.voiced = d.now;
+	if (chat)
+		d.owner->chat_heard_at = d.owner->now;
 	return true;
 }
 
@@ -825,6 +827,7 @@ void decide(Pet &d)
 	}
 	d.busy = false;
 	d.act.clear();   // (its own doings from here on)
+	d.chat_act.clear();
 	double z = sleepiness(d), e = d.energy;
 	struct Act {
 		double w;
@@ -1009,16 +1012,16 @@ static Step fx(std::function<void(Pet &)> f)
 static Step say(const char *key)
 {
 	return [key](Pet &d, Next n) {
-		sound(d, key, d.voice == "mood");
+		sound(d, key);
 		n(d);
 	};
 }
 // a voice sound with its call (a bark, a meow) when it has one: only while the sound plays, so it
-// never calls out silently (the chat-mood sound gap can hold the sound back)
+// never calls out silently (a quiet chat reaction holds the sound back)
 static Step call(const char *key)
 {
 	return [key](Pet &d, Next n) {
-		if (sound(d, key, d.voice == "mood") && d.pack->has("call")) {
+		if (sound(d, key) && d.pack->has("call")) {
 			play(d, "call");
 			after(d, anim_len(d, "call", 1), n);
 		} else {
@@ -1594,7 +1597,7 @@ static void mood_hop_off(Pet &d)
 
 static void mood_love(Pet &d)
 {
-	sound(d, "pet", true);
+	sound(d, "pet");
 	hearts(d, 4);
 	d.bobbing = true, d.bob = 0;
 	if (d.anim == "sleep")
@@ -2045,7 +2048,7 @@ void petted(Pet &d, const std::string &user, const std::string &color)
 {
 	set_label(d, user.empty() ? "someone" : user, color);
 	hearts(d, 3);
-	sound(d, "pet", false, "pet");   // asleep too: it purrs in its sleep (whatever else it's doing)
+	sound(d, "pet", "pet");   // asleep too: it purrs in its sleep (whatever else it's doing)
 	d.bobbing = true, d.bob = 0;
 	if (d.busy || d.anim == "sleep" || d.mode != Mode::Ground)
 		return;
@@ -2142,7 +2145,6 @@ void react(Pet &d)
 		d.has_alert = false;
 		Alert a = d.next_alert;
 		interrupt(d);
-		d.voice = "alert";
 		d.act = a.kind;
 		if (!run_alert(d, a))
 			idle_then_decide(d);
@@ -2164,9 +2166,12 @@ void react(Pet &d)
 			d.bobbing = true, d.bob = 0;
 			return;
 		}
-		info("pet: mood %s", m.kind.c_str());
-		d.voice = "mood";
 		d.act = m.kind == "yank" && m.strike ? "automod" : m.kind;
+		// heard, or quiet because chat reactions were heard too often (Auto mod's rips always are)
+		PetSource &o = *d.owner;
+		d.chat_act = d.act;
+		d.chat_quiet = !m.test && !m.strike && !mood_heard(m.score, o.now - o.chat_heard_at, o.chat_sound_every);
+		info("pet: mood %s, worth %d%s", m.kind.c_str(), m.score, d.chat_quiet ? " (quiet: chat reactions were heard too often)" : "");
 		if (!(d.anim == "sleep" && (m.kind == "love" || m.kind == "sleepy")))
 			interrupt(d);
 		if (m.kind == "yank") {
@@ -2328,12 +2333,12 @@ void tick_motion(Pet &d, double dt)
 		if (d.pounce_yank && d.mode == Mode::Air && d.air >= d.T * 0.85) {
 			d.pounce_yank = false;
 			burst(d, y.x, y.y);
-			sound(d, "pop", false, y.strike ? "automod" : "yank");
+			sound(d, "pop", y.strike ? "automod" : "yank");
 			d.has_yank = false;
 		} else if (d.now - y.t0 > 20 || (!y.msg_id.empty() && Hub::get().gone(y.msg_id))) {
 			// left lying (an alert cut in), or deleted by a mod while it flies: it fizzles out
 			burst(d, y.x, y.y);
-			sound(d, "pop", false, y.strike ? "automod" : "yank");
+			sound(d, "pop", y.strike ? "automod" : "yank");
 			d.has_yank = false;
 		}
 	}

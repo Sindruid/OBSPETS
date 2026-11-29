@@ -76,7 +76,7 @@ OBSPETS Chat is the page in `data/chat/`, loaded in a private browser source.
   - Reading the config only notifies the sources when something shown changed, so an open properties window isn't rebuilt for nothing.
   - A site that doesn't send these fields leaves the credit unknown, and the cards just link to sindruid.com.
 - **Moved or resized:** the pet source is meant to fill the canvas. If its box is moved or scaled, it still maps the chat and other sources into its own pixels, and offers **Fit it to the screen**.
-- **How often it reacts to chat:** Rarely, Sometimes or Often (at most every 60, 15 or 8 s).
+- **Sounds from chat reactions at most every** (`chat_sound_every`, s, default 20; 0: always): the pet acts out every chat reaction, but a busy chat would make it noisy, so the AI's score decides which ones are heard (`src/mood-pace.hpp`). A big moment always is. A clear one is quiet until that long after the last chat reaction that was heard, and a small one until twice that. A quiet one makes no sound at all, voice or foley. Alerts, channel points, Auto mod's rips and "Try it" always play. (0.10's "React at most every", `react_every`, held reactions back instead; it is gone.)
 - **Pets:** up to 6 in one source, each with its own character, name, size and chance, sharing the rest of the settings.
   - **Who reacts** to an alert or channel points: take turns, random, or all of them.
   - **On screen at once:** with fewer places than pets, they swap every N minutes and/or after an alert. The one leaving runs off and the next jumps on from that side.

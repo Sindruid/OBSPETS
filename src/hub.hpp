@@ -33,6 +33,7 @@ struct HubEvent {
 	std::string title;   // Redeem: the reward's title
 	std::string msg_id;  // Mood "yank": the chat message
 	bool remove = false; // Auto mod caught it: it's deleted already, so the pet flings it crossed out
+	int score = 0;       // Mood: what it's worth (1 small, 2 clear, 3 big), which decides if it's heard (mood-pace.hpp)
 };
 
 // What the mood engine needs from a Pet. One Pet acts out each chat reaction: one that's on screen.
@@ -45,14 +46,13 @@ struct MoodProfile {
 	std::string name, describe, pronouns, personality, state;
 	std::vector<std::string> ignore;   // chatters it never reacts to (bots), lower case
 	std::vector<std::string> skip;     // chat reactions it's set not to do (the model doesn't offer them)
-	double react_every = 20;           // it acts a chat reaction out at most this often, in s (see mood-pace.hpp)
 };
 
 // What the AI makes of one line the streamer typed into the settings page's chat tester.
 struct ChatTry {
 	std::string error;        // set: it couldn't ask (not signed in, paused, no credit, ...): say this
 	std::string kind = "none", why;
-	int score = 0;            // how much it's worth acting out (mood-pace.hpp)
+	int score = 0;            // what it's worth: decides whether its sound is heard (mood-pace.hpp)
 	bool del = false;         // Auto mod would delete the message
 	MoodProfile prof;         // the pet it asked for (its switches: on, automod_only, allow_delete)
 };
@@ -150,7 +150,6 @@ public:
 	// a chat reaction the pet didn't act out (it slept through it, or it came too late): it doesn't
 	// count as the last reaction, so the next one needn't wait for it
 	void mood_not_shown(const std::string &kind);
-	double ai_gap();   // s between chat reactions (the account's "Time between reactions")
 	bool gone(const std::string &msg_id);   // deleted from chat by a mod, a ban or a clear (not by the pet): never show it again
 	void set_automod(bool on, const std::vector<std::string> &cats);   // saves Auto mod for the account
 	// saves the account's reactions to chat: on or off, the time between them (s), a daily limit

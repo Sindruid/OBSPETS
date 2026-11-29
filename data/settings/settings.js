@@ -1999,13 +1999,16 @@ function buildPetReactionsSection(src) {
 		h('div', { class: 'card-body' },
 			makeToggleRow('React to chat', 'Each chat check also picks a reaction, and rates the moment small, clear or big.',
 				cfg.moods !== false, (v) => patchSource(src.name, { moods: v }, { immediate: true })),
-			(() => {   // its pace: mood-pace.hpp (Hub::mood_tick)
-				const every = Number(cfg.react_every ?? 20);
-				const stops = REACT_EVERY.includes(every) ? REACT_EVERY : REACT_EVERY.concat(every).sort((a, b) => a - b);
-				const row = makeSliderRow('React at most every', (i) => `Clear moments after ${gapText(stops[i])}, small ones after ${gapText(2 * stops[i])}. Auto mod doesn't wait.`, {
+			(() => {   // which chat reactions are heard: mood-pace.hpp (the pet acts every one out)
+				const every = Number(cfg.chat_sound_every ?? 20);
+				const stops = CHAT_SOUND_EVERY.includes(every) ? CHAT_SOUND_EVERY : CHAT_SOUND_EVERY.concat(every).sort((a, b) => a - b);
+				const row = makeSliderRow('Sounds from chat reactions at most every',
+					(i) => stops[i] === 0
+						? 'Every chat reaction makes its sound.'
+						: `When it keeps reacting, small moments stay quiet for ${gapText(2 * stops[i])} after the last sound, clear ones for ${gapText(stops[i])}. Big moments, alerts and channel points always play.`, {
 					value: Math.max(0, stops.indexOf(every)), min: 0, max: stops.length - 1, step: 1,
-					format: (i) => gapText(stops[i]),
-					onChange: (i, imm) => patchSource(src.name, { react_every: stops[i] }, { immediate: imm }),
+					format: (i) => stops[i] === 0 ? 'Always' : gapText(stops[i]),
+					onChange: (i, imm) => patchSource(src.name, { chat_sound_every: stops[i] }, { immediate: imm }),
 				});
 				return row;
 			})(),
@@ -2271,8 +2274,8 @@ function buildPetRaidsSection(src) {
 // Every second from 1 s (the backend's least) to a minute, then every 5 s to 2 min, every 15 s to 5 min.
 const GAPS = [];
 for (let g = 1; g <= 300; g += g < 60 ? 1 : g < 120 ? 5 : 15) GAPS.push(g);
-// A pet's "React at most every" (react_every, PetSource::update clamps it to 5 s - 10 min)
-const REACT_EVERY = GAPS.filter((g) => g >= 5);
+// A pet's "Sounds from chat reactions at most every" (chat_sound_every, PetSource::update clamps it to 0 - 10 min; 0: always)
+const CHAT_SOUND_EVERY = [0].concat(GAPS.filter((g) => g >= 5));
 function gapText(g) {   // 5 -> "5 s", 90 -> "1½ min", 75 -> "1 min 15 s"
 	if (g < 60) return `${g} s`;
 	const m = Math.floor(g / 60), s = g % 60;
@@ -2746,7 +2749,7 @@ function fillTryList(src, list) {
 			h('div', { class: 'try-verdict' },
 				h('span', { class: 'try-kind', text: tryLabel(r.kind) }),
 				h('span', { class: 'try-look', text: TRY_LOOKS[r.kind] || '' }),
-				r.score > 0 ? h('span', { class: 'try-tag', text: TRY_WORTH[r.score] || '', title: 'Clear and big moments play once the pet’s “React at most every” is up, small ones after twice that.' }) : null,
+				r.score > 0 ? h('span', { class: 'try-tag', text: TRY_WORTH[r.score] || '', title: 'The pet acts every moment out. Big ones are always heard; when it keeps reacting, clear ones stay quiet until its “Sounds from chat reactions at most every” is up, small ones until twice that.' }) : null,
 				h('span', { class: 'grow' }),
 				r.played ? h('span', { class: 'try-tag', text: 'Played in OBS' }) : null,
 				h('span', {

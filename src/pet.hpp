@@ -108,7 +108,8 @@ struct MoodReq {
 	std::string user, color, text, msg_id;
 	double fx = 0.5, fy = 0.9;
 	bool strike = false;   // Auto mod deleted it (already): a "yank" flings it crossed out
-	bool test = false;   // from "Try it": always plays, even through a nap
+	bool test = false;   // from "Try it": always plays, even through a nap (and is heard)
+	int score = 3;       // what the AI made of it (mood-pace.hpp): a small or clear one may be quiet
 };
 
 // A chat or alert source picked as "none" in the properties (empty means: find it by its name).
@@ -258,9 +259,9 @@ struct Pet {
 	int last_act = -1;
 	double stay_down = 0, nap_at = 0;
 	double heat = 0, quiet = 0, burst_n = 0;
-	std::string voice;   // whose chain this is: "alert" or "mood"
 	std::string act;     // the reaction its sounds belong to right now (REACTS id or "automod"; "": its own doings)
-	double voiced = -1e9;
+	std::string chat_act;   // the chat reaction under way (act when it started; "": none)
+	bool chat_quiet = false;   // ... it makes no sound: chat reactions were heard too often (mood-pace.hpp)
 	std::map<std::string, int> last_file;
 	std::vector<Part> parts;
 	// the label
@@ -377,6 +378,9 @@ struct PetSource : PetClient {
 
 	Hear hear = Hear::Both;
 	bool hear_set = false, setup_audio = false;
+	// a small or clear chat reaction is heard this long (s; twice for small) after the last one
+	// that was: "chat_sound_every" (0: every one; mood-pace.hpp). Alerts and channel points always are.
+	double chat_sound_every = 20, chat_heard_at = -1e9;
 
 	// raids (graphics thread)
 	RaidRules raid;
@@ -435,7 +439,7 @@ void enter_stage(Pet &d, int dir);   // jumps in from that side
 void play(Pet &d, const std::string &a);
 void after(Pet &d, double secs, Next fn);
 // -> it played. `kind`: the reaction it belongs to (nullptr: the pet's current one, d.act)
-bool sound(Pet &d, const std::string &key, bool from_mood = false, const char *kind = nullptr);
+bool sound(Pet &d, const std::string &key, const char *kind = nullptr);
 void act_visit(Pet &d);
 void interrupt(Pet &d);
 void set_label(Pet &d, const std::string &user, const std::string &color, const std::string *rest = nullptr, double life = 4.5);

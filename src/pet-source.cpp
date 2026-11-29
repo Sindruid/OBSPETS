@@ -476,7 +476,7 @@ void PetSource::defaults(obs_data_t *s)
 	obs_data_set_default_bool(s, "twitch_alerts", true);
 	obs_data_set_default_string(s, "reward", "Pet {name}");
 	obs_data_set_default_bool(s, "moods", true);
-	obs_data_set_default_int(s, "react_every", 20);   // s: acts a chat reaction out at most this often (mood-pace.hpp)
+	obs_data_set_default_int(s, "chat_sound_every", 20);   // s: when small and clear chat reactions are heard again (0: always; mood-pace.hpp)
 	obs_data_set_default_bool(s, "allow_delete", true);
 	obs_data_set_default_bool(s, "automod", true);
 	obs_data_set_default_bool(s, "automod_show", true);   // (before 0.10; now automod_rip 0 or 100)
@@ -672,7 +672,6 @@ void Pet::update(obs_data_t *s)
 	bool react_chat = reactions && obs_data_get_bool(s, "moods");
 	mood.on = react_chat || automod;
 	mood.automod_only = !react_chat;
-	mood.react_every = (double)std::clamp((int)obs_data_get_int(s, "react_every"), 5, 600);
 	mood.allow_delete = automod;
 	mood.name = name;
 	mood.describe = pack ? pack->describe : "";
@@ -809,9 +808,9 @@ PetSource::PetSource(obs_data_t *settings, obs_source_t *src) : source(src)
 		obs_data_erase(settings, "sounds");
 	}
 	// a pet's own "how chatty" (before 0.5 two sliders, then a choice, then seconds in 0.6) is gone:
-	// the account's pace was the only one (its own pace is back now as "react_every", which only
-	// decides what it acts out: checks still go at the account's pace)
-	for (const char *k : {"mood_every", "mood_gap", "chatty", "chatty_s"})
+	// the account's pace was the only one. 0.10's "react_every" (what it acted out) is gone too: it
+	// acts every reaction out, and "chat_sound_every" decides which ones are heard
+	for (const char *k : {"mood_every", "mood_gap", "chatty", "chatty_s", "react_every"})
 		obs_data_erase(settings, k);
 	// 0.6: Auto mod has its own switches (it ran when chat reactions did,
 	// and "Auto mod only" hid the pet and its reactions: now that's chat reactions off)
@@ -922,6 +921,7 @@ void PetSource::update(obs_data_t *s)
 			raid.packs.push_back(trim(id));
 	raid.side = one_of("raid_side", {"both", "left", "right"});
 	raid.guest_sounds = obs_data_get_bool(s, "raid_guest_sounds");
+	chat_sound_every = num("chat_sound_every", 0, 600);
 
 	// the pets: as many as asked for (a new one starts off screen; balance() brings it on)
 	int n = (int)std::clamp<long long>(obs_data_get_int(s, "pets"), 1, MAX_PETS);
@@ -1078,7 +1078,7 @@ void PetSource::hub_event(const HubEvent &e)
 				p = o.who == PetSource::Who::Turns ? o.pick(e.kind) : by_chance(st);
 			if (p) {
 				p->has_mood = true;
-				p->next_mood = MoodReq{e.kind, p->now, e.user, soften(e.color), e.text, e.msg_id, 0.5, 0.9, e.remove};
+				p->next_mood = MoodReq{e.kind, p->now, e.user, soften(e.color), e.text, e.msg_id, 0.5, 0.9, e.remove, false, e.score};
 			}
 			Pet *n = o.who == PetSource::Who::Turns ? o.pick() : by_chance(o.stage());
 			o.next_chat = n ? n->slot : -1;
