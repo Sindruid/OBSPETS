@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <random>
 #include <set>
 #include <string>
 #include <thread>
@@ -39,15 +40,19 @@ struct MoodProfile {
 	bool on = false, allow_delete = true;
 	bool automod_only = false;   // no chat reactions: chat is only checked for what Auto mod deletes
 	bool show_deletes = true;    // a pet rips what Auto mod deletes out of the chat on stream (else it just goes)
+	int rip_pct = 100;           // ... how often, in % (the rest just go)
+	bool hide_deletes = true;    // what Auto mod deletes can't be read on stream: the text turns into a bar
 	std::string name, describe, pronouns, personality, state;
 	std::vector<std::string> ignore;   // chatters it never reacts to (bots), lower case
 	std::vector<std::string> skip;     // chat reactions it's set not to do (the model doesn't offer them)
+	double react_every = 20;           // it acts a chat reaction out at most this often, in s (see mood-pace.hpp)
 };
 
 // What the AI makes of one line the streamer typed into the settings page's chat tester.
 struct ChatTry {
 	std::string error;        // set: it couldn't ask (not signed in, paused, no credit, ...): say this
 	std::string kind = "none", why;
+	int score = 0;            // how much it's worth acting out (mood-pace.hpp)
 	bool del = false;         // Auto mod would delete the message
 	MoodProfile prof;         // the pet it asked for (its switches: on, automod_only, allow_delete)
 };
@@ -62,6 +67,14 @@ public:
 
 // The channel-point reward that pets it, on one platform, as far as this OBS knows.
 enum class Reward { Unknown, Checking, Missing, There, Made, NotAllowed, Failed };
+
+// A message Auto mod deleted, or tried to (HubStatus::automod_log).
+struct AutomodEntry {
+	double at = 0;   // when it was caught (Unix time, s)
+	std::string platform, user, text, id;
+	int state = 0;   // 0: deleting, 1: deleted, 2: couldn't (error says why), 3: a mod deleted it first
+	std::string error;
+};
 
 struct HubStatus {
 	bool signed_in = false, linking = false;
@@ -96,6 +109,15 @@ struct HubStatus {
 	bool settings_open = false;   // OBSPETS Settings is open (it asked for the state lately)
 	std::string settings_saw;     // the credit state it was last given (see credit_state())
 	int pets = 0;                 // Pet sources there are (in any scene)
+	// Auto mod right now (Hub::automod_state): "running", or why it isn't deleting anything:
+	// "signed_out", "off", "checks_off", "no_categories", "credit_out", "paused" (detail: why),
+	// "not_connected", "no_permission" (no platform lets it delete), "stalled" (checks aren't answered)
+	std::string automod_state, automod_detail;
+	double automod_ago = -1;   // s since the last check that got an answer (-1: none since OBS started)
+	// since OBS started: messages Auto mod checked, deleted, couldn't delete, and came too fast to
+	// check (more than CHAT_LINES between two checks)
+	long long automod_checked = 0, automod_deleted = 0, automod_failed = 0, automod_missed = 0;
+	std::vector<AutomodEntry> automod_log;   // the newest first (the last 50, kept across restarts)
 	// "" (not known), "ok", "low" (fewer than ~250 reactions left: the site's line) or "out"
 	const char *credit_state() const { return credit_state_of(credit_micro, credit_low_micro); }
 	static const char *credit_state_of(long long micro, long long low)
@@ -157,7 +179,11 @@ private:
 	};
 	struct Line {
 		std::string user, text, color, id, platform;
-		bool trusted = false, is_new = true;
+		bool trusted = false;
+		bool is_new = true;     // no check has seen it yet (Auto mod)
+		bool judged = false;    // a check that could react has seen it
+		double at = 0;          // when it came in
+		long long seq = 0;      // which one it is (to put a batch back after a failed ask)
 	};
 	struct RewardState {
 		Reward r = Reward::Unknown;
@@ -237,7 +263,8 @@ private:
 	double settings_seen_at_ = -1e9;   // when the settings page last asked for the state
 	long long settings_saw_micro_ = -1;  // the credit it was given then
 	// moods
-	std::deque<Line> lines_;
+	std::deque<Line> lines_;   // the last 100 chat lines (CHAT_LINES): what a check sends, new or not (never more)
+	long long line_seq_ = 0;
 	double last_ask_ = -1e9, paused_until_ = 0, last_react_at_ = -1e9, prev_react_at_ = -1e9;
 	std::string last_kind_, prev_kind_, mood_note_;
 	std::map<std::string, std::string> yanked_;       // message id -> its platform, until deleted
@@ -250,6 +277,16 @@ private:
 	std::deque<Heard> recent_;      // the last few hundred messages, to know whose a ban deletes
 	std::set<std::string> gone_;    // ids of deleted messages
 	std::set<std::string> ours_;    // the ones the pet itself deleted (it's still flinging those)
+	// Auto mod's record (HubStatus): what it deleted, the newest at the back, and its counts
+	std::deque<AutomodEntry> automod_log_;
+	long long am_checked_ = 0, am_deleted_ = 0, am_failed_ = 0, am_missed_ = 0;
+	long long am_report_checked_ = 0, am_report_deleted_ = 0;   // not told to sindruid.com yet (it shows them too)
+	double am_answered_at_ = -1e9;   // now_s() of the last check that got an answer
+	std::minstd_rand rip_rng_{std::random_device{}()};   // (mood thread) which of Auto mod's deletes a pet rips out
+	void automod_state(HubStatus &s);   // (with m_ held)
+	void load_automod_log();
+	void save_automod_log();            // (without m_)
+	void automod_done(const std::string &msg_id, int state, const std::string &error);
 };
 
 } // namespace obspet

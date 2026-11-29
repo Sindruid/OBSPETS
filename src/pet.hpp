@@ -40,7 +40,7 @@ struct Seg {
 };
 
 struct Part {
-	enum class K { Z, Heart, Mark, Spark } k = K::Heart;
+	enum class K { Z, Heart, Mark, Spark, Confetti } k = K::Heart;
 	double t = 0, life = 1;
 	double x = 0, y = 0, vx = 0, vy = 0, ph = 0;
 	int f = 1;
@@ -49,6 +49,7 @@ struct Part {
 	const char *g = nullptr;
 	std::string c;              // color role
 	bool big = false, throb = false, side = false;
+	Rgb rgb;                    // Confetti: its own color (it flies and tumbles: x, y, vx, vy move; ph is its spin)
 };
 
 struct YankMsg {
@@ -68,7 +69,39 @@ struct Yank {
 struct Alert {
 	std::string kind;
 	int n = 1;
+	std::string user, color;   // who (a raid: the raider)
+	int order = 0;             // a raid: which of the pets that react (0 names the raider and throws the confetti)
 };
+
+// What a raid does (the source's "raid_*" settings, the Settings page's Raids). Every pet that
+// reacts plays the style for the raid's size; visitors ("guests") come to the party.
+struct RaidRules {
+	int min = 1;                  // smaller raids are ignored
+	int big = 10, huge = 50;      // where the bigger reactions start
+	std::string style = "party";  // party, zoomies, guard, chill
+	bool all = true;              // every pet on screen reacts (else the "who reacts" rule picks)
+	bool label = true;            // names the raider
+	std::string text = "{raider} is raiding with {viewers}!";
+	bool confetti = true;
+	bool guests = true;           // visitors come to the party
+	int per = 5, max = 8;         // one visitor per `per` raiders, `max` at most on screen
+	double stay = 25;             // seconds
+	std::string from = "random";  // which characters: random, mine (my pets'), list (`packs`)
+	std::vector<std::string> packs;
+	std::string side = "both";    // where they come in: both, left, right
+	bool guest_sounds = false;    // visitors call out and land with a thud (off: they're silent)
+	int tier(int n) const { return n >= huge ? 2 : n >= big ? 1 : 0; }
+};
+inline const int MAX_GUESTS = 16;
+
+// A character sheet loaded for visitors, kept for the next raid (and shared by visitors that look alike).
+struct Sheet {
+	PackPtr pack;
+	gs_texture_t *tex = nullptr;
+	uint32_t w = 0, h = 0;
+	~Sheet();
+};
+using SheetPtr = std::shared_ptr<Sheet>;
 struct MoodReq {
 	std::string kind;
 	double at = 0;
@@ -99,17 +132,24 @@ enum class On { Floor, Perch, Ledge };
 // 0 is the first pet: the keys "pack", "name", ...; slot 1 reads "pack2", "name2", ...).
 struct Pet {
 	Pet(PetSource *owner, int slot, obs_data_t *settings);
+	Pet(PetSource *owner, SheetPtr sheet, obs_data_t *settings);   // a visitor at a raid (a guest)
 	~Pet();
 	Pet(const Pet &) = delete;
 	Pet &operator=(const Pet &) = delete;
 
 	void update(obs_data_t *s);
+	void update_guest(obs_data_t *s);   // a guest's (update calls it)
 	void tick(double dt);
 	void render();
 	std::string k(const char *base) const;   // this pet's settings key
 
 	PetSource *owner;
-	int slot;
+	int slot;   // -1: a guest
+	// A visitor at a raid: not one of the source's pets (no settings of its own, never picked to
+	// react, silent unless "raid_guest_sounds"), with the lead pet's effect and a shared sheet.
+	bool guest = false;
+	SheetPtr sheet;          // a guest's sheet (it owns the texture, not the guest)
+	double guest_until = 0;  // when it heads off again (its own clock)
 	obs_source_t *source = nullptr;   // the OBSPETS source it's in
 	PackPtr pack;
 	std::string pack_err, pack_key;
@@ -225,8 +265,10 @@ struct Pet {
 	std::vector<Part> parts;
 	// the label
 	bool label_on = false, label_solo = false;
-	double label_t = 0;
+	double label_t = 0, label_life = 4.5;
 	int label_side = 1;
+	double label_k = 1;          // its text, this many times the label font's size (a raid's is bigger)
+	bool label_above = false;    // over its head, centred (a raid's), not beside it
 	// yank
 	bool has_yank_msg = false, has_yank = false, pounce_yank = false;
 	YankMsg yank_msg;
@@ -301,6 +343,7 @@ struct PetSource : PetClient {
 	std::vector<Pet *> stage();      // on screen and settled (not coming or going)
 	Pet *pick(const std::string &kind = "");             // one of them that does `kind`, by the rules
 	std::vector<Pet *> reactors(const std::string &kind);   // who reacts to an alert or channel points
+	void alert(const Alert &a, bool test);                  // an alert (from the hub, or a test) to the pets that react
 
 	obs_source_t *source = nullptr;
 	double W = 1920, H = 1080, now = 0;
@@ -334,6 +377,17 @@ struct PetSource : PetClient {
 
 	Hear hear = Hear::Both;
 	bool hear_set = false, setup_audio = false;
+
+	// raids (graphics thread)
+	RaidRules raid;
+	std::vector<std::unique_ptr<Pet>> guests;   // the visitors on screen
+	std::vector<std::string> guests_due;        // pack folders of visitors still to come in, in order
+	double guest_t = 0;                         // until the next one comes in
+	int guest_n = 0, guest_dir = 1;             // how many came in this raid, and from which side the next
+	std::map<std::string, SheetPtr> sheets;     // visitors' sheets by pack folder
+	SheetPtr sheet_for(const std::string &dir);
+	void start_party(int n);
+	void tick_guests(double dt);
 
 	std::mutex mu_;
 	std::vector<std::function<void(PetSource &)>> inbox_;
@@ -384,10 +438,12 @@ void after(Pet &d, double secs, Next fn);
 bool sound(Pet &d, const std::string &key, bool from_mood = false, const char *kind = nullptr);
 void act_visit(Pet &d);
 void interrupt(Pet &d);
-void set_label(Pet &d, const std::string &user, const std::string &color, const std::string *rest = nullptr);
+void set_label(Pet &d, const std::string &user, const std::string &color, const std::string *rest = nullptr, double life = 4.5);
+void label_size(Pet &d, double k);
 void tick_motion(Pet &d, double dt);
 bool run_mood(Pet &d, const std::string &kind);
-bool run_alert(Pet &d, const std::string &kind, int n);
+bool run_alert(Pet &d, const Alert &a);
+void guest_arrive(Pet &d, int dir, int i);   // a visitor jumps in from that side (i: how many came before it)
 void petted(Pet &d, const std::string &user, const std::string &color);
 class ChatSource;
 bool with_chat(Pet &d, const std::function<void(ChatSource &)> &f);   // the OBSPETS Chat it uses, if it is one

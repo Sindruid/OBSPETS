@@ -100,6 +100,7 @@ return {
 		pounce = "land",                 -- a heavier landing (here: the same files as land)
 		fling = "whoosh.wav",            -- a chat message it yanked, flying off
 		pop = "pop.wav",                 -- ... and bursting
+		-- party = "party.wav",          -- a raid's confetti (left out, as here: OBSPETS's own popper)
 	},
 
 	-- Colors of what it draws around itself, as "#rrggbb".

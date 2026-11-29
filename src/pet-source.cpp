@@ -19,7 +19,6 @@
 namespace obspet {
 
 const char *PET_SOURCE_ID = "obspet";   // OBS saves sources by this id: changing it orphans existing Pets
-static const double LABEL_LIFE = 4.5;
 static const char *DEFAULT_PACKS[] = {"blob"};   // the first one found is the default character
 // the characters pets 2, 3, ... start as (the default character if one isn't there)
 static const char *EXTRA_PACKS[] = {"cat-ginger", "dog-retriever", "cat-black", "dog-husky", "cat-tabby"};
@@ -304,6 +303,7 @@ void PetSource::reload_pack(const std::string &id)
 			p->pack_key.clear();
 			p->update(s.get());
 		}
+		o.sheets.clear();   // (raid visitors load it afresh; ones on screen keep theirs)
 		o.profile_changed();
 		o.status_dirty_ = true;
 	});
@@ -476,9 +476,12 @@ void PetSource::defaults(obs_data_t *s)
 	obs_data_set_default_bool(s, "twitch_alerts", true);
 	obs_data_set_default_string(s, "reward", "Pet {name}");
 	obs_data_set_default_bool(s, "moods", true);
+	obs_data_set_default_int(s, "react_every", 20);   // s: acts a chat reaction out at most this often (mood-pace.hpp)
 	obs_data_set_default_bool(s, "allow_delete", true);
 	obs_data_set_default_bool(s, "automod", true);
-	obs_data_set_default_bool(s, "automod_show", true);
+	obs_data_set_default_bool(s, "automod_show", true);   // (before 0.10; now automod_rip 0 or 100)
+	obs_data_set_default_int(s, "automod_rip", 100);      // % of Auto mod's deletes a pet rips out on stream
+	obs_data_set_default_bool(s, "automod_hide", true);   // ... with the text turned into a bar
 	obs_data_set_default_string(s, "personality", "");
 	obs_data_set_default_string(s, "ignore", DEFAULT_BOTS);
 	obs_data_set_default_string(s, "label_after", " pet {name}");
@@ -494,6 +497,23 @@ void PetSource::defaults(obs_data_t *s)
 	obs_data_set_default_string(s, "test_pick", "follow");
 	obs_data_set_default_string(s, "test_more", "mood:happy");
 	obs_data_set_default_bool(s, "advanced", false);
+	// raids (RaidRules)
+	obs_data_set_default_int(s, "raid_min", 1);
+	obs_data_set_default_int(s, "raid_big", 10);
+	obs_data_set_default_int(s, "raid_huge", 50);
+	obs_data_set_default_string(s, "raid_style", "party");
+	obs_data_set_default_bool(s, "raid_all", true);
+	obs_data_set_default_bool(s, "raid_label", true);
+	obs_data_set_default_string(s, "raid_text", "{raider} is raiding with {viewers}!");
+	obs_data_set_default_bool(s, "raid_confetti", true);
+	obs_data_set_default_bool(s, "raid_guests", true);
+	obs_data_set_default_int(s, "raid_per", 5);
+	obs_data_set_default_int(s, "raid_max", 8);
+	obs_data_set_default_int(s, "raid_stay", 25);
+	obs_data_set_default_string(s, "raid_from", "random");
+	obs_data_set_default_string(s, "raid_packs", "");   // pack ids, comma separated ("list")
+	obs_data_set_default_string(s, "raid_side", "both");
+	obs_data_set_default_bool(s, "raid_guest_sounds", false);
 }
 
 // The sources to keep off: the list in the properties, plus the old comma-separated text.
@@ -524,8 +544,38 @@ static std::string fill_name(std::string s, const std::string &name)
 	return s;
 }
 
+// A raid visitor: the first pet's size and the scene's rules. It has no settings of its own, and
+// is heard only if "raid_guest_sounds" (then like the raid's own sounds).
+void Pet::update_guest(obs_data_t *s)
+{
+	const Pet &L = *owner->lead_;
+	px = L.px;
+	S = px * (pack ? pack->unit : 1);
+	floor_px = (double)obs_data_get_int(s, "floor");
+	perch_name = L.perch_name;
+	avoid_names = L.avoid_names;
+	sit_names = L.sit_names;
+	alert_name = L.alert_name;
+	visit = naps = weight = 0;
+	energy = 1.4;
+	perch_box = other_yank = false;   // (no reading another chat's pixels for each visitor)
+	reactions = twitch_alerts = automod = automod_show = false;
+	name = pack ? pack->name : "Pet";
+	sfx.clear();
+	hear = Hear::Off;
+	if (owner->raid.guest_sounds) {
+		auto it = L.sfx.find("raid");
+		hear = it != L.sfx.end() ? it->second : L.hear;
+	}
+	wont.clear();
+}
+
 void Pet::update(obs_data_t *s)
 {
+	if (guest) {
+		update_guest(s);
+		return;
+	}
 	// the pack first: everything below is measured in it
 	std::string key = str(s, k("pack").c_str()) + "|" + (slot ? "" : str(s, "pack_dir"));
 	if (key != pack_key) {
@@ -574,7 +624,7 @@ void Pet::update(obs_data_t *s)
 	reactions = obs_data_get_bool(s, "reactions");
 	twitch_alerts = obs_data_get_bool(s, "twitch_alerts");
 	automod = obs_data_get_bool(s, "automod");
-	automod_show = obs_data_get_bool(s, "automod_show");
+	automod_show = obs_data_get_int(s, "automod_rip") > 0;
 	name = trim(str(s, k("name").c_str()));
 	if (name.empty())
 		name = pack ? pack->name : "Pet";
@@ -593,6 +643,14 @@ void Pet::update(obs_data_t *s)
 						obs_source_update(t, u.get());
 					}
 			font_key = fkey;
+			if (label_k != 1) {   // (the label went back to the font's own size: keep its outline so too)
+				Data u = data_new();
+				obs_data_set_int(u.get(), "outline_size", 4);
+				for (obs_source_t *t : {lname, lrest})
+					if (t)
+						obs_source_update(t, u.get());
+				label_k = 1;
+			}
 		}
 	}
 	hear = hear_of(str(s, "hear"));
@@ -614,6 +672,7 @@ void Pet::update(obs_data_t *s)
 	bool react_chat = reactions && obs_data_get_bool(s, "moods");
 	mood.on = react_chat || automod;
 	mood.automod_only = !react_chat;
+	mood.react_every = (double)std::clamp((int)obs_data_get_int(s, "react_every"), 5, 600);
 	mood.allow_delete = automod;
 	mood.name = name;
 	mood.describe = pack ? pack->describe : "";
@@ -641,6 +700,8 @@ void Pet::update(obs_data_t *s)
 		}
 	// ripping a deleted message out on stream takes a pet that reacts, and does "yank"
 	mood.show_deletes = automod_show && reactions && !wont.count("yank");
+	mood.rip_pct = std::clamp((int)obs_data_get_int(s, "automod_rip"), 0, 100);
+	mood.hide_deletes = obs_data_get_bool(s, "automod_hide");
 	if (mood.automod_only) {   // the model is only offered "none" and "yank" (how Auto mod deletes)
 		mood.skip.clear();
 		for (int i = 0; i < MOOD_COUNT; i++)
@@ -684,9 +745,43 @@ Pet::Pet(PetSource *o, int sl, obs_data_t *settings) : owner(o), slot(sl), sourc
 	ytext = text_source("obspet yank text", font.get());
 }
 
+Pet::Pet(PetSource *o, SheetPtr sh, obs_data_t *settings) : owner(o), slot(-1), source(o->source), guest(true), sheet(std::move(sh))
+{
+	W = o->W;
+	H = o->H;
+	const Pet &L = *o->lead_;   // its effect (the visitor doesn't make one of its own)
+	effect = L.effect;
+	p_image = L.p_image;
+	p_frame = L.p_frame;
+	p_texsize = L.p_texsize;
+	p_flip = L.p_flip;
+	p_color = L.p_color;
+	p_alpha = L.p_alpha;
+	pack = sheet->pack;
+	tex = sheet->tex;
+	tw = sheet->w;
+	th = sheet->h;
+	mixer = o->mixer.get();
+	ears = o->ear_mixer.get();
+	update(settings);   // (no label: a visitor never shows one)
+}
+
 Pet::~Pet()
 {
+	if (guest) {   // (the lead pet's effect, and the sheet's texture)
+		effect = nullptr;
+		tex = nullptr;
+	}
 	free_gfx(*this);
+}
+
+Sheet::~Sheet()
+{
+	if (tex) {
+		obs_enter_graphics();
+		gs_texture_destroy(tex);
+		obs_leave_graphics();
+	}
 }
 
 PetSource::PetSource(obs_data_t *settings, obs_source_t *src) : source(src)
@@ -714,7 +809,8 @@ PetSource::PetSource(obs_data_t *settings, obs_source_t *src) : source(src)
 		obs_data_erase(settings, "sounds");
 	}
 	// a pet's own "how chatty" (before 0.5 two sliders, then a choice, then seconds in 0.6) is gone:
-	// the account's "Time between reactions" is the only one
+	// the account's pace was the only one (its own pace is back now as "react_every", which only
+	// decides what it acts out: checks still go at the account's pace)
 	for (const char *k : {"mood_every", "mood_gap", "chatty", "chatty_s"})
 		obs_data_erase(settings, k);
 	// 0.6: Auto mod has its own switches (it ran when chat reactions did,
@@ -729,6 +825,12 @@ PetSource::PetSource(obs_data_t *settings, obs_source_t *src) : source(src)
 		}
 	}
 	obs_data_erase(settings, "automod_only");
+	// 0.10: "Pet rips it out" or "It just disappears" became how often it rips (automod_rip, in %)
+	if (obs_data_has_user_value(settings, "automod_show")) {
+		if (!obs_data_has_user_value(settings, "automod_rip"))
+			obs_data_set_int(settings, "automod_rip", obs_data_get_bool(settings, "automod_show") ? 100 : 0);
+		obs_data_erase(settings, "automod_show");
+	}
 	// written by the chat and alert pages that talked to it over obs-websocket (before 0.5)
 	for (const char *k : {"chat_top", "chat_h", "chat_seq", "pet_seq", "pet_user", "pet_color", "alert_kind", "alert_n",
 			      "alert_seq", "mood_kind", "mood_seq", "mood_user", "mood_color", "mood_text", "mood_fx", "mood_fy",
@@ -770,6 +872,8 @@ PetSource::~PetSource()
 		std::lock_guard<std::mutex> g(g_pets_mu);
 		g_pets.erase(this);
 	}
+	guests.clear();   // (before the pets: they use the first one's effect; then their sheets)
+	sheets.clear();
 	std::lock_guard<std::mutex> g(pets_mu_);
 	pets.clear();
 }
@@ -791,6 +895,34 @@ void PetSource::update(obs_data_t *s)
 	swap_alert = obs_data_get_bool(s, "swap_alert");
 	next_random = str(s, "next_in") == "random";
 
+	auto num = [&](const char *k, long long lo, long long hi) { return (int)std::clamp<long long>(obs_data_get_int(s, k), lo, hi); };
+	auto one_of = [&](const char *k, std::initializer_list<const char *> ok) {
+		std::string v = str(s, k);
+		for (const char *o : ok)
+			if (v == o)
+				return v;
+		return std::string(*ok.begin());
+	};
+	raid.min = num("raid_min", 1, 100000);
+	raid.big = num("raid_big", 2, 100000);
+	raid.huge = std::max(raid.big + 1, num("raid_huge", 3, 100000));
+	raid.style = one_of("raid_style", {"party", "zoomies", "guard", "chill"});
+	raid.all = obs_data_get_bool(s, "raid_all");
+	raid.label = obs_data_get_bool(s, "raid_label");
+	raid.text = str(s, "raid_text").substr(0, 160);
+	raid.confetti = obs_data_get_bool(s, "raid_confetti");
+	raid.guests = obs_data_get_bool(s, "raid_guests");
+	raid.per = num("raid_per", 1, 10000);
+	raid.max = num("raid_max", 1, MAX_GUESTS);
+	raid.stay = num("raid_stay", 5, 300);
+	raid.from = one_of("raid_from", {"random", "mine", "list"});
+	raid.packs.clear();
+	for (auto &id : split(str(s, "raid_packs"), ','))
+		if (!trim(id).empty())
+			raid.packs.push_back(trim(id));
+	raid.side = one_of("raid_side", {"both", "left", "right"});
+	raid.guest_sounds = obs_data_get_bool(s, "raid_guest_sounds");
+
 	// the pets: as many as asked for (a new one starts off screen; balance() brings it on)
 	int n = (int)std::clamp<long long>(obs_data_get_int(s, "pets"), 1, MAX_PETS);
 	{
@@ -802,6 +934,8 @@ void PetSource::update(obs_data_t *s)
 	}
 	for (auto &p : pets)
 		p->update(s);
+	for (auto &g : guests)
+		g->update(s);
 	profile_changed();
 }
 
@@ -901,12 +1035,12 @@ void PetSource::hub_event(const HubEvent &e)
 		post([e](PetSource &o) {
 			if (!o.lead_->reactions || !o.lead_->twitch_alerts)
 				return;
-			for (Pet *p : o.reactors(e.kind)) {
-				p->has_alert = true;
-				p->next_alert = {e.kind, e.n};
-				p->swap_after = o.swap_alert;
-				p->react_at = o.now;
-			}
+			Alert a;
+			a.kind = e.kind;
+			a.n = e.n;
+			a.user = e.user;
+			a.color = e.color.empty() ? "" : soften(e.color);
+			o.alert(a, false);
 		});
 		break;
 	case HubEvent::T::Redeem:
@@ -1034,7 +1168,7 @@ void Pet::tick(double dt)
 	quiet += dt;
 	if (label_on) {
 		label_t += dt;
-		if (label_t > LABEL_LIFE)
+		if (label_t > label_life)
 			label_on = false;
 	}
 	react(*this);
@@ -1203,13 +1337,154 @@ void PetSource::tick(float seconds)
 	balance(dt);
 	for (auto &p : pets)
 		p->tick(dt);
+	tick_guests(dt);
 }
 
 void PetSource::render()
 {
+	for (auto &g : guests)   // (behind the streamer's own pets)
+		if (g->on_stage)
+			g->render();
 	for (auto &p : pets)
 		if (p->on_stage)
 			p->render();
+}
+
+// ------------------------------------------------------------------ alerts and raids
+
+// An alert to the pets that react to it. A raid: every pet on screen ("raid_all") or the one the
+// rules pick, the first of them names the raider; and the visitors come. `test`: from a test
+// button, so it plays whatever the smallest raid is.
+void PetSource::alert(const Alert &a0, bool test)
+{
+	Alert a = a0;
+	std::vector<Pet *> to;
+	if (a.kind == "raid") {
+		a.n = std::max(1, a.n);   // (a Kick host can come without a count)
+		if (!test && a.n < raid.min) {
+			info("a raid of %d: smaller than the smallest raid it reacts to (%d)", a.n, raid.min);
+			return;
+		}
+		to = raid.all ? able(stage(), "raid") : reactors("raid");
+		start_party(a.n);
+	} else {
+		to = reactors(a.kind);
+	}
+	int order = 0;
+	for (Pet *p : to) {
+		a.order = order++;
+		p->has_alert = true;
+		p->next_alert = a;
+		p->swap_after = swap_alert;
+		p->react_at = now;
+	}
+}
+
+// A visitor's character sheet, loaded once and kept for the next raid (nullptr: it won't load).
+SheetPtr PetSource::sheet_for(const std::string &dir)
+{
+	auto it = sheets.find(dir);
+	if (it != sheets.end())
+		return it->second;
+	std::string err;
+	SheetPtr sh;
+	uint64_t t0 = os_gettime_ns();   // (on the graphics thread: the log says how long a first raid's loading takes)
+	if (PackPtr P = load_pack(dir, err)) {
+		if (gs_texture_t *t = sheet_texture(P->sheet, P->look)) {
+			sh = std::make_shared<Sheet>();
+			sh->pack = P;
+			sh->tex = t;
+			obs_enter_graphics();
+			sh->w = gs_texture_get_width(t);
+			sh->h = gs_texture_get_height(t);
+			obs_leave_graphics();
+		} else {
+			err = "the sprite sheet didn't load: " + P->sheet;
+		}
+	}
+	if (!sh)
+		warn("a raid visitor didn't come (%s): %s", dir.c_str(), err.c_str());
+	else
+		info("raid visitor %s loaded in %.1f ms", sh->pack->name.c_str(), (os_gettime_ns() - t0) / 1e6);
+	sheets[dir] = sh;   // (one that failed isn't tried again at every raid)
+	return sh;
+}
+
+// One visitor for every `per` raiders, up to `max` on screen (a raid during a party tops it up).
+// Which characters: any installed one at random, the streamer's pets' or the ones picked; shuffled,
+// round again when there are more visitors than characters. They come in one by one (tick_guests).
+void PetSource::start_party(int n)
+{
+	if (!raid.guests || !lead_ || !lead_->effect)
+		return;
+	int room = raid.max - (int)guests.size() - (int)guests_due.size();
+	int want = std::min(room, (n + raid.per - 1) / raid.per);
+	if (want <= 0)
+		return;
+	auto all = list_packs();
+	std::vector<std::string> from;
+	if (raid.from == "mine") {
+		Data s(obs_source_get_settings(source));
+		for (auto &p : pets)
+			if (p->pack)
+				from.push_back(pack_path(s.get(), p->slot));
+	} else if (raid.from == "list") {
+		for (auto &id : raid.packs)
+			for (auto &pk : all)
+				if (pk.id == id)
+					from.push_back(pk.path);
+	}
+	if (from.empty())   // random, or none of the picked ones is installed
+		for (auto &pk : all)
+			from.push_back(pk.path);
+	if (from.empty())
+		return;
+	std::vector<std::string> bag;
+	while ((int)bag.size() < want) {
+		std::vector<std::string> round = from;
+		for (int i = (int)round.size() - 1; i > 0; i--)
+			std::swap(round[i], round[rnd_int(0, i)]);
+		bag.insert(bag.end(), round.begin(), round.end());
+	}
+	if (guests_due.empty())
+		guest_t = 0.9;   // (they come in once the pets have noticed)
+	guests_due.insert(guests_due.end(), bag.begin(), bag.begin() + want);
+	if (guests.empty())
+		guest_dir = raid.side == "left" ? -1 : raid.side == "right" ? 1 : (rnd(0, 1) < 0.5 ? -1 : 1);
+	info("a raid of %d: %d visitor%s coming", n, want, want == 1 ? "" : "s");
+}
+
+void PetSource::tick_guests(double dt)
+{
+	if (!guests_due.empty()) {
+		guest_t -= dt;
+		if (guest_t <= 0) {
+			std::string dir = guests_due.front();
+			guests_due.erase(guests_due.begin());
+			if (SheetPtr sh = sheet_for(dir)) {
+				Data s(obs_source_get_settings(source));
+				auto g = std::make_unique<Pet>(this, sh, s.get());
+				g->on_stage = true;
+				g->stage_at = now;
+				guest_arrive(*g, guest_dir, guest_n++);
+				g->guest_until = g->now + raid.stay + rnd(0, 4);
+				guests.push_back(std::move(g));
+				if (raid.side == "both")
+					guest_dir = -guest_dir;
+			}
+			guest_t = rnd(0.18, 0.42);
+		}
+	}
+	for (auto &g : guests) {
+		// (stuck in something long: it goes anyway)
+		if (g->started && !g->leaving && g->mode != Mode::Air && g->now > g->guest_until + 12)
+			leave_stage(*g, g->x < W / 2 ? -1 : 1);
+		g->tick(dt);
+	}
+	// gone off screen: done (after the loop, not inside its own last step)
+	guests.erase(std::remove_if(guests.begin(), guests.end(), [](auto &g) { return !g->on_stage; }), guests.end());
+	if (guests.empty() && guests_due.empty())
+		guest_n = 0;
 }
 
 // ------------------------------------------------------------------ tests
@@ -1227,6 +1502,14 @@ void PetSource::test(const std::string &what, const std::string &pack_id)
 		} else if (what.rfind("mood:", 0) == 0) {
 			if (Pet *p = o.pick(what == "mood:automod" ? "yank" : what.substr(5)))
 				to.push_back(p);
+		} else if (what != "pet") {   // an alert: the way a real one comes (a raid brings its visitors)
+			auto c = what.find(':');
+			Alert a;
+			a.kind = what.substr(0, c);
+			a.n = c == std::string::npos ? 1 : std::stoi(what.substr(c + 1));
+			a.user = "inkwell";
+			o.alert(a, true);
+			return;
 		} else {
 			to = o.reactors(what.substr(0, what.find(':')));
 		}
@@ -1243,7 +1526,7 @@ void PetSource::test(const std::string &what, const std::string &pack_id)
 			} else {
 				auto c = what.find(':');
 				p.has_alert = true;
-				p.next_alert = {what.substr(0, c), c == std::string::npos ? 1 : std::stoi(what.substr(c + 1))};
+				p.next_alert = {what.substr(0, c), c == std::string::npos ? 1 : std::stoi(what.substr(c + 1)), "inkwell", ""};
 				p.swap_after = o.swap_alert;
 				p.react_at = o.now;
 			}
@@ -1260,7 +1543,7 @@ void PetSource::act_out(Pet &p, const std::string &kind, const std::string &user
 		with_chat(p, [&](ChatSource &c) {
 			id = c.add_test_line(user, text, "#1E90FF");
 			if (automod)
-				c.strike(id);
+				c.strike(id, p.mood.hide_deletes);
 		});
 	p.has_mood = true;
 	p.next_mood = MoodReq{kind, p.now, user, "#a6c1db", text, id, 0.35, 0.93, automod, true};

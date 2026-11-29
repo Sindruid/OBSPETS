@@ -52,6 +52,7 @@ const MORE_TESTS = [
 		['gift:20', '20 Gifts'],
 		['bits:1000', '1,000 Bits'],
 		['raid:60', 'Big raid (60)'],
+		['raid:150', 'Huge raid (150)'],
 	]],
 	['Chat moods', [
 		['mood:happy', 'Happy hop'],
@@ -79,6 +80,7 @@ const PET_SECTIONS = [
 	{ id: 'pets', label: 'Pets' },
 	{ id: 'scene', label: 'Chat & Scene' },
 	{ id: 'reactions', label: 'Reactions & AI' },
+	{ id: 'raids', label: 'Raids' },
 	{ id: 'automod', label: 'Auto mod' },
 	{ id: 'try', label: 'Test Chat' },
 	{ id: 'habits', label: 'Sound & Habits' },
@@ -229,13 +231,70 @@ function setSaved(text, cls = '') {
 
 async function api(what, params = {}, init = {}) {
 	const q = new URLSearchParams({ ...params, k: KEY });
-	const r = await fetch(`/settings/api/${what}?${q}`, init);
+	let r;
+	try {
+		r = await fetch(`/settings/api/${what}?${q}`, init);
+	} catch (err) {
+		obsGone('closing');   // (nothing answers on that address)
+		throw err;
+	}
 	if (!r.ok) {
 		let why = r.statusText;
 		try { why = (await r.json()).error || why; } catch { /* not json */ }
-		throw new Error(why);
+		const err = Object.assign(new Error(why), { status: r.status });
+		if (r.status === 503 || r.status === 403) obsGone(r.status === 403 ? 'key' : why);
+		throw err;
 	}
 	return r.json();
+}
+
+// ------------------------------------------------------------------ OBS closed (or starting)
+
+// Every few seconds: is OBS still there? While it isn't (closed, starting, switching scene
+// collections: /settings/api/ answers 503), the page says so instead of what it last saw, and
+// reloads once OBS is back on the same address (it keeps its port and key).
+const OBS_GONE = {
+	closing: ['OBS is closed', 'Open OBS again and this page comes back by itself.'],
+	starting: ['OBS is starting…', 'This page comes back once it has loaded your scenes.'],
+	switching: ['OBS is loading a scene collection…', 'This page comes back once it has loaded.'],
+	key: ['Open Settings again from OBS', 'This page belongs to an OBS that has closed. In OBS: Tools → OBSPETS: Settings.'],
+};
+let obsGoneWhy = '';
+
+function obsGone(why) {
+	why = OBS_GONE[why] ? why : 'closing';
+	if (obsGoneWhy === why) return;
+	obsGoneWhy = why;
+	document.body.classList.add('obs-gone');
+	let box = $('#obsGone');
+	if (!box) {
+		box = h('div', { id: 'obsGone', class: 'empty-page' });
+		$('#emptyState').after(box);
+	}
+	const [title, text] = OBS_GONE[why];
+	box.replaceChildren(h('div', { class: 'empty-box' }, h('h2', { text: title }), h('p', { text })));
+}
+
+async function obsPing() {
+	try {
+		const r = await fetch(`/settings/api/ping?${new URLSearchParams({ k: KEY })}`, { cache: 'no-store' });
+		if (r.ok) {
+			if (obsGoneWhy && obsGoneWhy !== 'key') location.reload();   // (back: load what this OBS has)
+			return;
+		}
+		let why = '';
+		try { why = (await r.json()).error || ''; } catch { /* not json */ }
+		obsGone(r.status === 403 ? 'key' : why);
+	} catch {
+		obsGone('closing');   // (nothing answers on that address)
+	}
+}
+
+function watchObs() {
+	setTimeout(async () => {
+		if (!document.hidden || obsGoneWhy) await obsPing();
+		if (obsGoneWhy !== 'key') watchObs();
+	}, obsGoneWhy ? 1500 : 4000);
 }
 
 async function doAction(payload) {
@@ -1124,7 +1183,7 @@ function renderBanners() {
 					class: 'banner-sub',
 					text: out
 						? 'Your pets don’t react to chat, and Auto mod doesn’t delete spam. Alerts, channel points and everything else still work. Add credit and they start again within a minute or so, by themselves.'
-						: `About ${Number(acct.reactions_left || 0).toLocaleString()} reactions to chat left (${creditText(acct.credit_micro)}). When it runs out, reactions to chat and Auto mod stop.`,
+						: `About ${Number(acct.reactions_left || 0).toLocaleString()} chat checks left (${creditText(acct.credit_micro)}). When it runs out, reactions to chat and Auto mod stop.`,
 				}),
 			),
 			h('div', { class: 'banner-actions' }, addCreditLink(acct, 'primary small')),
@@ -1292,7 +1351,13 @@ function renderPetRail(src) {
 		const credit = acct.signed_in && acct.react_on !== false && (acct.credit_state === 'out' || acct.credit_state === 'low') ? acct.credit_state : '';
 		if (sec.id === 'automod' && acct.signed_in) {
 			if (/auto mod/i.test(acct.twitch_missing + acct.kick_missing)) right = h('span', { class: 'nav-dot warn' });
-			else if (automodRunning(src)) right = h('span', { class: 'nav-dot' + (credit === 'out' ? ' err' : credit ? ' warn' : ''), title: credit === 'out' ? 'Out of credit' : credit ? 'Credit is running low' : '' });
+			else if (automodRunning(src)) {
+				const stopped = acct.automod_state && acct.automod_state !== 'running';   // (Hub::automod_state)
+				right = h('span', {
+					class: 'nav-dot' + (stopped || credit === 'out' ? ' err' : credit ? ' warn' : ''),
+					title: stopped ? 'Not deleting anything' : credit ? 'Credit is running low' : 'Watching chat',
+				});
+			}
 		}
 		if (sec.id === 'reactions' && credit) right = h('span', { class: 'nav-dot ' + (credit === 'out' ? 'err' : 'warn'), title: credit === 'out' ? 'Out of credit' : 'Credit is running low' });
 		if (sec.id === 'account') {
@@ -1368,6 +1433,7 @@ function renderPetContent(src) {
 		case 'pets': box.append(...buildPetSlotsSection(src)); break;
 		case 'scene': box.append(...buildPetSceneSection(src)); break;
 		case 'reactions': box.append(...buildPetReactionsSection(src)); break;
+		case 'raids': box.append(...buildPetRaidsSection(src)); break;
 		case 'automod': box.append(...buildPetAutomodSection(src)); break;
 		case 'habits': box.append(...buildPetHabitsSection(src)); break;
 		case 'label': box.append(...buildPetLabelSection(src)); break;
@@ -1931,8 +1997,18 @@ function buildPetReactionsSection(src) {
 			acct.mood_note ? h('span', { class: 'card-desc', text: acct.mood_note }) : null,
 		),
 		h('div', { class: 'card-body' },
-			makeToggleRow('React to chat', 'AI reads chat and picks a reaction.',
+			makeToggleRow('React to chat', 'Each chat check also picks a reaction, and rates the moment small, clear or big.',
 				cfg.moods !== false, (v) => patchSource(src.name, { moods: v }, { immediate: true })),
+			(() => {   // its pace: mood-pace.hpp (Hub::mood_tick)
+				const every = Number(cfg.react_every ?? 20);
+				const stops = REACT_EVERY.includes(every) ? REACT_EVERY : REACT_EVERY.concat(every).sort((a, b) => a - b);
+				const row = makeSliderRow('React at most every', (i) => `Clear moments after ${gapText(stops[i])}, small ones after ${gapText(2 * stops[i])}. Auto mod doesn't wait.`, {
+					value: Math.max(0, stops.indexOf(every)), min: 0, max: stops.length - 1, step: 1,
+					format: (i) => gapText(stops[i]),
+					onChange: (i, imm) => patchSource(src.name, { react_every: stops[i] }, { immediate: imm }),
+				});
+				return row;
+			})(),
 			makeRow('Ignore these chatters', 'Comma-separated, usually bots.',
 				h('div', { style: { width: '100%' } },
 					ignoreInput,
@@ -1975,12 +2051,228 @@ function buildPetReactionsSection(src) {
 	];
 }
 
+// ------------------------------------------------------------------ raids
+
+// What a raid does: the source's "raid_*" settings (RaidRules in src/pet.hpp, read in
+// PetSource::update). Keep the defaults here in step with PetSource::defaults.
+const RAID_DEFAULTS = {
+	raid_min: 1, raid_big: 10, raid_huge: 50, raid_style: 'party', raid_all: true, raid_label: true,
+	raid_text: '{raider} is raiding with {viewers}!', raid_confetti: true, raid_guests: true, raid_per: 5,
+	raid_max: 8, raid_stay: 25, raid_from: 'random', raid_packs: '', raid_side: 'both', raid_guest_sounds: false,
+};
+const RAID_MAX_GUESTS = 16;
+const RAID_STYLES = [
+	['party', 'Welcome party', 'Laps, then up and down with hearts. Bigger raids get more laps, hops and swats.'],
+	['zoomies', 'Zoomies', 'Tears up and down the floor (more for a bigger raid), then a big hop.'],
+	['guard', 'Guard pet', 'Startled at first, then it sees they’re friends and welcomes them in.'],
+	['chill', 'Chill', 'Looks over, pleased, and sends hearts their way. No running about.'],
+];
+// the label as the plugin fills it in (raid_fill in src/pet.cpp)
+function raidText(t, n, raider) {
+	return t.replaceAll('{viewers}', `${n} viewer${n === 1 ? '' : 's'}`).replaceAll('{n}', String(n)).replaceAll('{raider}', raider);
+}
+
+function buildPetRaidsSection(src) {
+	const cfg = src.settings;
+	const R = (k) => cfg[k] ?? RAID_DEFAULTS[k];
+	const save = (patch, now = false) => patchSource(src.name, patch, { immediate: now });
+	const rerender = () => renderPetContent(src);
+	const nPets = clamp(Number(cfg.pets) || 1, 1, MAX_PETS);
+
+	// alerts off, or no pet reacts to raids: say so up top
+	const notes = [];
+	if (cfg.reactions === false || cfg.twitch_alerts === false)
+		notes.push(h('div', { class: 'info-box inline warn' },
+			h('span', { class: 'grow', text: 'Alerts are off (Reactions & AI), so raids are ignored. The test buttons below still work.' }),
+			h('button', { type: 'button', class: 'small ghost', text: 'Reactions & AI', onclick: () => { S.section = 'reactions'; renderPetRail(src); rerender(); } }),
+		));
+	else if (Array.from({ length: nPets }, (_, i) => cfg[doKey('raid', i)] === false).every(Boolean))
+		notes.push(h('div', { class: 'info-box inline warn' },
+			h('span', { class: 'grow', text: 'None of your pets reacts to raids (Pets, each pet’s reactions). Visitors still come.' }),
+		));
+
+	// --- when a raid comes in
+	const styleNow = R('raid_style');
+	const styleHint = h('div', { class: 'row-hint', text: (RAID_STYLES.find((s) => s[0] === styleNow) || RAID_STYLES[0])[2] });
+	const styleRow = makeSegRow('Style', null, RAID_STYLES.map(([v, label]) => [v, label]), styleNow, (v) => {
+		styleHint.textContent = RAID_STYLES.find((s) => s[0] === v)[2];
+		save({ raid_style: v }, true);
+	});
+	styleRow.querySelector('.row-label').after(styleHint);
+
+	const sizeFmt = (v) => (v <= 1 ? 'Any size' : `${v.toLocaleString()}+`);
+	const intParse = (t) => Number(String(t).replace(/[^0-9]/g, ''));
+	const big = Number(R('raid_big')), huge = Number(R('raid_huge'));
+	const reactCard = h('div', { class: 'card' },
+		h('div', { class: 'card-hd' },
+			h('h3', { text: 'When a raid comes in' }),
+			h('span', { class: 'card-desc', text: 'Twitch raids, and hosts on Kick.' }),
+		),
+		h('div', { class: 'card-body' },
+			styleRow,
+			makeToggleRow('Every pet on screen reacts', 'Off: only the pet whose turn it is (Pets, Multiple pets).',
+				R('raid_all') !== false, (v) => save({ raid_all: v }, true)),
+			makeSliderRow('Smallest raid', 'Smaller raids are ignored.', {
+				value: Number(R('raid_min')), min: 1, max: 100, format: sizeFmt, parse: intParse,
+				onChange: (v, done) => { save({ raid_min: v }, done); if (done) rerender(); },   // (the try-buttons count with it)
+			}),
+			makeSliderRow('Big raid from', 'More laps, a second hop and more confetti.', {
+				value: big, min: 2, max: 500, format: (v) => `${v.toLocaleString()} raiders`, parse: intParse,
+				onChange: (v, done) => {
+					const patch = { raid_big: v };
+					if (v >= Number(R('raid_huge'))) patch.raid_huge = v + 1;   // (huge stays above big)
+					save(patch, done);
+					if (done) rerender();   // (Huge may have moved with it, and the try-buttons count with both)
+				},
+			}),
+			makeSliderRow('Huge raid from', 'Everything, and confetti rains down the whole screen.', {
+				value: huge, min: 3, max: 2000, format: (v) => `${v.toLocaleString()} raiders`, parse: intParse,
+				onChange: (v, done) => {
+					const patch = { raid_huge: v };
+					if (v <= Number(R('raid_big'))) patch.raid_big = Math.max(2, v - 1);
+					save(patch, done);
+					if (done) rerender();
+				},
+			}),
+		),
+	);
+
+	// --- the raid party: visitors
+	const guestsOn = R('raid_guests') !== false;
+	const per = Number(R('raid_per')), most = Number(R('raid_max'));
+	const comes = (n, p, m) => Math.min(m, Math.ceil(n / p));
+	const perHint = (p) => `A raid of 10 brings ${comes(10, p, Number(R('raid_max')))}, a raid of 50 brings ${comes(50, p, Number(R('raid_max')))}.`;
+	const perRow = makeSliderRow('One visitor for every', perHint, {
+		value: per, min: 1, max: 50, format: (v) => `${v} raider${v === 1 ? '' : 's'}`, parse: intParse,
+		onChange: (v, done) => save({ raid_per: v }, done),
+	});
+
+	const from = R('raid_from');
+	const picked = new Set(String(R('raid_packs')).split(',').map((s) => s.trim()).filter(Boolean));
+	const packs = (S.data.packs || []).filter((p) => p.ok !== false);
+	const pickBox = h('div', { class: 'react-chips pick-chips' },
+		...packs.map((p) => {
+			const b = h('button', {
+				type: 'button', class: 'rchip' + (picked.has(p.id) ? ' on' : ''), text: p.name,
+				onclick: () => {
+					if (picked.has(p.id)) picked.delete(p.id); else picked.add(p.id);
+					b.classList.toggle('on', picked.has(p.id));
+					pickNote.hidden = picked.size > 0;
+					save({ raid_packs: [...picked].join(',') }, true);
+				},
+			});
+			return b;
+		}));
+	const pickNote = h('div', { class: 'row-hint', hidden: picked.size > 0, text: 'None picked yet: any character comes until you pick some.' });
+	const pickRow = h('div', { class: 'row-item stack', hidden: from !== 'list' }, pickBox, pickNote);
+	const fromRow = makeSegRow('Who visits', null,
+		[['random', 'Any character'], ['mine', 'My pets’ characters'], ['list', 'Ones I pick']], from, (v) => {
+			pickRow.hidden = v !== 'list';
+			save({ raid_from: v }, true);
+		});
+
+	const partyCard = h('div', { class: 'card' + (guestsOn ? '' : ' is-off') },
+		h('div', { class: 'card-hd' },
+			h('h3', { text: 'The raid party' }),
+			h('span', { class: 'card-desc', text: 'Visitors run in, party with your pets, then head home.' }),
+		),
+		h('div', { class: 'card-body' },
+			makeToggleRow('Visitors come too', 'Other characters come on screen for the raid.', guestsOn, (v) => {
+				partyCard.classList.toggle('is-off', !v);
+				save({ raid_guests: v }, true);
+			}),
+			perRow,
+			makeSliderRow('At most', 'On screen at once. A raid during a party tops it up.', {
+				value: most, min: 1, max: RAID_MAX_GUESTS, format: (v) => `${v} visitor${v === 1 ? '' : 's'}`,
+				onChange: (v, done) => {
+					cfg.raid_max = v;   // (the hint above counts with it)
+					perRow.refresh();
+					save({ raid_max: v }, done);
+				},
+			}),
+			makeSliderRow('They stay', 'About this long, then they run off one by one.', {
+				value: Number(R('raid_stay')), min: 5, max: 120, step: 5, format: (v) => `${v} s`, parse: parseSeconds,
+				onChange: (v, done) => save({ raid_stay: v }, done),
+			}),
+			fromRow,
+			pickRow,
+			makeSegRow('They come in from', null,
+				[['both', 'Both sides'], ['left', 'The left'], ['right', 'The right']], R('raid_side'), (v) => save({ raid_side: v }, true)),
+			makeToggleRow('Visitors make sounds', 'Off: only your own pets are heard. On: like the raid’s sounds (Sound & Habits).',
+				R('raid_guest_sounds') === true, (v) => save({ raid_guest_sounds: v }, true)),
+		),
+	);
+
+	// --- the label and confetti
+	const preview = h('div', { class: 'row-hint' });
+	const textIn = h('input', {
+		type: 'text', maxlength: 160, value: R('raid_text'), placeholder: RAID_DEFAULTS.raid_text,
+		oninput: () => { showPreview(); save({ raid_text: textIn.value }); },
+		onchange: () => save({ raid_text: textIn.value }, true),
+	});
+	const showPreview = () => {
+		const t = textIn.value || '';
+		preview.textContent = t ? 'Looks like: ' + raidText(t, 25, 'inkwell') : 'Empty: no label.';
+	};
+	showPreview();
+	const labelCard = h('div', { class: 'card' },
+		h('div', { class: 'card-hd' }, h('h3', { text: 'Name & confetti' })),
+		h('div', { class: 'card-body' },
+			makeToggleRow('Name the raider', 'A label beside the pet, in the Name Label’s font.',
+				R('raid_label') !== false, (v) => save({ raid_label: v }, true)),
+			makeRow('Label text', '{raider} is who raided, {viewers} is “25 viewers”, {n} is just “25”. Start with {raider} to show their name in its own color.',
+				h('div', { style: { width: '100%' } }, textIn, preview), 'stack'),
+			makeToggleRow('Confetti', 'With a party-popper sound. A huge raid rains it down the whole screen.',
+				R('raid_confetti') !== false, (v) => save({ raid_confetti: v }, true)),
+		),
+	);
+
+	// --- try it, at each size
+	const small = Math.max(Number(R('raid_min')), Math.min(3, big - 1));
+	const tryBtn = (n, label) => {
+		const b = h('button', {
+			type: 'button', class: 'test-btn', text: `${label} (${n.toLocaleString()})`,
+			onclick: () => {
+				b.classList.add('fired');
+				setTimeout(() => b.classList.remove('fired'), 500);
+				runAction({ action: 'test', source: src.name, what: `raid:${Math.min(n, 99999)}` }, { refresh: false });
+			},
+		});
+		return b;
+	};
+	const tryCard = h('div', { class: 'card' },
+		h('div', { class: 'card-hd' },
+			h('h3', { text: 'Try it in OBS' }),
+			h('span', { class: 'card-desc', text: 'A raid from “inkwell”, at each size.' }),
+		),
+		h('div', { class: 'card-body' },
+			h('div', { class: 'test-grid raid-tries' }, tryBtn(small, 'Small raid'), tryBtn(big, 'Big raid'), tryBtn(huge, 'Huge raid')),
+		),
+	);
+
+	return [
+		h('div', { class: 'sec-head' },
+			h('div', {},
+				h('h2', { class: 'sec-title', text: 'Raids' }),
+				h('p', { class: 'sec-sub', text: 'Make a raid an event: your pets welcome the raiders, and visitors join the party.' }),
+			),
+		),
+		...notes,
+		reactCard,
+		partyCard,
+		labelCard,
+		tryCard,
+	];
+}
+
 // The account's reactions to chat: they spend its credit, so sindruid.com keeps them, for every OBS
 // and pet on the account (Hub::set_reacting). Credit and usage stay on sindruid.com.
 // (the pet page's slider has the same stops: GAPS in streamtools/backend/src/pages.js, keep in step)
-// Every second from 3 s (the backend's least) to a minute, then every 5 s to 2 min, every 15 s to 5 min.
+// Every second from 1 s (the backend's least) to a minute, then every 5 s to 2 min, every 15 s to 5 min.
 const GAPS = [];
-for (let g = 3; g <= 300; g += g < 60 ? 1 : g < 120 ? 5 : 15) GAPS.push(g);
+for (let g = 1; g <= 300; g += g < 60 ? 1 : g < 120 ? 5 : 15) GAPS.push(g);
+// A pet's "React at most every" (react_every, PetSource::update clamps it to 5 s - 10 min)
+const REACT_EVERY = GAPS.filter((g) => g >= 5);
 function gapText(g) {   // 5 -> "5 s", 90 -> "1½ min", 75 -> "1 min 15 s"
 	if (g < 60) return `${g} s`;
 	const m = Math.floor(g / 60), s = g % 60;
@@ -2000,7 +2292,7 @@ function creditInfoBox(acct) {
 	const st = acct.credit_state;
 	const text = !st ? 'Credit and usage are on sindruid.com.'
 		: st === 'out' ? 'Credit: used up. Reactions to chat and Auto mod are paused until you add some.'
-		: `Credit: ${creditText(acct.credit_micro)}, about ${Number(acct.reactions_left || 0).toLocaleString()} reactions to chat${st === 'low' ? '. Running low.' : '.'}`;
+		: `Credit: ${creditText(acct.credit_micro)}, about ${Number(acct.reactions_left || 0).toLocaleString()} chat checks${st === 'low' ? '. Running low.' : '.'}`;
 	return h('div', { class: 'info-box inline' + (st === 'out' ? ' err' : st === 'low' ? ' warn' : '') },
 		h('span', { class: 'grow', text }),
 		st ? addCreditLink(acct) : (S.data.backend ? h('a', { class: 'btn small', href: S.data.backend + '/streamtools/obspets', target: '_blank', rel: 'noopener', text: 'sindruid.com ↗' }) : null),
@@ -2017,23 +2309,26 @@ function buildAccountChatCard(acct) {
 		if (now) go(); else timer = setTimeout(go, 600);
 	};
 	const cap = h('input', {
-		type: 'number', min: 0, max: 20000, step: 10, value: cur.daily_cap, style: { width: '110px' },
-		onchange: () => save({ daily_cap: Math.max(0, Math.min(20000, Math.round(Number(cap.value)) || 0)) }, true),
+		type: 'number', min: 0, max: 100000, step: 100, value: cur.daily_cap, style: { width: '110px' },
+		onchange: () => save({ daily_cap: Math.max(0, Math.min(100000, Math.round(Number(cap.value)) || 0)) }, true),
 	});
 	return h('div', { class: 'card' + (cur.on ? '' : ' is-off') },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Chat reactions for your account' }),
-			h('span', { class: 'card-desc', text: 'Every OBS and pet on your account. These use credit.' }),
+			h('h3', { text: 'Chat checks' }),
+			h('span', { class: 'card-desc', text: 'Each check runs Auto mod, picks a reaction and uses credit. Same on every OBS you sign in on.' }),
 		),
 		h('div', { class: 'card-body' },
-			makeToggleRow('React to chat', 'Off: no reactions to chat and no Auto mod, on any OBS.',
+			makeToggleRow('Check chat', 'Off: no Auto mod and no chat reactions, on any OBS.',
 				cur.on, (v) => save({ on: v }, true)),
-			makeSliderRow('Time between reactions', (i) => `The AI looks at chat at most every ${gapText(stops[i])}, and the pet reacts at most that often (getting angry and ripping out a message don't wait). More time makes your credit last longer. The pet still reads every message.`, {
+			makeSliderRow('Check new chat every', (i) => stops[i] < 5
+				// (a check waits for the answer to the one before, ~1.5 s: pages.js perHour)
+				? `Busy chat: up to about ${(Math.round(3600 / Math.max(stops[i], 1.5) / 100) * 100).toLocaleString()} checks an hour. Raise the daily limit to match.`
+				: 'Longer: credit lasts longer, and Auto mod is slower. No new messages, no check.', {
 				value: Math.max(0, stops.indexOf(cur.gap)), min: 0, max: stops.length - 1, step: 1,
 				format: (i) => gapText(stops[i]),
 				onChange: (i, imm) => { if (imm) save({ gap: stops[i] }, false); },
 			}),
-			makeRow('Reactions a day, at most', 'Also caps how much credit a day can use. 0 stops them.', cap),
+			makeRow('Checks a day, at most', 'Past it, Auto mod and chat reactions stop until midnight UTC. 0 stops them.', cap),
 			creditInfoBox(acct),
 		),
 	);
@@ -2064,7 +2359,7 @@ function buildPetAutomodSection(src) {
 	const head = h('div', { class: 'sec-head' },
 		h('div', {},
 			h('h2', { class: 'sec-title', text: 'Auto mod' }),
-			h('p', { class: 'sec-sub', text: 'Reads your Twitch and Kick chat and deletes what you pick below. It never touches you, your mods or your VIPs.' }),
+			h('p', { class: 'sec-sub', text: 'Reads your Twitch and Kick chat and deletes what you pick below.' }),
 		),
 	);
 	if (!acct.signed_in) {
@@ -2083,7 +2378,6 @@ function buildPetAutomodSection(src) {
 
 	// what stops it, if anything
 	const notes = [];
-	if (!acct.moods_server_on) notes.push(h('div', { class: 'info-box warn', text: 'React to chat is off for your account (Reactions & AI), so Auto mod is off too. Turn it back on there.' }));
 	for (const [pf, miss] of [['Twitch', acct.twitch_missing], ['Kick', acct.kick_missing]]) {
 		if (/auto mod/i.test(miss || '')) {
 			notes.push(h('div', { class: 'info-box warn inline' },
@@ -2095,22 +2389,38 @@ function buildPetAutomodSection(src) {
 			));
 		}
 	}
-	if (on && !cats.size) notes.push(h('div', { class: 'info-box warn', text: 'Nothing is ticked below, so Auto mod has nothing to delete.' }));
+
+	// Auto mod runs when any Pet has it on: off here, it may still be on (Hub::automod_state)
+	const elsewhere = !on && !!acct.automod_state && acct.automod_state !== 'off' && acct.automod_state !== 'signed_out';
+	const live = h('div', { class: 'am-live' });
+	const logBody = h('div', { class: 'am-log' });
+	const paint = (a) => { paintAutomodLive(live, a, src); paintAutomodLog(logBody, a); };
+	paint(acct);
+	watchAutomod(paint);
 
 	const mainCard = h('div', { class: 'card' },
 		h('div', { class: 'card-body' },
-			makeToggleRow('Auto mod', on
-				? 'On. Each message is checked as it comes in, and a caught one is deleted within seconds.'
-				: 'Off. Nothing is deleted.', on, (v) => {
+			makeToggleRow('Auto mod', on ? 'Deletes what you tick below, within seconds.'
+				: elsewhere ? 'Off for this Pet, but another Pet has it on, so it still deletes.' : 'Off. Nothing is deleted.', on, (v) => {
 				patchSource(src.name, { automod: v }, { immediate: true, refreshAfter: true });
 				// (switched off for the account, on sindruid.com or another OBS: back on there too)
 				if (v && !acct.automod_on) runAction({ action: 'set_automod', on: true, cats: [...cats].map((value) => ({ value })) });
 			}),
+			on || elsewhere ? live : null,
 			...notes,
+			h('div', { class: 'am-promise', text: 'Never touches you, your mods or your VIPs. Every delete is checked twice. When it isn’t sure, it leaves the message.' }),
 		),
 	);
 
-	const catsCard = h('div', { class: 'card' + (on ? '' : ' is-off') },
+	const logCard = h('div', { class: 'card' },
+		h('div', { class: 'card-hd' },
+			h('h3', { text: 'Recently deleted' }),
+			h('span', { class: 'card-desc', text: 'Wrong one? Make them a VIP: Auto mod never touches VIPs.' }),
+		),
+		h('div', { class: 'card-body' }, logBody),
+	);
+
+	const catsCard = h('div', { class: 'card' + (on || elsewhere ? '' : ' is-off') },
 		h('div', { class: 'card-hd' },
 			h('h3', { text: 'What it deletes' }),
 			h('span', { class: 'card-desc', text: 'For every OBS on your account' }),
@@ -2125,37 +2435,58 @@ function buildPetAutomodSection(src) {
 		),
 	);
 
+	// How Auto mod's deletes show on stream (automod_rip: % a pet rips out, the rest just go; automod_hide)
 	const canRip = cfg.reactions !== false && cfg[doKey('yank', 0)] !== false;
-	const show = cfg.automod_show !== false;
-	const showNotes = {
-		show: canRip
-			? 'The message is deleted for everyone at once. On stream, the pet runs over, rips it out of the chat overlay and pounces on it, crossed out.'
-			: 'The pet can’t do this now: turn on Reactions (Reactions & AI) and its “Rips a message out” reaction (Pets). Until then the message just disappears.',
-		quiet: 'The message is deleted and drops out of the chat overlay. The pet doesn’t react.',
-	};
-	const showNote = h('div', { class: 'info-box' + (show && !canRip ? ' warn' : ''), text: showNotes[show ? 'show' : 'quiet'] });
-	const streamCard = h('div', { class: 'card' + (on ? '' : ' is-off') },
+	const ripNow = Number(cfg.automod_rip ?? (cfg.automod_show === false ? 0 : 100));
+	const rip = ripNow >= 100 ? '100' : ripNow > 0 ? 'some' : '0';
+	let somePct = ripNow > 0 && ripNow < 100 ? clamp(Math.round(ripNow / 5) * 5, 5, 95) : 35;
+	const someRow = makeSliderRow('How often', 'The rest just disappear.', {
+		value: somePct, min: 5, max: 95, step: 5,
+		format: (v) => `${v}% of deletes`,
+		onChange: (v, imm) => {
+			somePct = v;
+			patchSource(src.name, { automod_rip: v }, { immediate: imm });
+		},
+	});
+	someRow.hidden = rip !== 'some';
+	const ripNote = h('div', {
+		class: 'info-box warn',
+		text: 'The pet can’t rip messages out now: turn on Reactions (Reactions & AI) and its “Rips a message out” reaction (Pets). Until then they just disappear.',
+	});
+	ripNote.hidden = rip === '0' || canRip;
+	const streamCard = h('div', { class: 'card' + (on || elsewhere ? '' : ' is-off') },
 		h('div', { class: 'card-hd' },
 			h('h3', { text: 'On stream' }),
-			null,
+			h('span', { class: 'card-desc', text: 'It’s deleted for everyone at once, either way.' }),
 		),
 		h('div', { class: 'card-body' },
-			makeSegRow('When it deletes a message', null, [
-				['show', 'Pet rips it out'],
-				['quiet', 'It just disappears'],
-			], show ? 'show' : 'quiet', (v) => {
-				showNote.textContent = showNotes[v];
-				showNote.classList.toggle('warn', v === 'show' && !canRip);
-				patchSource(src.name, { automod_show: v === 'show' }, { immediate: true });
+			makeSegRow('Pet rips it out', 'Otherwise it just disappears from the chat overlay.', [
+				['100', 'Every time'],
+				['some', 'Sometimes'],
+				['0', 'Never'],
+			], rip, (v) => {
+				ripNote.hidden = v === '0' || canRip;
+				someRow.hidden = v !== 'some';
+				patchSource(src.name, { automod_rip: v === 'some' ? somePct : Number(v) }, { immediate: true });
 			}),
-			showNote,
+			someRow,
+			makeToggleRow('Hide the message', 'Its text turns into a plain bar at once, so nobody on stream reads it.',
+				cfg.automod_hide !== false, (v) => patchSource(src.name, { automod_hide: v }, { immediate: true })),
+			ripNote,
+			h('div', { class: 'info-box', text: 'Playful rips (chat reactions) are never crossed out or hidden.' }),
 		),
 	);
 
 	const moreCard = h('div', { class: 'card' },
 		h('div', { class: 'card-body' },
 			h('div', { class: 'info-box inline' },
-				h('span', { class: 'grow', text: 'Chatters on the ignore list (Reactions & AI) are never checked. Try a message in Test Chat to see what it would delete.' }),
+				h('span', { class: 'grow' },
+					'Chatters on the ignore list in ',
+					h('a', {
+						href: '#', text: 'Reactions & AI',
+						onclick: (e) => { e.preventDefault(); S.section = 'reactions'; renderPetRail(src); renderPetContent(src); },
+					}),
+					' are never checked. Try a message in Test Chat to see what it would delete.'),
 				h('button', {
 					type: 'button', class: 'small ghost', text: 'Test chat',
 					onclick: () => { S.section = 'try'; renderPetRail(src); renderPetContent(src); },
@@ -2164,7 +2495,99 @@ function buildPetAutomodSection(src) {
 		),
 	);
 
-	return [head, mainCard, catsCard, streamCard, moreCard];
+	return [head, mainCard, logCard, catsCard, streamCard, moreCard];
+}
+
+// Auto mod's state (Hub::automod_state), counts and record, kept up to date while its page is
+// open: the hub's own endpoint, every 3 s (no sources, no re-render).
+function watchAutomod(paint) {
+	clearInterval(S.automodTimer);
+	S.automodTimer = setInterval(async () => {
+		if (S.section !== 'automod') { clearInterval(S.automodTimer); return; }
+		if (document.hidden) return;
+		try {
+			const a = await api('automod');
+			Object.assign(S.data.account, a);
+			paint(S.data.account);
+		} catch { /* OBS busy: next time */ }
+	}, 3000);
+}
+
+function agoText(s) {   // 4 -> "4 s ago", 130 -> "2 min ago"
+	return s < 60 ? `${Math.max(0, s)} s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`;
+}
+
+// What stops Auto mod, in a few words, and where to fix it (state: HubStatus::automod_state).
+const AUTOMOD_STOPPED = {
+	checks_off: ['Check chat is off for your account.', 'Reactions & AI', 'reactions'],
+	no_categories: ['Nothing is ticked below.', null, null],
+	credit_out: ['Your credit is used up.', 'Add credit', 'credit'],
+	not_connected: ['Not connected to Twitch or Kick chat.', 'Account', 'account'],
+	no_permission: ['Twitch and Kick haven’t allowed it to delete messages. Sign in again.', 'Account', 'account'],
+	stalled: ['Chat isn’t being checked right now. It keeps trying.', null, null],
+};
+
+function paintAutomodLive(box, a, src) {
+	const st = a.automod_state || '';
+	const n = (v) => Number(v || 0).toLocaleString();
+	if (st === 'off' || st === 'signed_out') { box.replaceChildren(); return; }
+	if (st !== 'running') {
+		const [why, btn, to] = AUTOMOD_STOPPED[st] || [a.automod_detail || 'It isn’t checking chat right now.', null, null];
+		const action = to === 'credit' ? addCreditLink(a)
+			: to ? h('button', { type: 'button', class: 'small', text: btn, onclick: () => { S.section = to; renderPetRail(src); renderPetContent(src); } })
+			: null;
+		box.replaceChildren(h('div', { class: 'am-state err' },
+			h('span', { class: 'am-dot' }),
+			h('span', { class: 'grow' }, h('b', { text: 'Not deleting anything. ' }), why),
+			action,
+		));
+		return;
+	}
+	const ago = Number(a.automod_ago);
+	const stats = [`${n(a.automod_checked)} messages checked`, `${n(a.automod_deleted)} deleted`];
+	if (a.automod_failed > 0) stats.push(`${n(a.automod_failed)} couldn’t be deleted`);
+	box.replaceChildren(
+		h('div', { class: 'am-state ok' },
+			h('span', { class: 'am-dot' }),
+			h('span', { class: 'grow' }, h('b', { text: 'Watching chat. ' }),
+				ago >= 0 ? `Last check ${agoText(ago)}.` : 'It checks the next message that comes in.'),
+		),
+		h('div', { class: 'am-stats', text: `Since OBS started: ${stats.join(' · ')}` }),
+		...(a.automod_missed > 0 ? [h('div', { class: 'info-box warn', text: `${n(a.automod_missed)} messages came too fast to check (over 100 between two checks). Check new chat more often in Reactions & AI.` })] : []),
+	);
+}
+
+function paintAutomodLog(box, a) {
+	const log = a.automod_log || [];
+	const sig = JSON.stringify(log);
+	if (box.dataset.sig === sig) return;   // (unchanged: keep it, and a click in it)
+	box.dataset.sig = sig;
+	if (!log.length) { box.replaceChildren(h('div', { class: 'muted', text: 'Nothing deleted yet.' })); return; }
+	const open = new Set([...box.querySelectorAll('.am-item.shown')].map((el) => el.dataset.key));
+	const day = new Date().toDateString();
+	box.replaceChildren(...log.map((e) => {
+		const t = new Date(e.at * 1000);
+		const when = (t.toDateString() === day ? '' : t.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ') +
+			t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+		const key = `${e.at}|${e.user}`;
+		const text = h('div', { class: 'am-text', text: e.text });
+		const item = h('div', { class: 'am-item' + (e.state === 2 ? ' err' : '') + (open.has(key) ? ' shown' : ''), 'data-key': key },
+			h('div', { class: 'am-head' },
+				h('span', { class: 'am-when', text: when }),
+				h('span', { class: 'am-who', text: e.user }),
+				h('span', { class: 'muted', text: e.platform === 'kick' ? 'Kick' : 'Twitch' }),
+				h('span', { class: 'grow' }),
+				h('span', { class: 'am-result', text: e.state === 1 ? 'Deleted' : e.state === 2 ? 'Not deleted' : e.state === 3 ? 'Deleted by a mod' : 'Deleting…' }),
+				h('button', {
+					type: 'button', class: 'small ghost', text: open.has(key) ? 'Hide' : 'Show message',
+					onclick: (ev) => { const on = item.classList.toggle('shown'); ev.target.textContent = on ? 'Hide' : 'Show message'; },
+				}),
+			),
+			text,
+			e.state === 2 && e.error ? h('div', { class: 'am-error', text: e.error }) : null,
+		);
+		return item;
+	}));
 }
 
 // ------------------------------------------------------------------ TEST CHAT
@@ -2302,6 +2725,7 @@ function buildTryChatSection(src) {
 	return [head, note, composeCard, list].filter(Boolean);
 }
 
+const TRY_WORTH = ['', 'Small moment', 'Clear moment', 'Big moment'];   // the AI's score (mood-pace.hpp)
 function fillTryList(src, list) {
 	const log = S.tryLog.get(src.name) || [];
 	if (!log.length) {
@@ -2322,6 +2746,7 @@ function fillTryList(src, list) {
 			h('div', { class: 'try-verdict' },
 				h('span', { class: 'try-kind', text: tryLabel(r.kind) }),
 				h('span', { class: 'try-look', text: TRY_LOOKS[r.kind] || '' }),
+				r.score > 0 ? h('span', { class: 'try-tag', text: TRY_WORTH[r.score] || '', title: 'Clear and big moments play once the pet’s “React at most every” is up, small ones after twice that.' }) : null,
 				h('span', { class: 'grow' }),
 				r.played ? h('span', { class: 'try-tag', text: 'Played in OBS' }) : null,
 				h('span', {
@@ -2362,7 +2787,7 @@ async function runTry(src, user, text) {
 	}
 	entry.pending = false;
 	if (!res || res.error || !res.ok) entry.error = res?.error || 'Something went wrong. Try again.';
-	else Object.assign(entry, { kind: res.kind, why: res.why, delete: !!res.delete, played: !!res.played, automod: res.allow_delete !== false });
+	else Object.assign(entry, { kind: res.kind, why: res.why, score: Number(res.score) || 0, delete: !!res.delete, played: !!res.played, automod: res.allow_delete !== false });
 	S.tryBusy = false;
 	redraw();
 }
@@ -3550,9 +3975,11 @@ async function start() {
 		return;
 	}
 
+	watchObs();
 	try {
 		await Promise.all([refreshState({ check: true }), loadFonts()]);
 	} catch (err) {
+		if (obsGoneWhy) return;   // (it says why already, and comes back by itself)
 		$('#app').hidden = true;
 		$('#emptyState').hidden = false;
 		$('#emptyState').replaceChildren(h('div', { class: 'empty-box' },

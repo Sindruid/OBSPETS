@@ -391,7 +391,7 @@ void scan(Pet &d)
 			d.owner->status_dirty_ = true;   // (the properties say so, and offer to fix it)
 		}
 	}
-	if (hide != d.chat_hide) {
+	if (hide != d.chat_hide && !d.guest) {   // (a raid visitor has no say in the chat's)
 		d.chat_hide = hide;
 		merge_ignore(d);
 		d.owner->profile_changed();
@@ -469,7 +469,7 @@ void scan(Pet &d)
 			  : d.on == On::Ledge ? ", sitting on top of something on screen"
 			  : d.has_chat        ? ", on the floor next to the chat"
 					      : ", on the floor (the chat isn't on screen)");
-	if (st != d.state_sent) {
+	if (st != d.state_sent && !d.guest) {
 		d.state_sent = st;
 		d.mood.state = st;
 		d.owner->profile_changed();
@@ -815,8 +815,14 @@ static double sleepiness(Pet &d)
 	return z * d.naps;
 }
 
+static void guest_decide(Pet &d);
+
 void decide(Pet &d)
 {
+	if (d.guest) {   // a raid visitor: the party, then home
+		guest_decide(d);
+		return;
+	}
 	d.busy = false;
 	d.act.clear();   // (its own doings from here on)
 	double z = sleepiness(d), e = d.energy;
@@ -1063,8 +1069,16 @@ static void lap(Pet &d, Next n)
 
 // ------------------------------------------------------------------ alerts
 
-bool run_alert(Pet &d, const std::string &kind, int n)
+static void run_raid(Pet &d, const Alert &a);   // (below the chat moods: it uses their steps)
+
+bool run_alert(Pet &d, const Alert &a)
 {
+	const std::string &kind = a.kind;
+	int n = a.n;
+	if (kind == "raid") {
+		run_raid(d, a);
+		return true;
+	}
 	if (kind == "follow") {
 		bool woke = d.anim == "sleep";
 		bang(d);
@@ -1098,24 +1112,6 @@ bool run_alert(Pet &d, const std::string &kind, int n)
 			steps.push_back(hop(13, 0));
 		steps.push_back(fx(face_alert));
 		steps.push_back(hold("idle", 1));
-		chain(d, steps);
-	} else if (kind == "raid") {
-		bang(d, true);
-		face_alert(d);
-		d.sq = 0.3;
-		std::vector<Step> steps = {call("notice"), get_down};
-		for (int i = 0; i < (n >= 50 ? 3 : n >= 10 ? 2 : 1); i++)
-			steps.push_back(lap);
-		steps.push_back([](Pet &dd, Next nx) {
-			double a, b;
-			range(dd, a, b);
-			walk_to(dd, clampd(dd.alert_x, a, b), "run", nx);
-		});
-		steps.push_back(fx(face_alert));
-		steps.push_back(hold("look", 1.8));
-		steps.push_back(say("cheer"));
-		steps.push_back(hop(14, 4));
-		steps.push_back(paw(1));
 		chain(d, steps);
 	} else {
 		return false;
@@ -1261,6 +1257,268 @@ static Step dots_mark(double life, bool away = false)
 static Step what_mark(double life)
 {
 	return fx([life](Pet &d) { mark(d, "what", "mark", life); });
+}
+
+// ------------------------------------------------------------------ raids
+
+// Party colors: they fly for every character, whatever its own colors.
+static const Rgb CONFETTI[] = {{0.97f, 0.79f, 0.20f}, {0.91f, 0.31f, 0.36f}, {0.31f, 0.63f, 1.00f}, {0.22f, 0.84f, 0.48f},
+			       {0.78f, 0.49f, 1.00f}, {1.00f, 0.54f, 0.30f}, {0.93f, 0.89f, 0.87f}};
+static const int CONFETTI_MAX = 240;   // pieces on one pet at once
+
+// `rain`: falling from the top of the screen (less air drag, so it reaches the floor)
+static void confetti_piece(Pet &d, double x, double y, double vx, double vy, double life, double delay, bool rain = false)
+{
+	Part p;
+	p.k = Part::K::Confetti;
+	p.big = rain;
+	p.t = -delay;
+	p.life = life;
+	p.x = x;
+	p.y = y;
+	p.vx = vx;
+	p.vy = vy;
+	p.ph = rnd(0, 6.28);
+	p.f = rnd_int(5, 11) * (rnd(0, 1) < 0.5 ? -1 : 1);   // spin, radians a second
+	p.rgb = CONFETTI[rnd_int(0, (int)(sizeof CONFETTI / sizeof *CONFETTI) - 1)];
+	spawn(d, p);
+}
+
+// A burst over its head, bigger for a bigger raid; a huge raid also rains it down the whole screen.
+static void confetti(Pet &d, int tier)
+{
+	int have = 0;
+	for (auto &p : d.parts)
+		if (p.k == Part::K::Confetti)
+			have++;
+	int n = std::min(tier == 2 ? 70 : tier == 1 ? 46 : 26, CONFETTI_MAX - have);
+	double hx = d.x + d.face * d.pack->head * d.px, hy = d.y - d.pack->top * d.px;
+	for (int i = 0; i < n; i++) {
+		double a = rnd(-3.14159 * 0.88, -3.14159 * 0.12), v = rnd(40, 95) * d.S;
+		confetti_piece(d, hx + rnd(-3, 3) * d.S, hy, std::cos(a) * v, std::sin(a) * v, rnd(2.6, 3.8),
+			       tier == 2 && i % 2 ? 0.35 : 0);   // (a huge raid: a second burst right after)
+	}
+	if (tier == 2)
+		for (int i = 0, m = std::min(110, CONFETTI_MAX - have - n); i < m; i++)
+			confetti_piece(d, rnd(0, d.W), -rnd(4, 40) * d.S, rnd(-10, 10) * d.S, rnd(10, 30) * d.S, rnd(5.5, 7),
+				       rnd(0.2, 1.6), true);
+}
+
+// {n} -> 42, {viewers} -> "42 viewers" (or "1 viewer")
+static std::string raid_fill(std::string t, int n, const std::string &raider)
+{
+	std::string viewers = std::to_string(n) + (n == 1 ? " viewer" : " viewers");
+	for (auto &[k, v] : std::vector<std::pair<std::string, std::string>>{{"{viewers}", viewers}, {"{n}", std::to_string(n)},
+									    {"{raider}", raider}})
+		for (size_t at = 0; (at = t.find(k, at)) != std::string::npos; at += v.size())
+			t.replace(at, k.size(), v);
+	return t;
+}
+
+// The label's text at k times the label font's size (and its outline with it). 1 for every label
+// but a raid's.
+void label_size(Pet &d, double k)
+{
+	if (std::abs(k - d.label_k) < 1e-3 || d.font_key.empty())
+		return;
+	Data font(obs_data_create_from_json(d.font_key.c_str()));
+	if (!font)
+		return;
+	long long size = obs_data_get_int(font.get(), "size");
+	obs_data_set_int(font.get(), "size", std::max(1LL, std::llround((size > 0 ? size : 26) * k)));
+	Data u = data_new();
+	obs_data_set_obj(u.get(), "font", font.get());
+	obs_data_set_int(u.get(), "outline_size", std::lround(4 * k));
+	for (obs_source_t *t : {d.lname, d.lrest})
+		if (t)
+			obs_source_update(t, u.get());
+	d.label_k = k;
+}
+
+// The label: "<raider> is raiding with 42 viewers!", the name in their color when the text starts
+// with it (else all of it in the label's color). Up longer than a channel-point label, bigger,
+// and over the pet's head.
+static void raid_label(Pet &d, const Alert &a)
+{
+	const RaidRules &R = d.owner->raid;
+	if (!R.label || R.text.empty())
+		return;
+	std::string raider = a.user.empty() ? "someone" : a.user;
+	static const std::string RAIDER = "{raider}";
+	if (R.text.rfind(RAIDER, 0) == 0) {
+		std::string rest = raid_fill(R.text.substr(RAIDER.size()), a.n, raider);
+		set_label(d, raider, a.color, &rest, 7.5);
+	} else {
+		static const std::string none;
+		set_label(d, raid_fill(R.text, a.n, raider), "", &none, 7.5);
+		set_text(d.lname, raid_fill(R.text, a.n, raider), d.label_color);
+	}
+	label_size(d, 1.75);
+	d.label_above = true;
+}
+
+// to the alert source, each pet that reacts a little apart (order 0 in the middle, then either side)
+static Step to_alert(int order)
+{
+	return [order](Pet &d, Next n) {
+		double a, b;
+		range(d, a, b);
+		double off = ((order + 1) / 2) * (order % 2 ? 1 : -1) * 2.6 * d.half;
+		walk_to(d, clampd(d.alert_x + off, a, b), "run", [n](Pet &dd) {
+			face_alert(dd);
+			n(dd);
+		});
+	};
+}
+// a lap from one end of where it stands to the other (zoomies)
+static void long_lap(Pet &d, Next n)
+{
+	double a, b;
+	range(d, a, b);
+	double far = (d.x - a > b - d.x) ? a : b;
+	walk_to(d, clampd(far, d.x - d.W * 0.45, d.x + d.W * 0.45), "run", n);
+}
+
+// A raid: how big it is (tier 0, 1 big, 2 huge) and the style picked. The pet with order 0 names
+// the raider and throws the confetti, once it has stopped (a label rides along with it).
+static void run_raid(Pet &d, const Alert &a)
+{
+	const RaidRules &R = d.owner->raid;
+	int tier = R.tier(a.n);
+	bool lead = a.order == 0;
+	Step welcome = fx([a, tier, lead](Pet &dd) {
+		if (!lead)
+			return;
+		raid_label(dd, a);
+		if (dd.owner->raid.confetti) {
+			confetti(dd, tier);
+			sound(dd, "party");
+		}
+	});
+	std::vector<Step> s;
+	if (R.style == "chill") {
+		// looks over, pleased, and sends hearts their way
+		face_alert(d);
+		mark(d, "bang", "bang", 1.0);
+		s = {wake, call("notice"), hold("look", 1.3), welcome, say("cheer"), fx([tier](Pet &dd) { hearts(dd, 4 + 3 * tier); })};
+		if (tier >= 1)
+			s.push_back(hop(9, 3));
+		if (tier >= 2)
+			s.push_back(hop(12, 5));
+		s.push_back(loops("clean", 2));
+	} else if (R.style == "zoomies") {
+		// tears up and down the floor, more for a bigger raid
+		bang(d, true);
+		face_alert(d);
+		d.sq = 0.3;
+		s = {wake, call("notice"), get_down};
+		for (int i = 0; i < 2 + 2 * tier; i++)
+			s.push_back(long_lap);
+		s.push_back(to_alert(a.order));
+		s.push_back(welcome);
+		s.push_back(say("cheer"));
+		s.push_back(hop(16, 3 + 2 * tier));
+		if (tier >= 1)
+			s.push_back(hop(12, 0));
+		s.push_back(loops("clean", 1.5));
+	} else if (R.style == "guard") {
+		// startled at first ("?"), then it sees they're friends
+		face_alert(d);
+		mark(d, "what", "mark", 1.8, true);
+		s = {wake, hold(d.pack->has("scared") ? "scared" : "look", 1.4), hold("look", 0.8), fx([](Pet &dd) { bang(dd, true); }),
+		     call("notice"), get_down, to_alert(a.order), welcome, say("cheer"), hop(14, 4)};
+		if (tier >= 1)
+			s.push_back(paw(1, true));
+		if (tier >= 2)
+			s.push_back(hop(18, 6));
+		s.push_back(loops("clean", 1));
+	} else {
+		// "party": the welcome party, laps first, then up and down with hearts
+		bang(d, true);
+		face_alert(d);
+		d.sq = 0.3;
+		s = {wake, call("notice"), get_down};
+		for (int i = 0; i <= tier; i++)
+			s.push_back(lap);
+		s.push_back(to_alert(a.order));
+		s.push_back(hold("look", tier ? 0.9 : 1.4));
+		s.push_back(welcome);
+		s.push_back(say("cheer"));
+		s.push_back(hop(14, 4));
+		if (tier >= 1) {
+			s.push_back(hop(17, 6));
+			s.push_back(paw(1, true));
+		}
+		if (tier >= 2) {
+			s.push_back(hop(20, 8));
+			s.push_back(paw(2, true));
+		}
+		if (tier == 0)
+			s.push_back(paw(1));
+		s.push_back(loops("clean", 1));
+	}
+	chain(d, s);
+}
+
+// ------------------------------------------------------------------ raid visitors
+
+// A visitor comes in, mills about the party (hops with hearts, runs, looks round, swats, grooms)
+// and heads off when its time is up. Short things, so it leaves on time.
+static void guest_idle(Pet &d)
+{
+	play(d, "idle");
+	after(d, rnd(0.4, 1.5), decide);
+}
+
+static void guest_decide(Pet &d)
+{
+	d.busy = false;
+	d.act = "raid";
+	if (d.now >= d.guest_until) {
+		leave_stage(d, d.x < d.W / 2 ? -1 : 1);
+		return;
+	}
+	double a, b;
+	range(d, a, b);
+	double r = rnd(0, 1);
+	if (r < 0.28) {
+		leap(d, clampd(d.x + rnd(-8, 8) * d.S, a, b), d.y, d.on, rnd(9, 19) * d.S, [](Pet &dd) {
+			if (rnd(0, 1) < 0.6)
+				hearts(dd, rnd_int(1, 3));
+			guest_idle(dd);
+		});
+	} else if (r < 0.48) {
+		double dist = rnd(0.03, 0.12) * d.W * (rnd(0, 1) < 0.5 ? -1 : 1);
+		walk_to(d, clampd(d.x + dist, a, b), "walk", guest_idle);
+	} else if (r < 0.62) {
+		double dist = rnd(0.1, 0.25) * d.W * (rnd(0, 1) < 0.5 ? -1 : 1);
+		walk_to(d, clampd(d.x + dist, a, b), "run", guest_idle);
+	} else if (r < 0.76) {
+		face_alert(d);
+		play(d, "look");
+		after(d, rnd(0.9, 2), decide);
+	} else if (r < 0.86) {
+		play(d, "paw");
+		after(d, anim_len(d, "paw", 1), guest_idle);
+	} else if (r < 0.93) {
+		play(d, "clean");
+		after(d, anim_len(d, "clean", 1.5), guest_idle);
+	} else {
+		guest_idle(d);
+	}
+}
+
+void guest_arrive(Pet &d, int dir, int i)
+{
+	enter_stage(d, dir);
+	d.act = "raid";
+	// spread over the floor, the first ones furthest in
+	double to = clampd(rnd(0.08, 0.5) + (i < 3 ? 0.12 : 0), 0.06, 0.62);
+	leap(d, nearest_floor_x(d, d.W * (dir < 0 ? to : 1 - to)), d.floorY, On::Floor, rnd(24, 40) * d.S, [](Pet &dd) {
+		hearts(dd, rnd_int(1, 2));
+		sound(dd, "cheer");
+		guest_idle(dd);
+	});
 }
 
 static void mood_angry(Pet &d)
@@ -1768,10 +2026,13 @@ bool with_chat(Pet &d, const std::function<void(ChatSource &)> &f)
 	return c != nullptr;
 }
 
-void set_label(Pet &d, const std::string &user, const std::string &color, const std::string *rest)
+void set_label(Pet &d, const std::string &user, const std::string &color, const std::string *rest, double life)
 {
 	if (!d.lname || !d.lrest)
 		return;
+	label_size(d, 1);
+	d.label_above = false;
+	d.label_life = life;
 	set_text(d.lname, user, color.empty() ? std::string("#a6c1db") : color);
 	d.label_solo = rest && rest->empty();
 	set_text(d.lrest, d.label_solo ? std::string(" ") : rest ? *rest : d.label_after, d.label_color);
@@ -1883,7 +2144,7 @@ void react(Pet &d)
 		interrupt(d);
 		d.voice = "alert";
 		d.act = a.kind;
-		if (!run_alert(d, a.kind, a.n))
+		if (!run_alert(d, a))
 			idle_then_decide(d);
 	}
 	// a mood waits for alerts and for the reaction before it to finish, and is dropped if that
@@ -2012,8 +2273,23 @@ void tick_motion(Pet &d, double dt)
 			spawn(d, p);
 		}
 	}
-	for (auto &p : d.parts)
+	for (auto &p : d.parts) {
 		p.t += dt;
+		// confetti tumbles down: thrown up, slowed by the air, swaying, and it comes to rest on the floor
+		if (p.k == Part::K::Confetti && p.t >= 0) {
+			double drag = std::exp(-dt * (p.big ? 0.9 : 1.9));   // (rain: about 64 S a second at most, a burst 30 S)
+			p.vy = p.vy * drag + 58 * d.S * dt;
+			p.vx *= drag;
+			p.ph += p.f * dt;
+			p.x += (p.vx + std::sin(p.t * 4.2 + p.ph * 0.3) * 9 * d.S) * dt;
+			p.y += p.vy * dt;
+			if (p.y > d.floorY) {
+				p.y = d.floorY;
+				p.vy = p.vx = 0;
+				p.f = 0;
+			}
+		}
+	}
 	d.parts.erase(std::remove_if(d.parts.begin(), d.parts.end(), [](const Part &p) { return p.t > p.life; }), d.parts.end());
 
 	// a yanked chat message: falls, bounces off the floor and the ends of the floor, slides to rest

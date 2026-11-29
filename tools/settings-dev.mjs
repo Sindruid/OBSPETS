@@ -175,7 +175,15 @@ const state = {
 		kick_missing: '',
 		moods_server_on: true,
 		automod_on: true, automod: ['bots', 'scams', 'slurs'], ai_gap: 5, react_on: true, daily_cap: 2000,
-		mood_note: 'AI chat reactions active',
+		mood_note: '',
+		// Auto mod (HubStatus): AUTOMOD=running (default), or a state that stops it (credit_out, not_connected, ...)
+		automod_state: process.env.AUTOMOD || 'running', automod_detail: '', automod_ago: 3,
+		automod_checked: 1240, automod_deleted: 3, automod_failed: 1, automod_missed: Number(process.env.MISSED || 0),
+		automod_log: [
+			{ at: Math.floor(Date.now() / 1000) - 95, platform: 'twitch', user: 'cheapviewers_4u', text: 'Best viewers and followers on streamboost dot shop', state: 1, error: '' },
+			{ at: Math.floor(Date.now() / 1000) - 1300, platform: 'kick', user: 'nitro_drop', text: 'free nitro for the first 100 here: dlscord-gift.ru', state: 2, error: 'Kick didn’t allow it. Sign in with Kick again (Account).' },
+			{ at: Math.floor(Date.now() / 1000) - 90000, platform: 'twitch', user: 'promo_bot_77', text: 'wanna become famous? buy followers primes and viewers', state: 1, error: '' },
+		],
 		// the account's credit: CREDIT=ok (default), low, out or unknown (a site that doesn't say)
 		...({
 			ok: { credit_micro: 250000, credit_state: 'ok', reactions_left: 1366 },
@@ -221,6 +229,7 @@ const state = {
 				moods: true,
 				chatty: 'sometimes',
 				automod_only: false,
+				automod_rip: Number(process.env.RIP ?? 100),   // (RIP=35: "Sometimes")
 				ignore: DEFAULT_BOTS,
 				hear: 'both',
 				sfx_happy: 'stream', sfx_zoomies: 'off',   // (a couple set apart, to show "mixed")
@@ -339,9 +348,20 @@ createServer(async (req, res) => {
 		if (u.pathname.startsWith('/settings/api/')) {
 			if (u.searchParams.get('k') !== KEY) return res.writeHead(403).end('{"error":"key"}');
 			const what = u.pathname.slice(14);
+			// PHASE=closing|starting|switching: answers like an OBS that isn't up (settings.js obsGone)
+			if (process.env.PHASE) return res.writeHead(503).end(JSON.stringify({ error: process.env.PHASE }));
+			if (what === 'ping') {
+				res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+				return res.end('{"ok":true}');
+			}
 			if (what === 'state') {
 				res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
 				return res.end(JSON.stringify(state));
+			}
+			if (what === 'automod') {
+				const a = state.account, keys = Object.keys(a).filter((k) => k.startsWith('automod_'));
+				res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+				return res.end(JSON.stringify({ ...Object.fromEntries(keys.map((k) => [k, a[k]])), ai_gap: a.ai_gap }));
 			}
 			if (what === 'fonts') {
 				res.writeHead(200, { 'Content-Type': 'application/json' });

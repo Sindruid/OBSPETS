@@ -87,8 +87,25 @@ static void on_event(enum obs_frontend_event ev, void *)
 {
 	switch (ev) {
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
+		settings_obs_phase(ObsPhase::Up);
 		updater_loaded();
 		credit_notice_start();
+		break;
+	// (the settings page says what OBS is doing while its sources are gone or not loaded yet)
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
+		if (settings_obs_phase() == ObsPhase::Up)
+			settings_obs_phase(ObsPhase::Switching);
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+		if (settings_obs_phase() == ObsPhase::Switching)
+			settings_obs_phase(ObsPhase::Up);
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:   // (on a switch, after CHANGING; else OBS is closing)
+		if (settings_obs_phase() == ObsPhase::Up)
+			settings_obs_phase(ObsPhase::Closing);
+		break;
+	case OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN:
+		settings_obs_phase(ObsPhase::Closing);
 		break;
 	// the Update card waits while any of these runs: updating closes OBS
 	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
@@ -106,6 +123,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 				       ev == OBS_FRONTEND_EVENT_REPLAY_BUFFER_STARTING);
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		settings_obs_phase(ObsPhase::Closing);
 		credit_notice_stop();
 		updater_stop();
 		Hub::get().stop();

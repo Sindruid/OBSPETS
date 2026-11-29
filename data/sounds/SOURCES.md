@@ -40,6 +40,8 @@ After rendering: a 120 Hz high-pass, then −38 LUFS.
 | `pop/pop-1..3.wav` | Sonniss GDC 2024, Rogue Waves – Kawaii UI, `UIClick_Hand Pop UI Diminished 1_RogueWaves_KawaiiUI.wav` (its first three pops) | One pop each, 200 Hz–10 kHz, −41 LUFS |
 | `pop/pop-4.wav` | Sonniss GDC 2023, SmartSoundFX – Cartoon & Infotainment, `PLOP Mouth Drip Dry.wav` | 0.025–0.16 s, 200 Hz–9 kHz, −41 LUFS |
 
+| `party/party.wav` | A popper going off as the confetti flies (a raid). POP is Sonniss GDC 2018, Airborne Sound – Variety 2 Sound Effects, `Cork,Pop,Strong,Classic.wav` 0.012–0.30 s, 140 Hz–9 kHz, 80 ms fade-out. SPILL is Sonniss GDC 2026, Cinematic Sound Design – Hybrid Game & UI Elements, `Cofetti Whoosh Pluck Spill.wav` 0.33–1.86 s (the confetti coming down, after its whoosh and pluck), 300 Hz–14 kHz, 450 ms fade-out | POP, then SPILL 25 ms later at −7 dB, −39 LUFS |
+
 PAT is one soft pat from Sonniss GDC 2026, InMotionAudio – Foley T-Shirt, `FOLYClth_SinglePats04_InMotionAudio_FoleyT-Shirt.wav`: 0.095–0.30 s, 140 Hz–7 kHz.
 
 ## `cat/`: from the sound library

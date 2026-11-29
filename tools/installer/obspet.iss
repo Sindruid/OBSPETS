@@ -231,6 +231,30 @@ begin
   end;
 end;
 
+{ Whether a running program has a file loaded: Windows won't let anyone write to a DLL while a
+  process has it loaded. False when it isn't there. }
+function FileLoaded(Path: String): Boolean;
+var
+  F: TFileStream;
+begin
+  Result := False;
+  if not FileExists(Path) then Exit;
+  try
+    F := TFileStream.Create(Path, fmOpenReadWrite or fmShareDenyNone);
+    F.Free;
+  except
+    Result := True;
+  end;
+end;
+
+{ Whether an OBS has this plugin loaded. Another OBS that doesn't (a portable one, with its own
+  plugins) holds none of these files, so the update doesn't have to wait for it. }
+function PluginInUse(): Boolean;
+begin
+  Result := FileLoaded(ExpandConstant('{app}\obspet.dll')) or
+            FileLoaded(ExpandConstant('{app}\bin\64bit\obspet.dll'));
+end;
+
 { Waits for OBS to be closed: OBS loads plugins only when it starts and holds their files while it
   runs. True once it's closed, False if the person clicked Cancel. }
 function WaitForObsClosed(): Boolean;
@@ -299,7 +323,8 @@ begin
   Result := '';
   if UpdateMode then
   begin
-    { OBS closes itself once it sees the ready file: wait for it (and for every other OBS) }
+    { OBS closes itself once it sees the ready file: wait for it, and for every other OBS that
+      has OBSPETS loaded }
     for I := 1 to 480 do
     begin
       if FileExists(UpdCancel) then
@@ -308,7 +333,7 @@ begin
         Log('update: ' + Result);
         Exit;
       end;
-      if not PidRunning(UpdPid) and not ObsRunning() then
+      if not PidRunning(UpdPid) and not (ObsRunning() and PluginInUse()) then
       begin
         ObsClosed := True;
         Log('update: OBS is closed');

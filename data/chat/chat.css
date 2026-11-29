@@ -82,3 +82,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 @keyframes obspet-fade { from { opacity: 0; } }
 @keyframes obspet-pop { from { opacity: 0; transform: scale(.85); } 70% { transform: scale(1.03); } }
 @keyframes obspet-out { to { opacity: 0; } }
+
+/* Auto mod's, hidden (obspet_strike hide): the message is one quiet bar until the Pet rips it out */
+.msg.redacted .text { color: transparent !important; text-shadow: none !important; text-decoration: none !important;
+  background: linear-gradient(color-mix(in srgb, var(--text) 35%, transparent), color-mix(in srgb, var(--text) 35%, transparent)) 0 50% / 100% .55em no-repeat;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.msg.redacted .text * { visibility: hidden; }

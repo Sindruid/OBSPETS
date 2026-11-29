@@ -65,7 +65,7 @@ const char *const POSES[4] = {"crouch", "rise", "fall", "land"};
 static const std::map<std::string, std::string> POSE_FALLBACK = {
 	{"crouch", "idle"}, {"rise", "crouch"}, {"fall", "rise"}, {"land", "crouch"}};
 static const std::set<std::string> VOICE = {"pet", "notice", "cheer", "question", "plead", "angry"};
-static const std::set<std::string> FOLEY = {"swipe", "land", "pounce", "fling", "pop"};
+static const std::set<std::string> FOLEY = {"swipe", "land", "pounce", "fling", "pop", "party"};
 
 static const std::map<std::string, std::string> DEFAULT_COLORS = {
 	{"heart", "#c42a1f"}, {"glint", "#ece4de"}, {"bang", "#f8c934"}, {"anger", "#db3329"}, {"mark", "#ece4de"},

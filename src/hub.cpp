@@ -1,6 +1,7 @@
 #include "hub.hpp"
 #include "chat-server.hpp"
 #include "chat-source.hpp"
+#include "mood-pace.hpp"
 #include "net.hpp"
 
 #include <obs-frontend-api.h>
@@ -84,6 +85,7 @@ void Hub::start()
 	stop_ = false;
 	net_init();
 	load_account();
+	load_automod_log();
 	scopes_due_ = true;
 	{
 		std::lock_guard<std::mutex> g(m_);
@@ -189,6 +191,13 @@ HubStatus Hub::status()
 	s.settings_saw = HubStatus::credit_state_of(acct_.valid() ? settings_saw_micro_ : -1, credit_low_micro_);
 	s.pets = (int)pets_.size();
 	s.mood_note = mood_note_;
+	automod_state(s);
+	s.automod_ago = am_answered_at_ > 0 ? now_s() - am_answered_at_ : -1;
+	s.automod_checked = am_checked_;
+	s.automod_deleted = am_deleted_;
+	s.automod_failed = am_failed_;
+	s.automod_missed = am_missed_;
+	s.automod_log.assign(automod_log_.rbegin(), automod_log_.rend());
 	s.reward_title = reward_title_;
 	s.reward = rewards_["twitch"].r;
 	s.reward_msg = rewards_["twitch"].msg;
@@ -453,10 +462,15 @@ void Hub::signed_out(const std::string &why)
 		rewards_.clear();
 		reward_title_.clear();
 		credit_micro_ = -1;   // (another account's, next time)
+		// (what Auto mod deleted was this channel's: the next account starts afresh)
+		automod_log_.clear();
+		am_checked_ = am_deleted_ = am_failed_ = am_missed_ = am_report_checked_ = am_report_deleted_ = 0;
+		am_answered_at_ = -1e9;
 	}
 	twitch_gen_++;
 	kick_gen_++;
 	save_account();
+	save_automod_log();
 	notify();
 }
 
@@ -640,7 +654,7 @@ void Hub::fetch_config()
 		before = shown();
 		cfg_moods_on_ = obs_data_get_bool(d.get(), "moods_on");
 		cfg_allow_delete_ = obs_data_get_bool(d.get(), "allow_delete");
-		cfg_gap_ = std::max(3.0, (double)obs_data_get_int(d.get(), "min_gap_s"));
+		cfg_gap_ = std::max(1.0, (double)obs_data_get_int(d.get(), "min_gap_s"));
 		cfg_react_on_ = obs_data_has_user_value(d.get(), "react_on") ? obs_data_get_bool(d.get(), "react_on") : cfg_moods_on_;
 		cfg_daily_cap_ = (int)obs_data_get_int(d.get(), "daily_cap");
 		std::vector<std::string> am;
@@ -785,10 +799,13 @@ void Hub::delete_message(const std::string &msg_id)
 	post_task([this, msg_id] {
 		std::string pf, uid;
 		{
-			std::lock_guard<std::mutex> g(m_);
+			std::unique_lock<std::mutex> lock(m_);
 			auto it = yanked_.find(msg_id);
-			if (it == yanked_.end())
-				return;   // already deleted (by us or a mod), or never ours to delete
+			if (it == yanked_.end()) {
+				lock.unlock();
+				automod_done(msg_id, 3, "");   // a mod deleted it first (Auto mod didn't)
+				return;
+			}
 			pf = it->second;
 			yanked_.erase(it);
 			if (ours_.size() > 1000)
@@ -798,16 +815,134 @@ void Hub::delete_message(const std::string &msg_id)
 		}
 		if (!safe_id(msg_id) || (pf != "kick" && !safe_id(uid))) {
 			warn("not deleting a chat message with an unexpected id");
+			automod_done(msg_id, 2, "Its id looked wrong, so it was left.");
 			return;
 		}
 		long st = pf == "kick" ? kick_api("DELETE", "/chat/" + msg_id, "", nullptr)
 				       : helix("DELETE", "/moderation/chat?broadcaster_id=" + uid + "&moderator_id=" + uid + "&message_id=" + msg_id,
 					       "", nullptr);
-		if (st == 204 || st == 200)
+		if (st == 204 || st == 200 || st == 404) {   // (404: it was gone already)
 			info("deleted a spam message from %s chat", pname(pf).c_str());
-		else
-			warn("couldn't delete a %s chat message (HTTP %ld)", pname(pf).c_str(), st);
+			automod_done(msg_id, 1, "");
+			return;
+		}
+		warn("couldn't delete a %s chat message (HTTP %ld)", pname(pf).c_str(), st);
+		std::string why = !st ? "Couldn't reach " + pname(pf) + "."
+			: st == 401 || st == 403 ? pname(pf) + " didn't allow it. Sign in with " + pname(pf) + " again (Account)."
+			: pname(pf) + " said no (HTTP " + std::to_string(st) + ").";
+		automod_done(msg_id, 2, why);
 	});
+}
+
+// What came of a delete: the record's entry, and its counts.
+void Hub::automod_done(const std::string &msg_id, int state, const std::string &error)
+{
+	{
+		std::lock_guard<std::mutex> g(m_);
+		auto it = std::find_if(automod_log_.begin(), automod_log_.end(), [&](const AutomodEntry &e) { return e.id == msg_id; });
+		if (it == automod_log_.end() || it->state == 1)
+			return;
+		it->state = state;
+		it->error = error;
+		if (state == 1) {
+			am_deleted_++;
+			am_report_deleted_++;
+		} else if (state == 2) {
+			am_failed_++;
+		}
+	}
+	save_automod_log();
+}
+
+// Why Auto mod isn't deleting anything right now, if it isn't (the first thing in the way).
+void Hub::automod_state(HubStatus &s)
+{
+	bool any = std::any_of(profiles_.begin(), profiles_.end(), [](const auto &kv) { return kv.second.on && kv.second.allow_delete; });
+	// every platform it's signed in with lacks the permission to delete
+	auto lacks = [](const std::string &missing) { return missing.find("Auto mod") != std::string::npos; };
+	bool may = (acct_.twitch.on() && !lacks(twitch_missing_)) || (acct_.kick.on() && !lacks(kick_missing_));
+	// a message no check has answered for a while (the AI or sindruid.com keeps failing)
+	double t = now_s();
+	bool stalled = std::any_of(lines_.begin(), lines_.end(), [&](const Line &l) { return l.is_new && t - l.at > 30; });
+	std::string st = !acct_.valid() ? "signed_out"
+		: !any || !cfg_allow_delete_ ? "off"
+		: !cfg_moods_on_ ? "checks_off"
+		: cfg_automod_.empty() ? "no_categories"
+		: credit_micro_ == 0 ? "credit_out"
+		: !mood_note_.empty() ? "paused"
+		: !twitch_live_ && !kick_live_ ? "not_connected"
+		: !may ? "no_permission"
+		: stalled ? "stalled"
+		: "running";
+	s.automod_state = st;
+	s.automod_detail = st == "paused" ? mood_note_ : "";
+}
+
+// The record of what Auto mod deleted, kept across restarts for the streamer to look back at. It
+// holds what people wrote, so it's encrypted for this Windows user, like the sign-in.
+void Hub::load_automod_log()
+{
+	Data f(obs_data_create_from_json_file(config_path("automod-log.json").c_str()));
+	std::string json;
+	if (!f || !unprotect(str(f.get(), "protected"), json))
+		return;
+	Data d(obs_data_create_from_json(json.c_str()));
+	obs_data_array_t *arr = d ? obs_data_get_array(d.get(), "log") : nullptr;
+	std::lock_guard<std::mutex> g(m_);
+	automod_log_.clear();
+	for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
+		Data o(obs_data_array_item(arr, i));
+		AutomodEntry e;
+		e.at = obs_data_get_double(o.get(), "at");
+		e.platform = str(o.get(), "platform");
+		e.user = str(o.get(), "user");
+		e.text = str(o.get(), "text");
+		e.id = str(o.get(), "id");
+		e.state = (int)obs_data_get_int(o.get(), "state");
+		e.error = str(o.get(), "error");
+		if (e.state == 0) {   // (OBS closed before it heard back)
+			e.state = 2;
+			e.error = "OBS closed before " + pname(e.platform) + " answered.";
+		}
+		automod_log_.push_back(e);
+	}
+	obs_data_array_release(arr);
+}
+
+void Hub::save_automod_log()
+{
+	std::string path = config_path("automod-log.json");
+	Data d = data_new();
+	obs_data_array_t *arr = obs_data_array_create();
+	size_t n;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		n = automod_log_.size();
+		for (auto &e : automod_log_) {
+			Data o = data_new();
+			obs_data_set_double(o.get(), "at", e.at);
+			obs_data_set_string(o.get(), "platform", e.platform.c_str());
+			obs_data_set_string(o.get(), "user", e.user.c_str());
+			obs_data_set_string(o.get(), "text", e.text.c_str());
+			obs_data_set_string(o.get(), "id", e.id.c_str());
+			obs_data_set_int(o.get(), "state", e.state);
+			obs_data_set_string(o.get(), "error", e.error.c_str());
+			obs_data_array_push_back(arr, o.get());
+		}
+	}
+	obs_data_set_array(d.get(), "log", arr);
+	obs_data_array_release(arr);
+	if (!n) {
+		os_unlink(path.c_str());
+		return;
+	}
+	std::string sealed = protect(obs_data_get_json(d.get()));
+	if (sealed.empty())
+		return;   // (Windows couldn't encrypt it: this session's record still shows)
+	os_mkdirs(config_path("").c_str());
+	d = data_new();
+	obs_data_set_string(d.get(), "protected", sealed.c_str());
+	obs_data_save_json_safe(d.get(), path.c_str(), "tmp", "bak");
 }
 
 void Hub::mood_not_shown(const std::string &kind)
@@ -946,8 +1081,8 @@ void Hub::set_automod(bool on, const std::vector<std::string> &cats)
 // what the credit on sindruid.com is spent on). Like Auto mod: shown at once, the site has the last word.
 void Hub::set_reacting(bool on, int gap_s, int daily_cap)
 {
-	gap_s = std::clamp(gap_s, 3, 600);
-	daily_cap = std::clamp(daily_cap, 0, 20000);
+	gap_s = std::clamp(gap_s, 1, 600);
+	daily_cap = std::clamp(daily_cap, 0, 100000);
 	std::string tok;
 	{
 		std::lock_guard<std::mutex> g(m_);
@@ -1184,6 +1319,7 @@ ChatTry Hub::try_chat(PetClient *pet, const std::string &user, const std::string
 	if (out.kind.empty())
 		out.kind = "none";
 	out.why = d ? str(d.get(), "why") : "";
+	out.score = mood_score(out.kind, d && obs_data_has_user_value(d.get(), "score") ? obs_data_get_int(d.get(), "score") : -1);
 	out.del = d && obs_data_get_bool(d.get(), "delete") && prof.allow_delete;
 	if (out.del)
 		out.kind = "yank";
@@ -1305,6 +1441,9 @@ void Hub::mood_loop()
 
 // ------------------------------------------------------------------ moods
 
+// The most chat lines a check sends: the newest, new or not (the backend keeps as many).
+static const size_t CHAT_LINES = 100;
+
 // A chat line from either platform (pf "" = a test line from the pet's window).
 void Hub::hear(const std::string &pf, const std::string &user, const std::string &text, const std::string &color,
 	       const std::string &id, bool trusted)
@@ -1330,13 +1469,18 @@ void Hub::hear(const std::string &pf, const std::string &user, const std::string
 		if (std::find(ig.begin(), ig.end(), lower(user)) != ig.end())
 			return;
 	}
-	lines_.push_back({user, t.substr(0, 300), color, id, pf, trusted, true});
-	while (lines_.size() > 25)
+	lines_.push_back({user, t.substr(0, 300), color, id, pf, trusted, true, false, now_s(), ++line_seq_});
+	while (lines_.size() > CHAT_LINES) {
+		if (lines_.front().is_new && now_s() - am_answered_at_ < 120)
+			am_missed_++;   // (more than CHAT_LINES between two checks: Auto mod never saw it)
 		lines_.pop_front();
+	}
 }
 
-// One question for everything new, as soon as the pace allows: at once when nothing was asked in
-// the last few seconds, else when that time is up (with everything that came in meanwhile).
+// A check: one question for everything new, as soon as the account's pace allows (at once when
+// nothing was asked in the last few seconds, else when that time is up). Each one is an Auto mod
+// check, and also asks what the pet would do and how much that's worth: the pet's own pace decides
+// whether it acts it out (mood-pace.hpp). While it can't, the check only looks for deletes.
 void Hub::mood_tick()
 {
 	MoodProfile prof;
@@ -1345,6 +1489,12 @@ void Hub::mood_tick()
 	std::vector<Line> batch;
 	std::vector<std::string> only;   // the reactions worth asking about now (empty: every one)
 	bool nothing = false;            // none: don't ask at all
+	bool full = false;               // it could react: the lines count as judged
+	int bar = MOOD_NEVER;            // the least score acted out (worked out now, so the answer's delay doesn't change it)
+	bool mod = false;                // Auto mod looks at this one
+	bool rip = false;                // the pet rips Auto mod's delete out on stream, this time
+	long long first = 0;             // lines no check had seen (what Auto mod checked, once it's answered)
+	long long told_checked = 0, told_deleted = 0;   // the counts this one tells sindruid.com
 	double asked = 0;                // when (a reaction counts from then, so the next ask isn't held back by the answer's delay)
 	{
 		std::lock_guard<std::mutex> g(m_);
@@ -1354,6 +1504,9 @@ void Hub::mood_tick()
 		prof = profiles_[mp];
 		if (!prof.on)
 			return;
+		// Auto mod is on when any Pet has it on: it deletes for the whole channel, whichever Pet
+		// acts chat out
+		prof.allow_delete = std::any_of(profiles_.begin(), profiles_.end(), [](const auto &kv) { return kv.second.on && kv.second.allow_delete; });
 		if (prof.automod_only && !(prof.allow_delete && cfg_allow_delete_ && !cfg_automod_.empty()))
 			return;   // (only Auto mod would use it, and it can't delete anything)
 		bool any = std::any_of(lines_.begin(), lines_.end(), [](const Line &l) { return l.is_new; });
@@ -1362,20 +1515,19 @@ void Hub::mood_tick()
 			return;
 		last_ask_ = asked = t;
 		// Only ask about what could still happen, so the model reads a shorter menu (and nothing is
-		// asked when nothing could): off screen, only Auto mod's deletes matter; within the gap after
-		// a reaction, only angry and yank get through (see the hold-back below).
-		bool can_delete = prof.allow_delete && cfg_allow_delete_;
-		bool angry_ok = std::find(prof.skip.begin(), prof.skip.end(), "angry") == prof.skip.end();
-		if (!prof.automod_only && !mp->on_screen()) {
+		// asked when nothing could): off screen, or too soon after the last reaction, only Auto
+		// mod's deletes matter.
+		bool can_delete = prof.allow_delete && cfg_allow_delete_ && !cfg_automod_.empty();
+		if (!prof.automod_only)
+			bar = mp->on_screen() ? mood_bar(t - last_react_at_, prof.react_every) : MOOD_NEVER;
+		if (!prof.automod_only && bar == MOOD_NEVER) {
 			if (can_delete)
 				only = {"yank"};
 			else
 				nothing = true;
-		} else if (!prof.automod_only && !last_kind_.empty() && t - last_react_at_ < cfg_gap_) {
-			only = {"yank"};
-			if (angry_ok)
-				only.push_back("angry");
 		}
+		full = !prof.automod_only && only.empty();
+		mod = can_delete;
 		if (nothing) {   // (what's new now is context for the next question)
 			for (auto &l : lines_)
 				l.is_new = false;
@@ -1384,19 +1536,31 @@ void Hub::mood_tick()
 		tok = acct_.api_token;
 		login = acct_.twitch.on() ? acct_.twitch.login : acct_.kick.login;
 		personality = prof.personality;   // the character's own (set in the character editor)
+		// New: what no check has seen. A check that could react also gets the last few seconds that
+		// only Auto mod has seen (while the pet waited), so a line just before it isn't missed.
 		obs_data_array_t *arr = obs_data_array_create();
 		for (auto &l : lines_) {
+			bool fresh = l.is_new || (full && !l.judged && t - l.at <= 15);
+			if (l.is_new)
+				first++;
 			Data o = data_new();
 			obs_data_set_string(o.get(), "user", l.user.c_str());
 			obs_data_set_string(o.get(), "text", l.text.c_str());
-			obs_data_set_bool(o.get(), "new", l.is_new);
+			obs_data_set_bool(o.get(), "new", fresh);
 			obs_data_array_push_back(arr, o.get());
-			if (l.is_new)
+			if (fresh)
 				batch.push_back(l);
 			l.is_new = false;
+			if (full)
+				l.judged = true;
 		}
 		obs_data_set_array(body.get(), "lines", arr);
 		obs_data_array_release(arr);
+		// what Auto mod did since the last answer, for the account's page (only OBS knows it)
+		told_checked = am_report_checked_;
+		told_deleted = am_report_deleted_;
+		obs_data_set_int(body.get(), "checked", told_checked);
+		obs_data_set_int(body.get(), "deleted", told_deleted);
 		if (!last_kind_.empty()) {
 			Data last = data_new();
 			obs_data_set_string(last.get(), "kind", last_kind_.c_str());
@@ -1462,13 +1626,24 @@ void Hub::mood_tick()
 			std::lock_guard<std::mutex> g(m_);
 			cfg_at_ = -1e9;   // the page may have changed: look again soon
 		} else if (err == "too_soon") {
-			pause = 3;
+			pause = 1;   // (checks may be 1 s apart)
 		} else {
 			note = r.status ? "" : "Can't reach sindruid.com right now, so it isn't reacting to chat. It keeps trying.";
 		}
+		// Too soon, or the AI didn't answer: nothing was judged, so the next question asks about
+		// those lines again (the ones still among the last 100, for a minute: a line the AI keeps
+		// failing on isn't asked about for ever), and Auto mod doesn't skip them.
+		bool again = err == "too_soon" || err == "model";
+		double now = now_s();
 		bool changed;
 		{
 			std::lock_guard<std::mutex> g(m_);
+			if (again)
+				for (auto &l : lines_)
+					if (now - l.at < 60 && std::any_of(batch.begin(), batch.end(), [&](const Line &b) { return b.seq == l.seq; })) {
+						l.is_new = true;
+						l.judged = false;
+					}
 			paused_until_ = now_s() + pause;
 			changed = note != mood_note_;
 			mood_note_ = note;
@@ -1482,6 +1657,13 @@ void Hub::mood_tick()
 		std::lock_guard<std::mutex> g(m_);
 		had = !mood_note_.empty();
 		mood_note_.clear();
+		am_answered_at_ = now_s();
+		am_report_checked_ -= std::min(am_report_checked_, told_checked);
+		am_report_deleted_ -= std::min(am_report_deleted_, told_deleted);
+		if (mod) {
+			am_checked_ += first;
+			am_report_checked_ += first;
+		}
 		// what's left after this one (0.9+ sites say): running low shows up without waiting for the config
 		if (d && obs_data_has_user_value(d.get(), "credit_micro") && set_credit(obs_data_get_int(d.get(), "credit_micro")))
 			had = true;
@@ -1518,27 +1700,47 @@ void Hub::mood_tick()
 			info("mood: %s at a message that was deleted meanwhile: skipped", kind.c_str());
 			return;
 		}
-		if (!remove && kind != "angry" && kind != "yank" && asked - last_react_at_ < cfg_gap_) {
-			info("mood: %s, held back (reacted %.0f s before)", kind.c_str(), asked - last_react_at_);
+		// (deletes always go ahead: they're Auto mod's)
+		int score = mood_score(kind, obs_data_has_user_value(d.get(), "score") ? obs_data_get_int(d.get(), "score") : -1);
+		if (!remove && score < bar) {
+			info("mood: %s, worth %d, held back (reacted %.0f s before)", kind.c_str(), score, asked - last_react_at_);
 			return;
 		}
-		prev_kind_ = last_kind_;
-		prev_react_at_ = last_react_at_;
-		last_kind_ = kind;
-		last_react_at_ = asked;
+		// Auto mod's delete: ripped out on stream this time, or it just goes (Pet's "how often")
 		if (remove)
+			rip = prof.show_deletes && (prof.rip_pct >= 100 || (int)(rip_rng_() % 100) < prof.rip_pct);
+		// (a delete the pet doesn't act out isn't a reaction: it doesn't hold the next one back)
+		if (!remove || rip) {
+			prev_kind_ = last_kind_;
+			prev_react_at_ = last_react_at_;
+			last_kind_ = kind;
+			last_react_at_ = asked;
+		}
+		if (remove) {
 			yanked_[viewer->id] = viewer->platform;
+			// (flagged again after a delete that didn't work: the same entry)
+			if (std::none_of(automod_log_.begin(), automod_log_.end(), [&](const AutomodEntry &e) { return e.id == viewer->id; })) {
+				AutomodEntry e;
+				e.at = (double)time(nullptr);
+				e.platform = viewer->platform;
+				e.user = viewer->user;
+				e.text = viewer->text;
+				e.id = viewer->id;
+				automod_log_.push_back(e);
+				while (automod_log_.size() > 50)
+					automod_log_.pop_front();
+			}
+		}
 	}
 	info("mood: %s%s%s%s", kind.c_str(), viewer ? " at " : "", viewer ? viewer->user.c_str() : "", remove ? " (deleting it)" : "");
 	if (remove) {
 		// Auto mod deletes it now, not when the pet gets there: nobody else in chat should read it
-		// any longer than it takes to catch. An OBSPETS Chat keeps the line, crossed out, for the
-		// pet to rip out (told first, so it never drops it on the platform's delete event). With no
-		// pet to come for it (or set not to show it), the chat just drops it on that delete event.
-		if (prof.show_deletes)
-			ChatSource::strike_all(viewer->id);
+		// any longer than it takes to catch. An OBSPETS Chat keeps the line, crossed out (or its
+		// text a bar: hide_deletes), for the pet to rip out (told first, so it never drops it on
+		// the platform's delete event). Not ripped this time: every OBSPETS Chat drops it at once.
+		ChatSource::strike_all(viewer->id, prof.hide_deletes, rip);
 		delete_message(viewer->id);
-		if (!prof.show_deletes)
+		if (!rip)
 			return;
 	} else if (prof.automod_only) {
 		return;
@@ -1551,6 +1753,11 @@ void Hub::mood_tick()
 		e.color = viewer->color;
 		e.text = viewer->text;
 		e.msg_id = viewer->id;
+	}
+	if (remove && prof.hide_deletes) {   // (what the pet carries, when it draws the line itself: blanks, struck through)
+		e.text.clear();
+		for (int i = 0; i < 16; i++)
+			e.text += "\xC2\xA0";
 	}
 	e.remove = remove;
 	std::lock_guard<std::mutex> g(m_);

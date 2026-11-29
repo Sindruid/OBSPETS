@@ -7,7 +7,9 @@
 //   obspet_yank        { req, id, user, strike }: a Pet is about to yank that message: where is it?
 //                      (strike: draw its picture crossed out)
 //   obspet_yank_done   { req, took }: took = the Pet has it, so the real line goes now
-//   obspet_strike      { id }: Auto mod deleted that message on its platform. Keep it, crossed out,
+//   obspet_strike      { id, hide, keep }: Auto mod deleted that message on its platform. hide: its
+//                      text turns into a bar (nobody can read it). keep false: no Pet comes for it, so
+//                      it goes at once. Else keep it, crossed out,
 //                      for the Pet to rip out (it's coming), instead of dropping it on the delete event
 //   obspet_line        { id, user, text, color }: show this line (the Pet's "Try a reaction")
 // This page -> the plugin: POST /chat/api/report { kind: "layout" | "yank" | "status", ... }.
@@ -676,6 +678,13 @@ function picture(el, strike = false) {
     it.w = it[0] === "img" ? Math.round(EH * it[1].naturalWidth / Math.max(1, it[1].naturalHeight)) + 4 : g.measureText(it[1]).width;
     w += it.w;
   }
+  // Auto mod's, hidden: the message (not the name) is one bar, like the line in the list
+  const hide = el.classList.contains("redacted");
+  if (hide) {
+    const from = items[2]?.x ?? w;
+    items.splice(2, items.length, ["bar", "", cfg.text_color]);   // (the text itself is transparent now)
+    if (items[2]) { items[2].x = from; items[2].w = Math.max(size * 3, w - from); w = from + items[2].w; }
+  }
   c.width = Math.ceil(w + pad); c.height = H + 2 * Math.max(0, pad - 6);
   const mid = c.height / 2 + 1;
   if (cfg.bg === "box") {
@@ -689,7 +698,7 @@ function picture(el, strike = false) {
     g.save();
     g.lineWidth = out * 2; g.strokeStyle = cfg.outline_color;
     if (cfg.shadow) { g.shadowColor = "rgba(0,0,0,.8)"; g.shadowBlur = 6; g.shadowOffsetY = 2; }
-    for (const it of items) if (it[0] === "text") {
+    for (const it of items) if (it[0] === "text" && it[1]) {
       if (out > 0) g.strokeText(it[1], it.x, mid);
       else { g.fillStyle = "rgba(0,0,0,0)"; g.fillText(it[1], it.x, mid); }
     }
@@ -697,11 +706,18 @@ function picture(el, strike = false) {
   }
   for (const it of items) {
     if (it[0] === "text") { g.fillStyle = it[2]; g.fillText(it[1], it.x, mid); }
+    else if (it[0] === "bar") {
+      const bh = Math.round(size * .55);
+      g.save(); g.globalAlpha = .35; g.fillStyle = it[2];
+      g.beginPath();
+      g.roundRect ? g.roundRect(it.x, mid - bh / 2, it.w, bh, bh / 2) : g.rect(it.x, mid - bh / 2, it.w, bh);
+      g.fill(); g.restore();
+    }
     else g.drawImage(it[1], it.x + 2, mid - EH / 2, it.w - 4, EH);
   }
   // Auto mod deleted it: a line through the message (not the name), like the crossed-out line in the list
   const from = items[2]?.x;
-  if (strike && from !== undefined && w > from) {
+  if (strike && !hide && from !== undefined && w > from) {
     const th = Math.max(2, Math.round(size * .09)), y = Math.round(mid - th / 2);
     g.fillStyle = "rgba(0,0,0,.55)";
     g.fillRect(from - 1, y - 1, w - from + 2, th + 2);
@@ -732,6 +748,7 @@ addEventListener("obspet_yank", e => {
   const r = el.getBoundingClientRect();
   let text = lineText(el);
   if (text.length > YANK_MAX) text = text.slice(0, YANK_MAX - 1) + "…";
+  if (el.classList.contains("redacted")) text = "\u00a0".repeat(16);   // (Auto mod's, hidden: nothing to read)
   post({
     kind: "yank", req, found: true, text, page_w: innerWidth,
     fx: Math.min(1, Math.max(0, (r.left + r.width / 2) / innerWidth)),
@@ -761,10 +778,12 @@ addEventListener("obspet_yank_done", e => {
 const STRIKE = "#e0483c";
 const STRUCK_FOR = 20000;
 addEventListener("obspet_strike", e => {
-  const { id } = e.detail || {};
+  const { id, hide, keep = true } = e.detail || {};
   const el = id && [...list.children].find(x => x.dataset.id === id);
   if (!el) return;
+  if (!keep) { el.remove(); report(); return; }   // (no Pet comes for it: gone now, not on the platform's event)
   el.classList.add("struck");
+  if (hide) el.classList.add("redacted");
   setTimeout(() => { if (el.parentNode && !el.dataset.yanked) { el.remove(); report(); } }, STRUCK_FOR);
 });
 

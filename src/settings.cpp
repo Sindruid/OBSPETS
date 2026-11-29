@@ -16,6 +16,7 @@
 #include <shobjidl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -276,6 +277,30 @@ std::vector<std::string> read_avoid_items(obs_data_t *s)
 	return out;
 }
 
+// Auto mod's state, counts and record (HubStatus), as fields of an object (no braces)
+std::string automod_fields(const HubStatus &st)
+{
+	std::string o = "\"automod_state\":" + jstr(st.automod_state);
+	o += ",\"automod_detail\":" + jstr(st.automod_detail);
+	o += ",\"automod_ago\":" + std::to_string((long long)std::floor(st.automod_ago));
+	o += ",\"automod_checked\":" + std::to_string(st.automod_checked);
+	o += ",\"automod_deleted\":" + std::to_string(st.automod_deleted);
+	o += ",\"automod_failed\":" + std::to_string(st.automod_failed);
+	o += ",\"automod_missed\":" + std::to_string(st.automod_missed);
+	o += ",\"automod_log\":[";
+	for (size_t i = 0; i < st.automod_log.size(); i++) {
+		const AutomodEntry &e = st.automod_log[i];
+		o += i ? ",{" : "{";
+		o += "\"at\":" + std::to_string((long long)e.at);
+		o += ",\"platform\":" + jstr(e.platform);
+		o += ",\"user\":" + jstr(e.user);
+		o += ",\"text\":" + jstr(e.text);
+		o += ",\"state\":" + std::to_string(e.state);
+		o += ",\"error\":" + jstr(e.error) + "}";
+	}
+	return o + "]";
+}
+
 std::string account_json(const HubStatus &st)
 {
 	std::string o = "{";
@@ -311,6 +336,7 @@ std::string account_json(const HubStatus &st)
 	o += ",\"credit_state\":" + jstr(st.credit_state());
 	o += ",\"reactions_left\":" + std::to_string(st.reactions_left());
 	o += ",\"credit_page\":" + jstr(st.credit_page);
+	o += "," + automod_fields(st);
 	return o + "}";
 }
 
@@ -691,6 +717,7 @@ HttpResp handle_action(const HttpReq &r)
 				}
 			});
 		std::string o = "{\"ok\":true,\"kind\":" + jstr(t.kind) + ",\"why\":" + jstr(t.why);
+		o += ",\"score\":" + std::to_string(t.score);
 		o += std::string(",\"delete\":") + (t.del ? "true" : "false");
 		o += std::string(",\"played\":") + (played ? "true" : "false");
 		o += std::string(",\"moods_on\":") + (t.prof.on ? "true" : "false");
@@ -793,14 +820,42 @@ HttpResp handle_action(const HttpReq &r)
 
 } // namespace
 
+static std::atomic<int> obs_phase{(int)ObsPhase::Starting};
+
+void settings_obs_phase(ObsPhase p)
+{
+	obs_phase = (int)p;
+}
+
+ObsPhase settings_obs_phase()
+{
+	return (ObsPhase)obs_phase.load();
+}
+
 HttpResp settings_api(const HttpReq &r)
 {
 	std::string what = r.path.substr(14);   // after /settings/api/
+	switch (settings_obs_phase()) {
+	case ObsPhase::Up:
+		break;
+	case ObsPhase::Starting:
+		return fail(503, "starting");
+	case ObsPhase::Switching:
+		return fail(503, "switching");
+	case ObsPhase::Closing:
+		return fail(503, "closing");
+	}
 	if (r.method == "GET") {
+		if (what == "ping")   // (the page asks every few seconds whether OBS is still there)
+			return json_resp("{\"ok\":true}");
 		if (what == "state")
 			return handle_state(r);
 		if (what == "fonts")
 			return handle_fonts();
+		if (what == "automod") {   // (the Auto mod page asks every few seconds: the hub only, no sources)
+			HubStatus st = Hub::get().status();
+			return json_resp("{" + automod_fields(st) + ",\"ai_gap\":" + std::to_string((int)std::lround(st.ai_gap)) + "}");
+		}
 		return fail(404, "unknown");
 	}
 	if (r.method == "POST") {

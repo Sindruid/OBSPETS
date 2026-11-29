@@ -478,14 +478,16 @@ void ChatSource::yank_done(long long req, bool took)
 	send("obspet_yank_done", d.get());
 }
 
-void ChatSource::strike(const std::string &msg_id)
+void ChatSource::strike(const std::string &msg_id, bool hide)
 {
 	Data d = data_new();
 	obs_data_set_string(d.get(), "id", msg_id.c_str());
+	obs_data_set_bool(d.get(), "hide", hide);
+	obs_data_set_bool(d.get(), "keep", true);
 	send("obspet_strike", d.get());
 }
 
-void ChatSource::strike_all(const std::string &msg_id)
+void ChatSource::strike_all(const std::string &msg_id, bool hide, bool keep)
 {
 	std::vector<obs_source_t *> all;
 	{
@@ -496,6 +498,8 @@ void ChatSource::strike_all(const std::string &msg_id)
 	}
 	Data d = data_new();
 	obs_data_set_string(d.get(), "id", msg_id.c_str());
+	obs_data_set_bool(d.get(), "hide", hide);
+	obs_data_set_bool(d.get(), "keep", keep);
 	for (obs_source_t *s : all) {
 		if (ChatSource *c = from(s))
 			c->send("obspet_strike", d.get());

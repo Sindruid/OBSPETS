@@ -58,8 +58,10 @@ public:
 	std::string add_test_line(const std::string &user, const std::string &text, const std::string &color);
 	// Auto mod deleted this message on its platform: every OBSPETS Chat keeps the line, crossed out,
 	// for a Pet to rip out (and drops it by itself if none does). Any thread.
-	static void strike_all(const std::string &msg_id);
-	void strike(const std::string &msg_id);   // the same, on this chat only (the Pet's "Try a reaction")
+	// hide: the text turns into a bar (it can't be read on stream). keep false: no pet comes for it,
+	// so it goes at once (not when the platform's delete event comes back).
+	static void strike_all(const std::string &msg_id, bool hide = false, bool keep = true);
+	void strike(const std::string &msg_id, bool hide = false);   // the same, on this chat only (the Pet's "Try a reaction")
 
 	struct Shared {
 		std::mutex mu;

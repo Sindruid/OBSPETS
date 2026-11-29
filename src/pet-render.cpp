@@ -11,7 +11,6 @@
 
 namespace obspet {
 
-static const double LABEL_LIFE = 4.5;   // seconds the "viewer pet <name>" label stays
 static const int LABEL_JOIN = 14;       // px the two halves of the label overlap (their outline margins)
 
 const char *EFFECT = R"(
@@ -415,13 +414,19 @@ static void draw_label(Pet &d)
 	if (!tex)
 		return;
 	double t = d.label_t;
-	double a = std::min({1.0, t / 0.25, (LABEL_LIFE - t) / 0.6});
+	double a = std::min({1.0, t / 0.25, (d.label_life - t) / 0.6});
 	double rise = std::pow(1 - std::min(1.0, t / 0.35), 2) * 8;
-	// beside it, level with its body, on the side it had more room on when the label came up
-	double gap = d.pack->half * d.px;
-	double x = d.label_side > 0 ? d.x + gap : d.x - gap - w;
+	double x, y;
+	if (d.label_above) {   // (a raid's) over its head, centred on it
+		x = d.x - w / 2.0;
+		y = d.y - d.pack->top * d.px - 3 * d.px - h + rise;
+	} else {   // beside it, level with its body, on the side it had more room on when the label came up
+		double gap = d.pack->half * d.px;
+		x = d.label_side > 0 ? d.x + gap : d.x - gap - w;
+		y = d.y - d.pack->top * 0.4 * d.px - h / 2.0 + rise;
+	}
 	x = clampd(x, 8, d.W - w - 8);
-	double y = std::max(8.0, d.y - d.pack->top * 0.4 * d.px - h / 2.0 + rise);
+	y = std::max(8.0, y);
 	gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 	draw_tex(d, tex, x, y, w, h, (float)std::max(0.0, a));
 	gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
@@ -472,6 +477,14 @@ static void draw_parts(Pet &d)
 		case Part::K::Spark: {
 			double e = (1 - std::exp(-t * 7)) / 7;
 			draw_glyph(d, P.glyph("spark"), p.x + p.vx * e, p.y + p.vy * e, base * 0.75, P.color("spark"), 1 - k * k);
+			break;
+		}
+		case Part::K::Confetti: {
+			// a 2 x 1 piece in the pet's own pixels, narrowing as it turns over (pixel art: whole pixels)
+			double u = std::max(2.0, std::floor(S * 0.8 + 0.5));
+			double w = std::max(1.0, std::floor(2 * u * std::abs(std::cos(p.ph)) + 0.5)), hh = u;
+			double a = std::min({1.0, t / 0.08, (p.life - t) / 0.7});
+			rect(d, p.x - w / 2, p.y - hh, w, hh, p.rgb.r, p.rgb.g, p.rgb.b, (float)std::max(0.0, a));
 			break;
 		}
 		}
