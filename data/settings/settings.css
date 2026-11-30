@@ -774,3 +774,5 @@ body:not(.obs-gone) #obsGone { display: none; }
 .reward-pic-bg img.pixel { image-rendering: pixelated; }
 .reward-pic figcaption { font-size: 11px; color: var(--muted); }
 .reward-pic-acts { display: flex; flex-direction: column; gap: 6px; align-self: center; }
+.reward-pic-one { font-size: 11px; text-align: center; }
+.reward-pic-one a { color: var(--text); }

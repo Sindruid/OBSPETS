@@ -1956,8 +1956,8 @@ const rewardWords = (state, msg) => (state === 'failed' && msg) || REWARD_WORDS[
 // The channel-point rewards a pet answers to: "pet" pets it, "toy" gives it a ball to play with.
 // Each one's settings key, default title, and the title it has now (with {name} filled in).
 const REWARD_KINDS = {
-	pet: { key: 'reward', def: 'Pet {name}', now: 'reward_now', what: 'Pet reward', color: '#C42A1F', file: 'obspets-pet-reward.png' },
-	toy: { key: 'toy_reward', def: 'Give {name} a ball', now: 'toy_reward_now', what: 'Ball reward', color: '#2E7FD0', file: 'obspets-ball-reward.png' },
+	pet: { key: 'reward', def: 'Pet {name}', now: 'reward_now', what: 'Pet reward', color: '#C42A1F', file: 'obspets-pet-reward' },
+	toy: { key: 'toy_reward', def: 'Give {name} a ball', now: 'toy_reward_now', what: 'Ball reward', color: '#2E7FD0', file: 'obspets-ball-reward' },
 };
 
 // One reward's state on Twitch and Kick, with Create it (where it's missing) and Check again.
@@ -1989,18 +1989,20 @@ function rewardStatusBox(src, kind, long = false) {
 }
 
 // OBSPETS's own picture for each reward, as pixel art like the pet's: the ball it plays with (its
-// colors are draw_ball's in pet-render.cpp) and a paw for petting. 112 x 112, the size Twitch asks for,
-// on clear, so the reward's background color shows round it.
-const REWARD_PIC_PX = 112;
+// colors are draw_ball's in pet-render.cpp) and a paw for petting. In each size Twitch asks for, on
+// clear, so the reward's background color shows round it.
+const REWARD_PIC_SIZES = [28, 56, 112];
 const rewardPics = {};
-function rewardPic(kind) {
-	if (rewardPics[kind]) return rewardPics[kind];
-	const N = 16, u = 6, off = (REWARD_PIC_PX - N * u) / 2;   // a 16 x 16 grid, 6 px a pixel
+function rewardPic(kind, size = 112) {
+	const id = kind + size;
+	if (rewardPics[id]) return rewardPics[id];
+	const N = 16, u = (size * 6) / 112, off = size / 14;   // a 16 x 16 grid filling 6/7 of it (at 28 px, pixels 1 and 2 px wide in turn)
+	const px = (v) => Math.round(off + v * u);
 	const c = document.createElement('canvas');
-	c.width = c.height = REWARD_PIC_PX;
+	c.width = c.height = size;
 	const x = c.getContext('2d');
 	const ell = (cx, cy, rx, ry) => (i, j) => ((i + 0.5 - cx) / rx) ** 2 + ((j + 0.5 - cy) / ry) ** 2 <= 1;
-	const draw = (i, j, col) => { x.fillStyle = col; x.fillRect(off + i * u, off + j * u, u, u); };
+	const draw = (i, j, col) => { x.fillStyle = col; x.fillRect(px(i), px(j), px(i + 1) - px(i), px(j + 1) - px(j)); };
 	if (kind === 'toy') {   // the outline is its own edge, as in draw_ball
 		const R = 7, a = 0.55, ca = Math.cos(a), sn = Math.sin(a), inside = ell(8, 8, R, R);
 		for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
@@ -2033,7 +2035,14 @@ function rewardPic(kind) {
 			else if (inside(i - 1, j) || inside(i + 1, j) || inside(i, j - 1) || inside(i, j + 1)) draw(i, j, '#29121A');
 		}
 	}
-	return (rewardPics[kind] = c.toDataURL('image/png'));
+	return (rewardPics[id] = c.toDataURL('image/png'));
+}
+
+// Saves the picture in every size Twitch asks for, one file each (the browser may ask once to allow several).
+function saveRewardPics(kind) {
+	REWARD_PIC_SIZES.forEach((n, i) => setTimeout(() => {
+		h('a', { href: rewardPic(kind, n), download: `${REWARD_KINDS[kind].file}-${n}.png` }).click();
+	}, i * 300));
 }
 
 // A reward's picture: the one it has on Twitch now, and OBSPETS's own to upload there. Twitch only
@@ -2051,11 +2060,14 @@ function rewardPicRow(src, kind) {
 	tiles.push(tile(rewardPic(kind), r.twitch_color, 'OBSPETS default', true));
 	const dash = acct.login ? `https://dashboard.twitch.tv/u/${encodeURIComponent(acct.login)}/viewer-rewards/channel-points/rewards` : '';
 	return makeRow(`${K.what} picture`,
-		'Twitch only lets you set a reward’s picture on its own site. Save this one, or use any square PNG of yours, then upload it to the reward there.',
+		'Twitch only lets you set a reward’s picture on its own site, in three sizes. Save this one in all three, then upload each size to the reward there.',
 		h('div', { class: 'reward-pics' },
 			...tiles,
 			h('div', { class: 'reward-pic-acts' },
-				h('a', { class: 'btn small ghost', href: rewardPic(kind), download: K.file, text: 'Save picture' }),
+				h('button', { type: 'button', class: 'small ghost', text: 'Save all 3 sizes',
+					title: 'Saves 28 × 28, 56 × 56 and 112 × 112: the three sizes Twitch asks for', onclick: () => saveRewardPics(kind) }),
+				h('div', { class: 'reward-pic-one muted' }, 'Or one: ', ...REWARD_PIC_SIZES.flatMap((n, i) => [i ? ' · ' : '',
+					h('a', { href: rewardPic(kind, n), download: `${K.file}-${n}.png`, text: `${n}` })])),
 				dash ? h('a', { class: 'btn small ghost', href: dash, target: '_blank', rel: 'noopener', text: 'Open on Twitch' }) : null,
 			)));
 }
