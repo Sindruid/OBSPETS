@@ -44,6 +44,8 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/common")
 
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/buildspec.json" buildspec)
+# (a new version in buildspec.json reconfigures, so the dll is rebuilt with it)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/buildspec.json")
 
 string(JSON _name GET ${buildspec} name)
 string(JSON _website GET ${buildspec} website)

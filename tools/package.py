@@ -199,6 +199,10 @@ def main():
     version = spec["version"]
     dll = find_dll(a.dll)
     check_dll(dll)
+    # The dll reports its own version to the updater, which counts an install that still
+    # reports the old one as failed. A dll built before the bump would fail every update.
+    if version.encode() not in open(dll, "rb").read():
+        die(f"{dll} wasn't built as {version} (buildspec.json): rebuild it first")
     warn_if_stale(dll)
     pdb = None
     if not a.no_pdb:
