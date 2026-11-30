@@ -70,11 +70,19 @@ enum class Reward { Unknown, Checking, Missing, There, Made, NotAllowed, Failed 
 // The kinds of reward: "pet" pets it, "toy" gives it a ball to play with.
 inline const char *const REWARD_KINDS[] = {"pet", "toy"};
 
+// What a reward looks like on a platform: its picture (the streamer's own, else the platform's
+// default) and its background color. Empty where not known.
+struct RewardLook {
+	std::string img, color;
+	bool custom = false;   // the picture is one the streamer uploaded
+};
+
 // One kind of reward on each platform (HubStatus::rewards).
 struct RewardStatus {
 	std::string title;   // the title the states are about
 	Reward twitch = Reward::Unknown, kick = Reward::Unknown;
 	std::string twitch_msg, kick_msg;   // what went wrong, when it did
+	RewardLook twitch_look;   // its picture and color on Twitch, once found there (APIs can read the picture, not set it)
 };
 
 // A message Auto mod deleted, or tried to (HubStatus::automod_log).
@@ -195,6 +203,7 @@ private:
 	struct RewardState {
 		Reward r = Reward::Unknown;
 		std::string msg;
+		RewardLook look;
 	};
 
 	Platform &plat(const std::string &pf) { return pf == "kick" ? acct_.kick : acct_.twitch; }   // (with m_ held)
@@ -228,7 +237,7 @@ private:
 	void kick_event(const std::string &event, const std::string &data);
 	// A message (id), everything a chatter said (user), or all of chat (both empty) was deleted.
 	void mark_gone(const std::string &id, const std::string &user);
-	Reward look_reward(const std::string &pf, const std::string &title);
+	Reward look_reward(const std::string &pf, const std::string &title, RewardLook *look = nullptr);
 	void make_reward(const std::string &kind, const std::string &pf, const std::string &title);
 
 	std::mutex m_, refresh_m_;
@@ -259,7 +268,7 @@ private:
 	};
 	std::map<std::string, RewardSlot> rewards_;
 	void set_reward(const std::string &kind, const std::string &pf, const std::string &title, Reward r,
-			const std::string &msg = "");
+			const std::string &msg = "", const RewardLook &look = {});
 	void signed_out(const std::string &why);   // forget the account, say why
 	// the account's settings, kept by sindruid.com (changed on the settings page)
 	bool cfg_moods_on_ = true, cfg_allow_delete_ = true;

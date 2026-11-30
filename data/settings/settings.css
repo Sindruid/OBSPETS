@@ -766,3 +766,11 @@ button.sfx-open:hover { background: transparent; color: var(--accent-hover); }
 /* OBS is closed (or starting): only what the page says about it (settings.js obsGone) */
 body.obs-gone #banners, body.obs-gone #app, body.obs-gone #emptyState, body.obs-gone #editorView { display: none !important; }
 body:not(.obs-gone) #obsGone { display: none; }
+
+/* a channel-point reward's picture, shown the way Twitch shows it: on the reward's color */
+.reward-pics { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
+.reward-pic { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.reward-pic-bg { width: 72px; height: 72px; border-radius: 8px; display: grid; place-items: center; }
+.reward-pic-bg img.pixel { image-rendering: pixelated; }
+.reward-pic figcaption { font-size: 11px; color: var(--muted); }
+.reward-pic-acts { display: flex; flex-direction: column; gap: 6px; align-self: center; }

@@ -45,7 +45,7 @@ The easy way. In the Pet's properties, click **Edit characters** (or open **OBSP
     - **The hat** (the card named after it): where it sits on a head, set once for every character. Drag the stand-in head to where it goes in the hat, and drag its sides (or scroll) to fit the hat to it. **Auto** goes back to where it was found to sit. It is kept in `%APPDATA%\obs-studio\plugin_config\obspet\hats\<hat>.json`, and a character wearing that hat takes the change the next time the editor opens it.
     - **The character** (the card named after it, and **Each animation**): its size, tilt and moves. Every hat it wears sits by these, so they stay when you switch hats.
   - **Size** is a percent of the fit: 100% is a brim a little wider than the head. **Auto** goes back to it.
-  - **Drag** the hat on the preview to move it in the animation shown; **Shift**-drag moves it in all of them. The mouse wheel sizes it, and the arrow keys nudge it.
+  - **Drag** the hat on the preview to move it in the animation shown; **Shift**-drag moves it in all of them. The arrow keys nudge it, and the **Size** slider sizes it.
   - **Each animation** has its own move, tilt and a switch to take the hat off in it. Click a frame to hold it (**‹ ›** step through them): it shows where the hat is in that frame, as x and y in the cell's pixels, to type or nudge. **Auto** puts it back where the fit had it.
   - Every move is half a pet pixel, as fine as the fit places it.
   - A hat drawn about as coarse as the pet stays pixel art, in whole steps. A finer one, like the Christmas hat, is scaled smoothly to any size.

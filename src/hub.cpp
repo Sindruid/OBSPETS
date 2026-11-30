@@ -203,7 +203,7 @@ HubStatus Hub::status()
 		r.title = sl.title;
 		auto tw = sl.on.find("twitch"), kk = sl.on.find("kick");
 		if (tw != sl.on.end())
-			r.twitch = tw->second.r, r.twitch_msg = tw->second.msg;
+			r.twitch = tw->second.r, r.twitch_msg = tw->second.msg, r.twitch_look = tw->second.look;
 		if (kk != sl.on.end())
 			r.kick = kk->second.r, r.kick_msg = kk->second.msg;
 	}
@@ -991,35 +991,59 @@ void Hub::mark_gone(const std::string &id, const std::string &user)
 
 // ------------------------------------------------------------------ the channel-point rewards
 
-void Hub::set_reward(const std::string &kind, const std::string &pf, const std::string &title, Reward r, const std::string &msg)
+void Hub::set_reward(const std::string &kind, const std::string &pf, const std::string &title, Reward r, const std::string &msg,
+		     const RewardLook &look)
 {
 	{
 		std::lock_guard<std::mutex> g(m_);
 		RewardSlot &sl = rewards_[kind];
 		if (title != sl.title)
 			return;   // (the title changed meanwhile)
-		sl.on[pf] = {r, msg};
+		sl.on[pf] = {r, msg, look};
 	}
 	notify();
 }
 
-// Whether a list of rewards ({"data": [{"title": ...}]}, Helix's and Kick's alike) has one with this title (any case).
-static bool has_title(const std::string &json, const std::string &title)
+// A picture's biggest size, from Helix's {"url_1x", "url_2x", "url_4x"}.
+static std::string biggest_url(obs_data_t *o, const char *key)
+{
+	Data im(o ? obs_data_get_obj(o, key) : nullptr);
+	if (!im)
+		return "";
+	for (const char *k : {"url_4x", "url_2x", "url_1x"}) {
+		std::string u = str(im.get(), k);
+		if (u.rfind("https://", 0) == 0)
+			return u;
+	}
+	return "";
+}
+
+// Whether a list of rewards ({"data": [{"title": ...}]}, Helix's and Kick's alike) has one with this
+// title (any case), and if so how it looks.
+static bool has_title(const std::string &json, const std::string &title, RewardLook *look = nullptr)
 {
 	Data d = data_json(json);
 	bool found = false;
 	obs_data_array_t *arr = d ? obs_data_get_array(d.get(), "data") : nullptr;
-	for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
+	for (size_t i = 0; arr && i < obs_data_array_count(arr) && !found; i++) {
 		obs_data_t *it = obs_data_array_item(arr, i);
-		if (lower(trim(str(it, "title"))) == lower(trim(title)))
+		if (lower(trim(str(it, "title"))) == lower(trim(title))) {
 			found = true;
+			if (look) {
+				look->img = biggest_url(it, "image");   // (null until the streamer uploads one)
+				look->custom = !look->img.empty();
+				if (look->img.empty())
+					look->img = biggest_url(it, "default_image");
+				look->color = str(it, "background_color");
+			}
+		}
 		obs_data_release(it);
 	}
 	obs_data_array_release(arr);
 	return found;
 }
 
-Reward Hub::look_reward(const std::string &pf, const std::string &title)
+Reward Hub::look_reward(const std::string &pf, const std::string &title, RewardLook *look)
 {
 	std::string uid, out;
 	{
@@ -1031,7 +1055,7 @@ Reward Hub::look_reward(const std::string &pf, const std::string &title)
 	long st = pf == "kick" ? kick_api("GET", "/channels/rewards", "", &out)
 			       : helix("GET", "/channel_points/custom_rewards?broadcaster_id=" + uid, "", &out);
 	if (st == 200)
-		return has_title(out, title) ? Reward::There : Reward::Missing;
+		return has_title(out, title, look) ? Reward::There : Reward::Missing;
 	if (st == 403)
 		return Reward::NotAllowed;
 	if (st != 401)
@@ -1146,17 +1170,21 @@ void Hub::check_reward(const std::string &kind, const std::string &title, bool a
 				std::lock_guard<std::mutex> g(m_);
 				look = rewards_[kind].on[pf].r == Reward::Checking;
 			}
-			if (look)
-				set_reward(kind, pf, title, look_reward(pf, title));
+			if (look) {
+				RewardLook lk;
+				Reward r = look_reward(pf, title, &lk);
+				set_reward(kind, pf, title, r, "", lk);
+			}
 		}
 	});
 }
 
 void Hub::make_reward(const std::string &kind, const std::string &pf, const std::string &title)
 {
-	Reward now = look_reward(pf, title);
+	RewardLook lk;
+	Reward now = look_reward(pf, title, &lk);
 	if (now == Reward::There || now == Reward::NotAllowed) {
-		set_reward(kind, pf, title, now);
+		set_reward(kind, pf, title, now, "", lk);
 		return;
 	}
 	if (now != Reward::Missing) {
@@ -1190,7 +1218,8 @@ void Hub::make_reward(const std::string &kind, const std::string &pf, const std:
 	}
 	if (c == 200 || c == 201) {
 		info("made the %s channel-point reward \"%s\"", pname(pf).c_str(), title.c_str());
-		set_reward(kind, pf, title, Reward::Made);
+		has_title(out, title, &lk);   // (the answer is the new reward)
+		set_reward(kind, pf, title, Reward::Made, "", lk);
 	} else if (c == 400 && (out.find("DUPLICATE") != std::string::npos || out.find("already") != std::string::npos)) {
 		set_reward(kind, pf, title, Reward::There);
 	} else if (c == 403) {

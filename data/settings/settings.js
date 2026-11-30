@@ -1956,8 +1956,8 @@ const rewardWords = (state, msg) => (state === 'failed' && msg) || REWARD_WORDS[
 // The channel-point rewards a pet answers to: "pet" pets it, "toy" gives it a ball to play with.
 // Each one's settings key, default title, and the title it has now (with {name} filled in).
 const REWARD_KINDS = {
-	pet: { key: 'reward', def: 'Pet {name}', now: 'reward_now', what: 'Pet reward' },
-	toy: { key: 'toy_reward', def: 'Give {name} a ball', now: 'toy_reward_now', what: 'Ball reward' },
+	pet: { key: 'reward', def: 'Pet {name}', now: 'reward_now', what: 'Pet reward', color: '#C42A1F', file: 'obspets-pet-reward.png' },
+	toy: { key: 'toy_reward', def: 'Give {name} a ball', now: 'toy_reward_now', what: 'Ball reward', color: '#2E7FD0', file: 'obspets-ball-reward.png' },
 };
 
 // One reward's state on Twitch and Kick, with Create it (where it's missing) and Check again.
@@ -1986,6 +1986,78 @@ function rewardStatusBox(src, kind, long = false) {
 			onclick: () => runAction({ action: 'check_reward', source: src.name, kind }),
 		}),
 	);
+}
+
+// OBSPETS's own picture for each reward, as pixel art like the pet's: the ball it plays with (its
+// colors are draw_ball's in pet-render.cpp) and a paw for petting. 112 x 112, the size Twitch asks for,
+// on clear, so the reward's background color shows round it.
+const REWARD_PIC_PX = 112;
+const rewardPics = {};
+function rewardPic(kind) {
+	if (rewardPics[kind]) return rewardPics[kind];
+	const N = 16, u = 6, off = (REWARD_PIC_PX - N * u) / 2;   // a 16 x 16 grid, 6 px a pixel
+	const c = document.createElement('canvas');
+	c.width = c.height = REWARD_PIC_PX;
+	const x = c.getContext('2d');
+	const ell = (cx, cy, rx, ry) => (i, j) => ((i + 0.5 - cx) / rx) ** 2 + ((j + 0.5 - cy) / ry) ** 2 <= 1;
+	const draw = (i, j, col) => { x.fillStyle = col; x.fillRect(off + i * u, off + j * u, u, u); };
+	if (kind === 'toy') {   // the outline is its own edge, as in draw_ball
+		const R = 7, a = 0.55, ca = Math.cos(a), sn = Math.sin(a), inside = ell(8, 8, R, R);
+		for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+			if (!inside(i, j)) continue;
+			const dx = i + 0.5 - 8, dy = j + 0.5 - 8;
+			const shade = dx + dy > R * 0.5, band = Math.abs(dx * sn - dy * ca) <= R * 0.2;
+			draw(i, j, !inside(i - 1, j) || !inside(i + 1, j) || !inside(i, j - 1) || !inside(i, j + 1) ? '#29121A'
+				: (dx + R * 0.38) ** 2 + (dy + R * 0.38) ** 2 < R * R * 0.05 ? '#FFBDA3'   // the shine
+				: band ? (shade ? '#D69E38' : '#FAD657') : (shade ? '#AD292E' : '#E3453D'));
+		}
+	} else {   // a paw, by hand: four toes and a pad, outlined round the outside
+		const PAW = [
+			'', '',
+			'.....##..##',
+			'....###..###',
+			'....###..###',
+			'.##..##..##..##',
+			'.###........###',
+			'.###........###',
+			'..##..####..##',
+			'.....######',
+			'....########',
+			'....########',
+			'....########',
+			'.....######',
+		];
+		const inside = (i, j) => PAW[j]?.[i] === '#';
+		for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+			if (inside(i, j)) draw(i, j, inside(i + 1, j) && inside(i, j + 1) ? '#FFF4E6' : '#E6CDB5');   // shaded on its lower right edges
+			else if (inside(i - 1, j) || inside(i + 1, j) || inside(i, j - 1) || inside(i, j + 1)) draw(i, j, '#29121A');
+		}
+	}
+	return (rewardPics[kind] = c.toDataURL('image/png'));
+}
+
+// A reward's picture: the one it has on Twitch now, and OBSPETS's own to upload there. Twitch only
+// takes a reward's picture from its dashboard (its API can't set one), so: save it, then upload it.
+function rewardPicRow(src, kind) {
+	const acct = S.data.account, K = REWARD_KINDS[kind];
+	const r = acct.rewards?.[kind] || {};
+	const onTwitch = acct.signed_in && acct.login && (r.twitch === 'there' || r.twitch === 'made');
+	const tile = (img, color, label, pixel = false) => h('figure', { class: 'reward-pic' },
+		h('div', { class: 'reward-pic-bg', style: { background: color || K.color } },
+			img ? h('img', { src: img, alt: label, width: 56, height: 56, class: pixel ? 'pixel' : null, referrerpolicy: 'no-referrer' }) : null),
+		h('figcaption', { text: label }));
+	const tiles = [];
+	if (onTwitch && r.twitch_img) tiles.push(tile(r.twitch_img, r.twitch_color, r.twitch_custom ? 'On Twitch now' : 'On Twitch now (its default)'));
+	tiles.push(tile(rewardPic(kind), r.twitch_color, 'OBSPETS default', true));
+	const dash = acct.login ? `https://dashboard.twitch.tv/u/${encodeURIComponent(acct.login)}/viewer-rewards/channel-points/rewards` : '';
+	return makeRow(`${K.what} picture`,
+		'Twitch only lets you set a reward’s picture on its own site. Save this one, or use any square PNG of yours, then upload it to the reward there.',
+		h('div', { class: 'reward-pics' },
+			...tiles,
+			h('div', { class: 'reward-pic-acts' },
+				h('a', { class: 'btn small ghost', href: rewardPic(kind), download: K.file, text: 'Save picture' }),
+				dash ? h('a', { class: 'btn small ghost', href: dash, target: '_blank', rel: 'noopener', text: 'Open on Twitch' }) : null,
+			)));
 }
 
 // A reward's title box, with what it reads as right now ({name} filled in).
@@ -2024,6 +2096,7 @@ function buildPetReactionsSection(src) {
 			makeToggleRow('Follows, subs, bits & raids', null,
 				cfg.twitch_alerts !== false, (v) => patchSource(src.name, { twitch_alerts: v }, { immediate: true })),
 			rewardTitleRow(src, 'pet', 'Pet reward title', 'A viewer pets it: hearts, a purr and their name.'),
+			rewardPicRow(src, 'pet'),
 			rewardStatusBox(src, 'pet'),
 			rewardTitleRow(src, 'toy', 'Ball reward title', 'A viewer throws it a ball. It plays with it between everything else it does, then knocks it away.'),
 			(() => {
@@ -2035,6 +2108,7 @@ function buildPetReactionsSection(src) {
 					onChange: (i, imm) => patchSource(src.name, { toy_secs: stops[i] }, { immediate: imm }),
 				});
 			})(),
+			rewardPicRow(src, 'toy'),
 			rewardStatusBox(src, 'toy'),
 		),
 	);
@@ -3877,24 +3951,27 @@ function buildAccountSection(src) {
 // ------------------------------------------------------------------ reset footer & modal
 
 function buildResetFooter(src) {
+	const what = src.kind === 'pet' ? 'pet' : 'chat box';
+	const kept = src.kind === 'pet' ? 'Your account and custom characters are kept.' : 'Your account is kept.';
 	return h('div', { class: 'danger-zone' },
 		h('div', {},
-			h('div', { class: 'row-label', text: `Reset “${src.name}”` }),
-			h('div', { class: 'row-hint', text: src.kind === 'pet' ? 'Your account and characters aren’t affected.' : 'Your account isn’t affected.' }),
+			h('div', { class: 'row-label', text: `Reset all settings for “${src.name}”` }),
+			h('div', { class: 'row-hint', text: `Puts every setting on this ${what} back to how it was when you first added it. ${kept}` }),
 		),
 		h('button', {
-			type: 'button', class: 'danger small', text: 'Reset to defaults',
+			type: 'button', class: 'danger small', text: 'Reset settings…',
 			onclick: () => confirmModal(
-				`Reset “${src.name}” to defaults?`,
-				'All customized settings on this source will return to their default values.',
-				'Reset defaults',
-				() => runAction({ action: 'reset_defaults', source: src.name }, { okToast: 'Reset to defaults' }),
+				`Reset all settings for “${src.name}”?`,
+				`Every setting you changed on this ${what} goes back to its default. This can’t be undone. ${kept}`,
+				'Reset settings',
+				() => runAction({ action: 'reset_defaults', source: src.name }, { okToast: `“${src.name}” reset to defaults` }),
+				{ danger: true },
 			),
 		}),
 	);
 }
 
-function confirmModal(title, sub, okText, onOk) {
+function confirmModal(title, sub, okText, onOk, { danger = false } = {}) {
 	const modal = $('#modal');
 	const dlg = $('#dialog');
 	S.galleryCanvases = [];
@@ -3904,7 +3981,7 @@ function confirmModal(title, sub, okText, onOk) {
 		h('div', { class: 'actions' },
 			h('button', { type: 'button', text: 'Cancel', onclick: closeModal }),
 			h('button', {
-				type: 'button', class: 'primary', text: okText,
+				type: 'button', class: danger ? 'danger' : 'primary', text: okText,
 				onclick: () => { closeModal(); onOk(); },
 			}),
 		),

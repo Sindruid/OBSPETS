@@ -326,7 +326,9 @@ std::string account_json(const HubStatus &st)
 		RewardStatus r = it != st.rewards.end() ? it->second : RewardStatus();
 		o += (first ? "" : ",") + jstr(kind) + ":{\"title\":" + jstr(r.title) + ",\"twitch\":" + jstr(reward_str(r.twitch)) +
 		     ",\"twitch_msg\":" + jstr(r.twitch_msg) + ",\"kick\":" + jstr(reward_str(r.kick)) +
-		     ",\"kick_msg\":" + jstr(r.kick_msg) + "}";
+		     ",\"kick_msg\":" + jstr(r.kick_msg) + ",\"twitch_img\":" + jstr(r.twitch_look.img) +
+		     ",\"twitch_custom\":" + (r.twitch_look.custom ? "true" : "false") +
+		     ",\"twitch_color\":" + jstr(r.twitch_look.color) + "}";
 		first = false;
 	}
 	o += "}";

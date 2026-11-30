@@ -2689,7 +2689,7 @@ function drawStage(t) {
 	const by = f && [...ANIMS, ...POSES].find((a) => a.k === f[0])?.name;
 	if (S.show) $('#playing').textContent = '\u266A ' + VOICE.find((v) => v.k === S.show.role).name;
 	else if (off) $('#playing').textContent = sel === 'call' ? `${nm} (sound only)` : `${nm} (off: no stand-in)`;
-	else if (hatView) $('#playing').textContent = `${nm}${S.hatFrame >= 0 ? ` · frame ${S.hatFrame + 1}` : ''} · drag the hat (Shift: every animation), scroll to size it`;
+	else if (hatView) $('#playing').textContent = `${nm}${S.hatFrame >= 0 ? ` · frame ${S.hatFrame + 1}` : ''} · drag the hat (Shift: every animation)`;
 	else $('#playing').textContent = borrowed ? `${nm} (borrows ${by})` : nm || '';
 }
 
@@ -3861,7 +3861,7 @@ function renderHatTip() {
 }
 
 // The hat's own fit, drawn: the hat on a stand-in head. Dragging the head moves where the hat sits on
-// it; dragging its sides (or the wheel) sizes the hat to it. In hat pixels, as worn.
+// it; dragging its sides sizes the hat to it. In hat pixels, as worn.
 const HEAD_TOP = 0.22, HEAD_H = 0.86;   // the stand-in head: how far its top is above the hat's point, and its height (of its width)
 function renderHatOwn() {
 	const box = $('#hatOwn'), H = S.pack.hat, ro = !S.editable, listed = hatListed(H.id);
@@ -3956,15 +3956,9 @@ function renderHatOwn() {
 		};
 		cv.addEventListener('pointerup', end);
 		cv.addEventListener('pointercancel', end);
-		cv.addEventListener('wheel', (e) => {
-			e.preventDefault();
-			const w = worn();
-			changeHatFit(fitOf(w.ax, w.ay, H.brim * (e.deltaY < 0 ? 1.05 : 1 / 1.05)));   // (up: a bigger head, so a smaller hat on it)
-			draw();
-		}, { passive: false });
 	}
 	box.replaceChildren(cv, h('div', { class: 'row hat-own-foot' },
-		h('span', { class: 'muted small', text: ro ? 'Make your own copy to change it.' : 'Drag the head to where it goes in the hat. Drag its sides, or scroll, to fit the hat to it.' }),
+		h('span', { class: 'muted small', text: ro ? 'Make your own copy to change it.' : 'Drag the head to where it goes in the hat. Drag its sides to fit the hat to it.' }),
 		h('div', { class: 'grow' }), state, auto));
 	requestAnimationFrame(draw);
 }
@@ -4054,7 +4048,7 @@ function drawHatFrames() {
 	}
 }
 
-// dragging the hat on the preview, the wheel for its size, the arrow keys to nudge it
+// dragging the hat on the preview, the arrow keys to nudge it (the wheel only ever scrolls the page)
 function wireHatStage() {
 	const st = $('#stage');
 	let drag = null;
@@ -4081,17 +4075,6 @@ function wireHatStage() {
 	};
 	st.addEventListener('pointerup', end);
 	st.addEventListener('pointercancel', end);
-	st.addEventListener('wheel', (e) => {
-		if (S.tab !== 'hat' || !hatOn() || !S.editable) return;
-		e.preventDefault();
-		const H = S.pack.hat;
-		const fit = hatFit(), up = e.deltaY < 0, v = H.size || 1;
-		H.size = hatPixelArt(v) && hatPixelArt(fit * 0.4) ? clamp(v + (up ? 1 : -1), 1, 16)   // (pixel art: whole steps)
-			: snapSize(clamp(v * (up ? 1.05 : 1 / 1.05), fit * 0.4, fit * 2.5));
-		H.scale = Math.round((H.size / fit) * 100);   // (every hat this size on this head)
-		hatChanged();
-		renderHat();
-	}, { passive: false });
 	document.addEventListener('keydown', (e) => {
 		if (!active || S.tab !== 'hat' || !hatOn() || !$('#edModal').hidden || e.ctrlKey || e.altKey || e.metaKey) return;
 		if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && document.activeElement.type !== 'checkbox') return;
@@ -4101,6 +4084,13 @@ function wireHatStage() {
 		hatMove(d[0] * HAT_STEP * (S.turn ? -1 : 1), d[1] * HAT_STEP, e.shiftKey);
 	});
 }
+
+// The mouse wheel never changes a value: a focused number box lets go before the wheel reaches it,
+// so the page scrolls instead of the number stepping.
+document.addEventListener('wheel', (e) => {
+	const el = document.activeElement;
+	if (el && el.tagName === 'INPUT' && el.type === 'number' && el.contains(e.target)) el.blur();
+}, { passive: true, capture: true });
 
 // ------------------------------------------------------------------ drag and drop
 
