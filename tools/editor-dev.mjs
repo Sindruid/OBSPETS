@@ -158,7 +158,13 @@ function loadPack(dir) {
 	const poses = {};
 	for (const k of POSES) {
 		const p = T.poses?.[k];
-		if (p) poses[k] = [p.col ?? p.__arr[1] ?? 0, p.row ?? p.__arr[0] ?? 0];
+		if (!p) continue;
+		// like the plugin: one cell ({ row, col }), or an animation (frames = .. or cells = {..}) played once unless loop
+		let cells;
+		if (p.cells) cells = p.cells.__arr.map((c) => [c.__arr[0] ?? c.col, c.__arr[1] ?? c.row]);
+		else if (p.frames != null) cells = [...Array(Math.max(1, p.frames | 0)).keys()].map((j) => [(p.col ?? 0) + j, p.row ?? 0]);
+		else cells = [[p.col ?? p.__arr[1] ?? 0, p.row ?? p.__arr[0] ?? 0]];
+		poses[k] = { fps: p.frames != null || p.cells ? p.fps ?? 10 : 10, loop: !!p.loop, cells };
 	}
 	const sdir = T.sound_dir ? inDir(T.sound_dir, dir) : dir;
 	const files = {};
@@ -259,15 +265,39 @@ async function api(what, q, req) {
 	}
 	// the hats to pick from, like src/editor.cpp
 	const hatIds = (d) => (fs.existsSync(d) ? fs.readdirSync(d).filter((n) => /^[a-z0-9][a-z0-9_-]{0,39}\.png$/.test(n)).map((n) => n.slice(0, -4)).sort() : []);
+	const fitOf = (id) => {   // a hat's fit, if it was set: the user's, else the plugin's
+		for (const d of [MY_HATS, HATS]) {
+			try {
+				const f = JSON.parse(fs.readFileSync(path.join(d, id + '.json'), 'utf8'));
+				if ([f.x, f.y, f.brim].every(Number.isFinite) && f.brim >= 1) return { fit: { x: f.x, y: f.y, brim: f.brim } };
+			} catch { /* none */ }
+		}
+		return {};
+	};
 	if (what === 'hats') {
 		const mine = hatIds(MY_HATS);
-		return [200, { hats: [...mine.map((id) => ({ id, builtin: false })), ...hatIds(HATS).filter((id) => !mine.includes(id)).map((id) => ({ id, builtin: true }))] }];
+		return [200, { hats: [...mine.map((id) => ({ id, builtin: false, ...fitOf(id) })),
+			...hatIds(HATS).filter((id) => !mine.includes(id)).map((id) => ({ id, builtin: true, ...fitOf(id) }))] }];
+	}
+	if (what === 'hat-fit') {
+		const n = q.get('hat') || '', f = path.join(MY_HATS, n + '.json');
+		if (!GOOD_ID.test(n)) return [400, { error: 'bad hat' }];
+		if (!q.get('brim')) {
+			if (fs.existsSync(f)) fs.unlinkSync(f);
+			return [200, { ok: true }];
+		}
+		const [x, y, brim] = ['x', 'y', 'brim'].map((k) => (q.get(k) ? Number(q.get(k)) : NaN));
+		if (![x, y, brim].every((v) => Number.isFinite(v) && Math.abs(v) <= 4096) || brim < 1) return [400, { error: 'bad fit' }];
+		fs.mkdirSync(MY_HATS, { recursive: true });
+		fs.writeFileSync(f, JSON.stringify({ x, y, brim }) + '\n');
+		return [200, { ok: true }];
 	}
 	if (what === 'hat' || what === 'hat-put' || what === 'hat-del') {
 		const n = q.get('hat') || '';
 		if (!GOOD_ID.test(n)) return [400, { error: 'bad hat' }];
 		const mine = path.join(MY_HATS, n + '.png'), theirs = path.join(HATS, n + '.png');
 		if (what === 'hat') return fs.existsSync(mine) || fs.existsSync(theirs) ? [200, fs.readFileSync(fs.existsSync(mine) ? mine : theirs), 'image/png'] : [404, { error: 'no such hat' }];
+		if (fs.existsSync(path.join(MY_HATS, n + '.json'))) fs.unlinkSync(path.join(MY_HATS, n + '.json'));   // (a new picture, or none)
 		if (what === 'hat-del') {
 			if (fs.existsSync(mine)) fs.unlinkSync(mine);
 			return [200, { ok: true }];

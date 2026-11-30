@@ -239,6 +239,8 @@ struct Pet {
 	On on = On::Floor;
 	std::string anim = "idle";
 	std::string fixed;   // a held pose ("" = the animation)
+	std::string fixed_was;   // the pose fixed_at counts for
+	double fixed_at = 0;     // how long it has shown (a pose with frames plays through them)
 	struct OnFrame {
 		int col;
 		Next fn;

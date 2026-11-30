@@ -87,32 +87,40 @@ function measureHead(f, b, peak, px) {
 	return { x: (l + r + 1) / 2, y: skull.y + sink, w, top: peak, l, r };
 }
 
-// The first row from y0 to y1 (inclusive) with a feature on the face between columns l..r: a pixel
-// in the head (not its outline) that stands out from the fur around it. -1: none.
-function eyeRow(f, l, r, y0, y1) {
-	const px = (x, y) => {
-		const i = (y * f.w + x) * 4;
-		return f.data[i + 3] > SOLID ? [f.data[i], f.data[i + 1], f.data[i + 2]] : null;
-	};
-	const lum = (c) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-	// the fur: the commonest colour inside the head's band (not the outline: drawn all round)
+const pxOf = (f, x, y) => {
+	const i = (y * f.w + x) * 4;
+	return f.data[i + 3] > SOLID ? [f.data[i], f.data[i + 1], f.data[i + 2]] : null;
+};
+const lum = (c) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+
+// the fur of a head: the commonest colour inside rows y0..y1, columns l..r (not the outline: drawn all
+// round). null: nothing inside.
+function furOf(f, l, r, y0, y1) {
 	const count = new Map();
-	for (let y = Math.max(1, y0); y <= Math.min(f.h - 2, y1 + 2); y++)
+	for (let y = Math.max(1, y0); y <= Math.min(f.h - 2, y1); y++)
 		for (let x = l + 1; x < r; x++) {
-			const c = px(x, y);
-			if (!c || !px(x - 1, y) || !px(x + 1, y) || !px(x, y - 1) || !px(x, y + 1)) continue;
+			const c = pxOf(f, x, y);
+			if (!c || !pxOf(f, x - 1, y) || !pxOf(f, x + 1, y) || !pxOf(f, x, y - 1) || !pxOf(f, x, y + 1)) continue;
 			const k = c.join(',');
 			count.set(k, (count.get(k) || 0) + 1);
 		}
-	if (!count.size) return -1;
-	const fur = [...count.entries()].sort((a, b) => b[1] - a[1])[0][0].split(',').map(Number);
+	return count.size ? [...count.entries()].sort((a, b) => b[1] - a[1])[0][0].split(',').map(Number) : null;
+}
+
+// is (x, y) a feature on the face: a pixel in the head (not its outline) that stands out from the fur
+function standsOut(f, x, y, fur) {
+	const c = pxOf(f, x, y);
+	if (!c || !pxOf(f, x - 1, y) || !pxOf(f, x + 1, y) || (y > 0 && !pxOf(f, x, y - 1))) return false;   // (an edge: the outline)
+	const d = Math.abs(c[0] - fur[0]) + Math.abs(c[1] - fur[1]) + Math.abs(c[2] - fur[2]);
+	return d > 150 || Math.abs(lum(c) - lum(fur)) > 70;
+}
+
+// The first row from y0 to y1 (inclusive) with a feature on the face between columns l..r. -1: none.
+function eyeRow(f, l, r, y0, y1) {
+	const fur = furOf(f, l, r, y0, y1 + 2);
+	if (!fur) return -1;
 	for (let y = y0; y <= Math.min(f.h - 1, y1); y++)
-		for (let x = l + 1; x < r; x++) {
-			const c = px(x, y);
-			if (!c || !px(x - 1, y) || !px(x + 1, y) || (y > 0 && !px(x, y - 1))) continue;   // (an edge: the outline)
-			const d = Math.abs(c[0] - fur[0]) + Math.abs(c[1] - fur[1]) + Math.abs(c[2] - fur[2]);
-			if (d > 150 || Math.abs(lum(c) - lum(fur)) > 70) return y;
-		}
+		for (let x = l + 1; x < r; x++) if (standsOut(f, x, y, fur)) return y;
 	return -1;
 }
 
@@ -171,7 +179,7 @@ export function headsOf(frames, right, refs = []) {
 		}
 		const head = pick ? refine(f, pick) : guess;
 		if (head && !own) own = { f, head };
-		out.push(head ? { x: head.x, y: settle(f, head), w: head.w } : null);
+		out.push(head ? seat(f, { ...head, y: settle(f, head) }, right) : null);
 	}
 	return out;
 }
@@ -212,6 +220,67 @@ function settle(f, head) {
 	return top === Infinity || head.y > top ? head.y : top + 1;
 }
 
+// Where the brim's bottom goes on a head found in f, from the skull's top row and the eyes under it:
+// - facing out (two eyes, or both shut in a line): down to the eyes, in the middle of the skull's top
+// - side on (one eye): a row above the eye, the forehead showing, in the middle of the row it sits on
+//   (side on, the ears lean, so the top of the head isn't its middle)
+// Always on the skull (a row under its top at least) and never deeper than about a third of the head.
+// -> { x, y, w } (the head as it was when no skull is found near it)
+function seat(f, head, right) {
+	const w = head.w, near = (l, r) => (head.x < l ? l - head.x : head.x > r + 1 ? head.x - r - 1 : 0);
+	const runAt = (y) => {   // the run on row y closest to the head's middle, within a head's width of it
+		let best = null;
+		for (let x = Math.max(0, Math.floor(head.x - w)); x <= Math.min(f.w - 1, Math.ceil(head.x + w)); x++) {
+			if (!solidIn(f, x, y)) continue;
+			let e = x;
+			while (e + 1 < f.w && solidIn(f, e + 1, y)) e++;
+			const d = near(x, e);
+			if (d <= w / 2 && (!best || d < best.d)) best = { l: x, r: e, d };
+			x = e;
+		}
+		// joined to the back or a paw: the head is the part at the face's side
+		if (best && best.r - best.l + 1 > w + 1) {
+			if (right) best.l = best.r - w + 1;
+			else best.r = best.l + w - 1;
+		}
+		return best;
+	};
+	const fill = Math.max(3, w * 0.6);
+	let s = -1, run = null;
+	for (let y = Math.max(0, Math.floor(head.y) - w - 1); y <= Math.min(f.h - 1, Math.floor(head.y) + 1); y++) {
+		const r = runAt(y);
+		if (r && r.r - r.l + 1 >= fill) {
+			s = y;
+			run = r;
+			break;
+		}
+	}
+	if (s < 0) return { x: head.x, y: head.y, w };
+	const deep = s + Math.max(1, Math.round(w * 0.3));
+	const eye = eyeRow(f, run.l, run.r, s + 1, deep + 1);
+	const front = eye >= 0 && features(f, run.l, run.r, eye, s + 1, deep + 3) !== 1;
+	const y = Math.min(deep, Math.max(s + 1, eye < 0 ? s + 1 : front ? eye : eye - 1));
+	const at = front ? run : runAt(y) || run;
+	return { x: (at.l + at.r + 1) / 2, y, w };
+}
+
+// how many things stand out on row y between columns l..r (fur from rows y0..y1): one alone is one
+// eye, side on. A wide one (eyes shut in a line) counts as two.
+function features(f, l, r, y, y0, y1) {
+	const fur = furOf(f, l, r, y0, y1);
+	if (!fur) return 0;
+	let n = 0, wide = false, run = 0;
+	for (let x = l + 1; x <= r; x++) {
+		if (x < r && standsOut(f, x, y, fur)) run++;
+		else if (run) {
+			n++;
+			if (run > 1) wide = true;
+			run = 0;
+		}
+	}
+	return wide ? Math.max(2, n) : n;
+}
+
 // A hat picture: where it sits on a head (the middle of its brim's bottom edge) and how wide the
 // brim is, in its own pixels. -> { ax, ay, brim } (null: nothing drawn)
 export function hatInfo(f) {
@@ -239,8 +308,10 @@ export function hatInfo(f) {
 	return { ax, ay: lows.length ? lows[lows.length >> 1] : b.maxY + 1, brim: r - l + 1 };
 }
 
+// How much wider than the head a hat's brim is, worn.
+export const BRIM_OVER = 1.2;
 // The size a hat fits at (one hat pixel, in pet pixels): its brim a little wider than the head.
-export const fitSize = (headW, brim) => (headW && brim ? (headW * 1.2) / brim : 1);
+export const fitSize = (headW, brim) => (headW && brim ? (headW * BRIM_OVER) / brim : 1);
 // A size as worn. A hat drawn about as coarse as the pet (pixel art) goes in whole steps, so its pixels
 // are the pet's own, or 2 x 2 of them...; a finer one is scaled smoothly to any size.
 export const snapSize = (v) => (v >= 0.7 ? Math.max(1, Math.round(v)) : Math.max(0.01, Math.round(v * 10000) / 10000));

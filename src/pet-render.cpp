@@ -565,7 +565,7 @@ void Pet::render()
 	Cell cell;
 	if (!fixed.empty()) {
 		auto it = P.poses.find(fixed);
-		cell = it != P.poses.end() ? it->second : P.anim("idle").cells[0];
+		cell = it != P.poses.end() && it->second.n() ? it->second.at(fixed == fixed_was ? fixed_at : 0) : P.anim("idle").cells[0];
 	} else {
 		const Anim &an = P.anim(anim);
 		cell = an.cells[(size_t)std::fmod(std::max(0.0, std::floor(at * an.fps)), (double)std::max(1, an.n()))];

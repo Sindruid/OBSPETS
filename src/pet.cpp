@@ -545,6 +545,15 @@ static void walk_to(Pet &d, double tx, const std::string &kind, Next done)
 }
 
 // A jump along a parabola to (tx, ty). `peak` < 0: enough to clear the destination.
+// how long pose k holds in a jump: `base`, or long enough to play its frames once (at most `cap`)
+static double pose_secs(const Pet &d, const char *k, double base, double cap)
+{
+	auto it = d.pack->poses.find(k);
+	if (it == d.pack->poses.end() || it->second.n() < 2 || it->second.loop)
+		return base;
+	return std::clamp(it->second.secs(), base, cap);
+}
+
 static void leap(Pet &d, double tx, double ty, On dest, double peak, Next done)
 {
 	double rise = std::max(0.0, d.y - ty);
@@ -560,7 +569,7 @@ static void leap(Pet &d, double tx, double ty, On dest, double peak, Next done)
 	d.air = 0;
 	d.peak = peak >= 0 ? peak : rise * 0.6 + 14 * d.S;
 	d.T = 0.4 + (rise + std::abs(ty - d.y)) / 3200 + std::abs(tx - d.x) / 2600 + d.peak / 2400;
-	d.prep = 0.12;
+	d.prep = pose_secs(d, "crouch", 0.12, 0.5);
 	if (std::abs(tx - d.x) > 1)
 		d.face = tx > d.x ? 1 : -1;
 	d.fixed = "crouch";
@@ -579,7 +588,7 @@ static void land(Pet &d)
 	d.fixed = "land";
 	Next done = std::move(d.done);
 	d.done = nullptr;
-	after(d, 0.22, [done](Pet &dd) {
+	after(d, pose_secs(d, "land", 0.22, 0.6), [done](Pet &dd) {
 		dd.fixed.clear();
 		if (done)
 			done(dd);

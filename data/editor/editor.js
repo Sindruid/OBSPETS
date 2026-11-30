@@ -16,7 +16,7 @@
 // All image and audio processing happens here, in the browser.
 'use strict';
 
-import { findHead, headsOf, hatInfo, fitSize, snapSize, hatPixelArt, hatPx } from './hat-fit.js';
+import { findHead, headsOf, hatInfo, fitSize, snapSize, hatPixelArt, hatPx, BRIM_OVER } from './hat-fit.js';
 
 const KEY = new URLSearchParams(location.search).get('k') || '';
 
@@ -239,7 +239,7 @@ function poseFrame(k) {
 }
 function geom(k) {
 	const m = meta(k), c = S.strips[k];
-	const n = Math.max(1, (S.pack.anims[k] ? m.frames : 1) | 0);
+	const n = Math.max(1, m.frames | 0);   // (a jump pose without `frames`: one)
 	return { n, fw: Math.floor(c.width / n), fh: c.height, dx: m.dx | 0, dy: m.dy | 0, flip: !!m.flip };
 }
 function slotsDrawn() {
@@ -462,7 +462,8 @@ function buildSheet() {
 	const { cw, ch } = cellSize();
 	const rows = SHEET_ORDER.filter(has);
 	const ownPoses = POSES.map((p) => p.k).filter(has);
-	const cols = Math.max(1, ownPoses.length, ...rows.map((k) => geom(k).n));
+	const poseCols = ownPoses.reduce((t, k) => t + geom(k).n, 0);   // (the poses share a row, one after another)
+	const cols = Math.max(1, poseCols, ...rows.map((k) => geom(k).n));
 	const nrows = rows.length + (ownPoses.length ? 1 : 0);
 	const c = canvas(cw * cols, ch * Math.max(1, nrows)), x = ctx2d(c);
 	const where = { anims: {}, poses: {} };
@@ -470,10 +471,13 @@ function buildSheet() {
 		for (let i = 0; i < geom(k).n; i++) drawCell(x, k, i, i * cw, r * ch, 1, cw, ch);
 		where.anims[k] = r;
 	});
-	ownPoses.forEach((k, i) => {
-		drawCell(x, k, 0, i * cw, rows.length * ch, 1, cw, ch);
-		where.poses[k] = [i, rows.length];
-	});
+	let col = 0;
+	for (const k of ownPoses) {
+		const n = geom(k).n;
+		for (let i = 0; i < n; i++) drawCell(x, k, i, (col + i) * cw, rows.length * ch, 1, cw, ch);
+		where.poses[k] = [col, rows.length, n];
+		col += n;
+	}
 	return { canvas: c, where, cw, ch };
 }
 
@@ -522,7 +526,10 @@ function buildLua(where, cw, ch) {
 	L.push('\tposes = {');
 	for (const { k } of POSES) {
 		const q = p.poses[k];
-		if (k in where.poses) L.push(`\t\t${k} = { row = ${where.poses[k][1]}, col = ${where.poses[k][0]} },`);
+		if (k in where.poses) {
+			const [c, r, n] = where.poses[k];
+			L.push(`\t\t${k} = { row = ${r}, col = ${c}${n > 1 ? `, frames = ${n}, fps = ${luaNum(round1(q.fps || 10), 10)}${q.loop ? ', loop = true' : ''}` : ''} },`);
+		}
 		else if (q && q.anim && q.anim in where.anims) L.push(`\t\t${k} = { row = ${where.anims[q.anim]}, col = ${clamp(q.frame | 0, 0, geom(q.anim).n - 1)} },`);
 	}
 	L.push('\t},');
@@ -746,12 +753,14 @@ async function convert(info) {
 		if (k === 'paw') Object.assign(p.anims[k], { whoosh: a.whoosh, hit: a.hit });
 		a.cells.forEach(([c, r], i) => (cellKey[c + ',' + r] ??= { anim: k, frame: i }));
 	}
-	for (const [k, [c, r]] of Object.entries(info.poses)) {
-		const hit = cellKey[c + ',' + r];
+	for (const [k, v] of Object.entries(info.poses)) {
+		const cells = Array.isArray(v) ? [v] : v.cells || [];   // ([col, row]: from a plugin before 0.12.1)
+		if (!cells.length) continue;
+		const hit = cells.length === 1 && cellKey[cells[0][0] + ',' + cells[0][1]];
 		if (hit) p.poses[k] = { ...hit };
 		else {
-			S.strips[k] = cut([[c, r]]);
-			p.poses[k] = { own: true, dx: 0, dy: 0 };
+			S.strips[k] = cut(cells);
+			p.poses[k] = { own: true, dx: 0, dy: 0, frames: cells.length, fps: v.fps || 10, loop: !!v.loop };
 		}
 	}
 	// a hat it wears: the picture, fitted here like any other (pack.lua's own places aren't kept)
@@ -1616,7 +1625,6 @@ function frameDialog({ title, src, frames, fps, single, cols, rows }) {
 // files dropped or picked for slot k
 async function importInto(k, files) {
 	if (!S.editable) return toast('Make your own copy first (the button at the top).', true);
-	const isPose = POSES.some((p) => p.k === k);
 	const label = [...ANIMS, ...POSES].find((a) => a.k === k).name;
 	let got;
 	try {
@@ -1626,7 +1634,7 @@ async function importInto(k, files) {
 	}
 	// one image holding several animations: the sheet dialog takes all of them at once
 	if (got.sheet && !slotFromName(got.name) && looksLikeSheet(got.sheet)) return openSheet(got, k);
-	const r = await frameDialog({ title: `${has(k) ? 'Replace' : 'Add'} ${label}`, src: got.sheet, frames: got.frames, fps: got.fps || S.pack.anims[k]?.fps, single: isPose });
+	const r = await frameDialog({ title: `${has(k) ? 'Replace' : 'Add'} ${label}`, src: got.sheet, frames: got.frames, fps: got.fps || meta(k)?.fps || SLOT_FPS[k] });
 	if (!r) return;
 	applyStrip(k, r);
 }
@@ -1634,7 +1642,10 @@ function applyStrip(k, r, quiet = false) {
 	const isPose = POSES.some((p) => p.k === k);
 	S.strips[k] = r.strip;
 	S.srcs[k] = r.src;
-	if (isPose) S.pack.poses[k] = { own: true, dx: 0, dy: 0 };
+	if (isPose) {
+		const old = S.pack.poses[k] || {};
+		S.pack.poses[k] = { own: true, dx: 0, dy: 0, frames: r.frames || 1, fps: r.fps || old.fps || 10, loop: !!old.loop, flip: !!old.flip };
+	}
 	else {
 		const old = S.pack.anims[k] || {};
 		const n = r.frames;
@@ -1661,8 +1672,7 @@ async function changeFrames(k) {
 	const s = S.srcs[k];
 	if (s?.map && S.sheetMap) return openSheet(null, k);
 	if (!s) return pick((f) => importInto(k, f));
-	const isPose = POSES.some((p) => p.k === k);
-	const r = await frameDialog({ title: `Change frames`, src: s.sheet, cols: s.cols, rows: s.rows, fps: S.pack.anims[k]?.fps, single: isPose });
+	const r = await frameDialog({ title: `Change frames`, src: s.sheet, cols: s.cols, rows: s.rows, fps: meta(k)?.fps || SLOT_FPS[k] });
 	if (r) applyStrip(k, r);
 }
 
@@ -1675,7 +1685,7 @@ const SLOT_COLORS = {
 	idle: '#38bdf8', look: '#a78bfa', clean: '#f472b6', clean2: '#e879f9', walk: '#4ade80', run: '#facc15',
 	sleep: '#818cf8', paw: '#fb923c', scared: '#ef4444', crouch: '#2dd4bf', rise: '#a3e635', fall: '#cbd5e1', land: '#d6a36a',
 };
-const SLOT_FPS = { idle: 6, look: 6, clean: 8, clean2: 8, walk: 10, run: 14, sleep: 4, paw: 10, scared: 12 };
+const SLOT_FPS = { idle: 6, look: 6, clean: 8, clean2: 8, walk: 10, run: 14, sleep: 4, paw: 10, scared: 12, crouch: 10, rise: 10, fall: 10, land: 10 };
 const isPoseKey = (k) => POSES.some((p) => p.k === k);
 const slotDef = (k) => [...ANIMS, ...POSES].find((a) => a.k === k);
 // what an unknown sheet's rows most often are, top to bottom: only a first guess, the cards say so
@@ -1761,7 +1771,7 @@ async function openSheet(got, focus) {
 	const m = await sheetDialog(got ? { sheet: got.sheet, name: got.name, focus } : { prev: S.sheetMap, focus });
 	if (!m) return;
 	if (m === 'one') {   // "it's all one animation": the one-animation dialog, for the slot it was dropped on
-		const r = await frameDialog({ title: `${has(focus) ? 'Replace' : 'Add'} ${slotDef(focus).name}`, src: got.sheet, fps: S.pack.anims[focus]?.fps, single: isPoseKey(focus) });
+		const r = await frameDialog({ title: `${has(focus) ? 'Replace' : 'Add'} ${slotDef(focus).name}`, src: got.sheet, fps: meta(focus)?.fps || SLOT_FPS[focus] });
 		if (r) applyStrip(focus, r);
 		return;
 	}
@@ -1781,7 +1791,6 @@ function sheetDialog({ sheet, name, focus, prev }) {
 		// the cells an item uses, in order
 		const cellsOf = (it) => {
 			if (it.a < 0) return [];
-			if (isPoseKey(it.k)) return [it.a];
 			const lo = Math.min(it.a, it.b), hi = Math.max(it.a, it.b), out = [];
 			for (let i = lo; i <= hi; i++) if (!st.skip || !empty(i)) out.push(i);
 			return it.a > it.b ? out.reverse() : out;
@@ -1824,13 +1833,12 @@ function sheetDialog({ sheet, name, focus, prev }) {
 			const taken = new Set(st.items.filter((x) => x !== it).map((x) => x.k));
 			const opt = (d) => h('option', { value: d.k, text: d.name, disabled: taken.has(d.k) });
 			const s = h('select', { class: 'mname', title: 'What this animation is' },
-				h('optgroup', { label: 'Animations' }, ...ANIMS.map(opt)), h('optgroup', { label: 'Jump poses (one frame)' }, ...POSES.map(opt)));
+				h('optgroup', { label: 'Animations' }, ...ANIMS.map(opt)), h('optgroup', { label: 'Jump poses' }, ...POSES.map(opt)));
 			s.value = it.k;
 			s.addEventListener('change', () => {
 				it.k = s.value;
 				it.guessed = false;
-				if (isPoseKey(it.k) && it.a >= 0) it.b = it.a;
-				if (!isPoseKey(it.k)) it.fps = it.fps || SLOT_FPS[it.k] || 8;
+				it.fps = it.fps || SLOT_FPS[it.k] || 8;
 				refresh();
 			});
 			return s;
@@ -1848,7 +1856,7 @@ function sheetDialog({ sheet, name, focus, prev }) {
 			const add = h('select', { class: 'madd', 'aria-label': 'Add an animation', title: 'Add an animation' },
 				h('option', { value: '', text: 'Add…' }),
 				h('optgroup', { label: 'Animations' }, ...free.filter((d) => !isPoseKey(d.k)).map((d) => h('option', { value: d.k, text: d.name }))),
-				h('optgroup', { label: 'Jump poses (one frame)' }, ...free.filter((d) => isPoseKey(d.k)).map((d) => h('option', { value: d.k, text: d.name }))));
+				h('optgroup', { label: 'Jump poses' }, ...free.filter((d) => isPoseKey(d.k)).map((d) => h('option', { value: d.k, text: d.name }))));
 			add.addEventListener('change', () => {
 				if (!add.value) return;
 				focusOn(add.value);
@@ -1863,7 +1871,7 @@ function sheetDialog({ sheet, name, focus, prev }) {
 					onclick: () => selectItem(i),
 				},
 				it.cv, names(it),
-				h('div', { class: 'mcount', text: it.a < 0 ? 'Click its frames' : isPoseKey(it.k) ? 'Pose' : `${n} frame${n === 1 ? '' : 's'}${it.guessed ? ' · a guess' : ''}` }),
+				h('div', { class: 'mcount', text: it.a < 0 ? 'Click its frames' : `${n} frame${n === 1 ? '' : 's'}${it.guessed ? ' · a guess' : ''}` }),
 				h('button', {
 					class: 'mx', text: '×', title: 'Remove', 'aria-label': 'Remove',
 					onclick: (e) => {
@@ -1880,11 +1888,10 @@ function sheetDialog({ sheet, name, focus, prev }) {
 		const renderSide = () => {
 			const it = st.items[st.sel];
 			if (!it) hint.replaceChildren('Click ', h('b', { text: '+' }), ' to add an animation.');
-			else if (isPoseKey(it.k)) hint.replaceChildren(tagOf(it), `: click the one frame to use (${slotDef(it.k).what.toLowerCase()}). A jump goes crouch → rise → fall → land.`);
 			else if (st.picking) hint.replaceChildren(tagOf(it), ': now click its last frame.');
-			else hint.replaceChildren(tagOf(it), ': click its first frame, then its last. Or drag across them.');
+			else hint.replaceChildren(tagOf(it), isPoseKey(it.k) ? ': click its frame, or its first and last. A jump goes crouch → rise → fall → land.' : ': click its first frame, then its last. Or drag across them.');
 			fpsBox.replaceChildren();
-			if (it && !isPoseKey(it.k)) {
+			if (it) {
 				const [r, v] = slider(1, 24, 0.5, it.fps || 8, (x) => (it.fps = x), (x) => `${x} fps`);
 				fpsBox.append(h('span', { class: 'muted', text: 'Speed' }), r, v);
 			}
@@ -1969,8 +1976,7 @@ function sheetDialog({ sheet, name, focus, prev }) {
 			if (!it) return toast('Click + to add an animation first.');
 			const i = cellAt(e);
 			it.guessed = false;
-			if (isPoseKey(it.k)) it.a = it.b = i;
-			else if (st.picking) {
+			if (st.picking) {
 				it.b = i;
 				st.picking = false;
 			} else {
@@ -2102,12 +2108,9 @@ async function loadSource(id) {
 		const cw = Math.floor(sheet.width / src.cols), ch = Math.floor(sheet.height / src.rows);
 		const items = src.items.filter((it) => slotDef(it.k) && it.a >= 0 && it.a < src.cols * src.rows).map((it) => {
 			const cells = [];
-			if (isPoseKey(it.k)) cells.push(it.a);
-			else {
-				for (let i = Math.min(it.a, it.b); i <= Math.max(it.a, it.b); i++)
-					if (src.skip === false || !cellEmpty(sheet, (i % src.cols) * cw, Math.floor(i / src.cols) * ch, cw, ch)) cells.push(i);
-				if (it.a > it.b) cells.reverse();
-			}
+			for (let i = Math.min(it.a, it.b); i <= Math.max(it.a, it.b); i++)
+				if (src.skip === false || !cellEmpty(sheet, (i % src.cols) * cw, Math.floor(i / src.cols) * ch, cw, ch)) cells.push(i);
+			if (it.a > it.b) cells.reverse();
 			return { ...it, cells };
 		});
 		S.sheetMap = {
@@ -2143,16 +2146,16 @@ function applySheet(m, before) {
 	}
 	for (const it of m.items) {
 		if (!isPoseKey(it.k)) continue;
-		const hit = animAt[it.cells[0]];
+		const hit = it.cells.length === 1 && animAt[it.cells[0]];
 		if (hit) {
 			if (S.strips[it.k]) S.dirty.add(it.k);   // its old drawing goes
 			delete S.strips[it.k];
 			S.srcs[it.k] = { map: true };
 			S.pack.poses[it.k] = { ...hit };
 		} else {
-			const t = tightStrip([cut(it.cells[0])], center);
+			const t = tightStrip(it.cells.map(cut), center);
 			if (!t) continue;
-			applyStrip(it.k, { strip: t.strip, frames: 1, src: { map: true } }, true);
+			applyStrip(it.k, { strip: t.strip, frames: t.n, fps: it.fps, src: { map: true } }, true);
 		}
 		n++;
 	}
@@ -2191,7 +2194,7 @@ function removeFrame(k, i) {
 	const c = canvas(g.fw * (g.n - 1), g.fh), x = ctx2d(c);
 	for (let j = 0, o = 0; j < g.n; j++) if (j !== i) x.drawImage(S.strips[k], j * g.fw, 0, g.fw, g.fh, o++ * g.fw, 0, g.fw, g.fh);
 	S.strips[k] = c;
-	const a = S.pack.anims[k];
+	const a = meta(k);
 	a.frames = g.n - 1;
 	if (k === 'paw') {
 		a.whoosh = clamp(a.whoosh - (i < a.whoosh ? 1 : 0), 0, a.frames - 1);
@@ -2626,7 +2629,13 @@ function paintBg(x, W, H, which) {
 function frameNow(k, t) {
 	if (POSES.some((p) => p.k === k)) {
 		const f = poseFrame(k);
-		return f ? [f.k, f.i] : null;
+		if (!f) return null;
+		const q = S.pack.poses[f.k], n = q?.own ? geom(f.k).n : 1;
+		if (n < 2) return [f.k, f.i];
+		const hold = S.tab === 'hat' ? (k === S.hatSel ? S.hatFrame : -1) : k === S.sel ? S.scrub : -1;
+		if (hold >= 0 && f.k === k) return [f.k, Math.min(hold, n - 1)];
+		const fps = q.fps || 10, i = Math.floor((q.loop ? t : t % (n / fps + 0.6)) * fps);   // (played once: its last frame held a moment, then again)
+		return [f.k, q.loop ? i % n : Math.min(i, n - 1)];
 	}
 	const r = resolveAnim(k);
 	if (!r) return null;
@@ -2733,6 +2742,12 @@ function drawGuides(x, cx, ground, z, m, cw, ch) {
 }
 
 function drawThumb(c, k, t) {
+	// drawn at the size it's shown (a card is as wide as the grid makes it), so its pixels stay square
+	const d = window.devicePixelRatio || 1, bw = Math.round(c.clientWidth * d), bh = Math.round(c.clientHeight * d);
+	if (bw && bh && (c.width !== bw || c.height !== bh)) {
+		c.width = bw;
+		c.height = bh;
+	}
 	const x = ctx2d(c), W = c.width, H = c.height;
 	x.clearRect(0, 0, W, H);
 	if (!S.pack || !has('idle') && !has(k)) return;
@@ -2742,10 +2757,10 @@ function drawThumb(c, k, t) {
 	if (!f) return;
 	const { cw, ch } = cellSize();
 	const m = measure();
-	const z = Math.max(1, Math.floor(Math.min((W - 8) / cw, (H - 10) / (m.body.top + 3))));
+	const z = Math.max(1, Math.floor(Math.min((W - 8 * d) / cw, (H - 10 * d) / (m.body.top + 3))));
 	const own = POSES.some((p) => p.k === k) ? S.pack.poses[k] : hasOrStand(k);
 	x.globalAlpha = own ? 1 : 0.32;
-	drawPet(x, f[0], f[1], (W - cw * z) / 2, H - 6 - (ch - m.feet) * z, z, cw, ch);
+	drawPet(x, f[0], f[1], Math.round((W - cw * z) / 2), Math.round(H - 6 * d - (ch - m.feet) * z), z, cw, ch);
 	x.globalAlpha = 1;
 }
 
@@ -2806,7 +2821,10 @@ function renderAll() {
 function slotState(k) {
 	if (POSES.some((p) => p.k === k)) {
 		const p = S.pack.poses[k];
-		if (p && p.own && S.strips[k]) return { own: true, text: 'Its own drawing' };
+		if (p && p.own && S.strips[k]) {
+			const n = geom(k).n;
+			return { own: true, text: n > 1 ? `${n} frames · ${round1(p.fps || 10)} fps${p.loop ? ' · loops' : ''}` : 'Its own drawing' };
+		}
 		if (p && p.anim && has(p.anim)) return { own: true, text: `${ANIMS.find((a) => a.k === p.anim).name}, frame ${(p.frame | 0) + 1}` };
 		return { own: false, text: 'Automatic' };
 	}
@@ -2936,12 +2954,26 @@ function renderInspector() {
 			own && !ro ? showBtn(k) : null,
 			ro || !S.sheetMap ? null : h('button', { text: 'Pick it from your sheet', onclick: () => openSheet(null, k) }),
 			ro ? null : h('button', { text: own ? 'Replace…' : 'Use its own image…', onclick: () => pick((f) => importInto(k, f)) }),
+			own && !ro && S.srcs[k] ? h('button', { class: 'ghost', text: 'Change frames', onclick: () => changeFrames(k) }) : null,
 			own && !ro ? h('button', { class: 'ghost danger', text: 'Remove', onclick: () => removeSlot(k) }) : null));
 		if (!own) {
 			parts.push(field('Frame from', animSel, null), animSel.value ? field('', frameSel) : h('p', { class: 'hint', text: `Automatic uses ${POSES.find((q) => q.k === k).fb === 'idle' ? 'the first idle frame' : 'the ' + POSES.find((q) => q.k === k).fb + ' pose'}.` }));
 		} else if (!ro) {
+			const n = geom(k).n;
+			if (n > 1) {
+				const [fr, fv] = slider(1, 24, 0.5, p.fps || 10, (v) => { p.fps = v; changed(false); renderSlots(); }, (v) => `${v} fps`);
+				parts.push(field('Speed', fr, fv));
+				parts.push(field('Plays', h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!p.loop, onchange: (e) => { p.loop = e.target.checked; changed(false); renderSlots(); renderInspector(); } }), 'On a loop'),
+					p.loop ? null : h('span', { class: 'muted small', text: 'Once, then holds its last frame' })));
+			}
 			parts.push(field('Position', nudger(S.pack.poses[k])));
 			parts.push(field('Mirror', h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!p.flip, onchange: (e) => { p.flip = e.target.checked; changed(); } }), 'Faces the other way')));
+		}
+		if (own) {
+			const framesBox = h('div', { class: 'frames', id: 'framesBox' });
+			parts.push(h('div', { class: 'field', style: 'align-items:start' }, h('span', { text: `Frames (${geom(k).n})` }), framesBox, h('span')));
+			box.replaceChildren(...parts);
+			return renderFrames();
 		}
 		return box.replaceChildren(...parts);
 	}
@@ -3377,10 +3409,16 @@ function renderLook() {
 }
 
 // ------------------------------------------------------------------ the hat
-// One picture worn on the head in every frame. pack.json's `hat`:
+// One picture worn on the head in every frame. Two things say where it goes:
+//  - the hat's own fit: where it meets a head. One per hat, the same on every character: the hats
+//    list's `fit` once it's set here (plugin_config/obspet/hats/<id>.json), else found from the picture.
+//  - this character's head: how big hats are on it, and every move. The same for every hat it wears.
+// pack.json's `hat`:
 //   id, on        which hat (from the hats list), and whether it's worn (off keeps the fit)
-//   size          one hat pixel, in pet pixels (1 or more: pixel art, whole steps; under: smooth)
-//   anchor, brim  the picture's point that sits on the head, and its brim's width (its own pixels)
+//   anchor, brim  the hat's fit, as this character last saved it: the picture's point that sits on the
+//                 head, and its brim's width (its own pixels; drawn, before `mirror`)
+//   scale         how big hats are on this head: % of the size that fits it
+//   size          one hat pixel, in pet pixels, from that (1 or more: pixel art, whole steps; under: smooth)
 //   mirror        the picture turned the other way
 //   dx, dy, tilt  moves it in every animation (cell pixels, y down; degrees, clockwise)
 //   anims.<slot>  { dx, dy, tilt, off, frames: { <i>: { dx, dy, tilt } } }: one animation, one frame
@@ -3413,6 +3451,77 @@ function hatAnchor() {   // [x, y] on the picture as worn
 	const H = S.pack.hat, [ax, ay] = H.anchor || [S.hatImg.width / 2, S.hatImg.height];
 	return [H.mirror ? S.hatImg.width - ax : ax, ay];
 }
+
+// ---- a hat's own fit: { anchor, brim } in its own pixels (see the top of this part)
+const hatListed = (id) => (id ? S.hats.find((x) => x.id === id) : null);
+function hatAutoFit(img) {
+	const i = img && hatInfo(pixels(img));
+	return i && { anchor: [i.ax, i.ay], brim: i.brim };
+}
+function hatOwnFit(id, img) {
+	const f = hatListed(id)?.fit;
+	return f ? { anchor: [f.x, f.y], brim: f.brim } : hatAutoFit(img);
+}
+// how big hats are on this head (% of the size that fits it). Characters from before `scale` have
+// only a size: that, against the fit it had
+function hatScale() {
+	const H = S.pack.hat;
+	if (Number.isFinite(H.scale)) return H.scale;
+	const fit = H.brim ? fitSize(heads().idle?.[0]?.w, H.brim) : 0;
+	return fit && H.size ? Math.round((H.size / fit) * 100) : 100;
+}
+function sizeHat() {   // the size worn, from the scale and the hat's fit
+	const H = S.pack.hat;
+	H.scale = hatScale();
+	H.size = snapSize((hatFit() * H.scale) / 100);
+}
+function setHatFit(f) {   // (this character's copy: the size follows, at the same scale)
+	const H = S.pack.hat;
+	H.scale = hatScale();
+	H.anchor = [...f.anchor];
+	H.brim = f.brim;
+	sizeHat();
+	hatChanged();
+}
+// The hat's fit was changed on another character since this one saved: take it. Only for a hat in the
+// list (a character's own hat has only its own fit)
+function syncHatFit() {
+	const H = S.pack?.hat;
+	if (!hatOn() || !hatListed(H.id)) return;
+	const f = hatOwnFit(H.id, S.hatImg), near = (a, b) => Math.abs(a - b) < 0.01;
+	if (!f || (H.anchor && near(f.anchor[0], H.anchor[0]) && near(f.anchor[1], H.anchor[1]) && near(f.brim, H.brim))) return;
+	if (!S.builtin) return setHatFit(f);
+	// (a built-in character: shown with it, saved only once it's changed and becomes your copy)
+	H.scale = hatScale();
+	Object.assign(H, { anchor: [...f.anchor], brim: f.brim });
+	sizeHat();
+}
+// Changing it here: this character's copy now, and the hat's own (for every character) a moment later
+let fitSaveTimer = null;
+function changeHatFit(f) {
+	setHatFit(f);
+	const x = hatListed(S.pack.hat.id);
+	if (!x) return;
+	x.fit = { x: f.anchor[0], y: f.anchor[1], brim: f.brim };
+	clearTimeout(fitSaveTimer);
+	fitSaveTimer = setTimeout(() => post('hat-fit', { hat: x.id, ...x.fit }).catch((e) => toast("Couldn't save the hat's fit: " + e.message, true)), 400);
+}
+function autoHatFit() {
+	const H = S.pack.hat, x = hatListed(H.id);
+	if (x) {
+		clearTimeout(fitSaveTimer);
+		delete x.fit;
+		post('hat-fit', { hat: x.id }).catch((e) => toast("Couldn't save the hat's fit: " + e.message, true));
+	}
+	const f = hatAutoFit((x && S.hatPics[x.id]) || S.hatImg);
+	if (f) setHatFit(f);
+}
+const hatFitSet = () => {   // set by hand (or still automatic)?
+	const H = S.pack.hat, x = hatListed(H.id);
+	if (x) return !!x.fit;
+	const a = hatAutoFit(S.hatImg);
+	return !!a && !!H.anchor && (Math.abs(a.anchor[0] - H.anchor[0]) > 0.01 || Math.abs(a.anchor[1] - H.anchor[1]) > 0.01 || Math.abs(a.brim - H.brim) > 0.01);
+};
 
 // slot -> the head in each of its frames ({ x, y, w } in cell pixels, or null), found again only
 // when the drawings or the cell change
@@ -3486,7 +3595,7 @@ function hatLua(where) {
 		if (at.length) lines.push(`\t\t\t${at.map(([c, r, q]) => `{ ${c}, ${r}, ${r2(q.x)}, ${r2(q.y)}, ${luaNum(Math.round(q.tilt))} }`).join(', ')},   -- ${name}`);
 	};
 	for (const k of SHEET_ORDER) if (k in where.anims) line([...Array(geom(k).n).keys()].map((i) => [i, where.anims[k], k, i]), k);
-	for (const { k } of POSES) if (k in where.poses) line([[where.poses[k][0], where.poses[k][1], k, 0]], k);
+	for (const { k } of POSES) if (k in where.poses) line([...Array(where.poses[k][2]).keys()].map((i) => [where.poses[k][0] + i, where.poses[k][1], k, i]), k);
 	if (!lines.length) return [];
 	return ['\that = {', '\t\timage = "hat.png",', `\t\tsize = ${luaNum(H.size, 1)},   -- one hat pixel, in pet pixels`,
 		`\t\tanchor = { ${r2(ax)}, ${r2(ay)} },   -- the point of the picture that sits on the head`,
@@ -3504,6 +3613,7 @@ async function loadHats() {
 			S.hatPics[x.id] = await imageFrom(await (await api('hat', { hat: x.id })).blob());
 		} catch { /* gone */ }
 	}
+	if (S.pack) syncHatFit();
 	if (S.tab === 'hat') renderHat();
 }
 function hatChanged(img = false) {
@@ -3518,12 +3628,13 @@ async function wearHat(id) {
 	} catch (e) {
 		return toast("Couldn't load that hat: " + e.message, true);
 	}
-	const info = hatInfo(pixels(c));
-	if (!info) return toast('That picture is empty.', true);
+	const fit = hatOwnFit(id, c);
+	if (!fit) return toast('That picture is empty.', true);
+	// this head's moves and scale stay as they are: only the hat changes
+	const prev = S.pack.hat || {}, scale = S.pack.hat ? hatScale() : 100;
 	S.hatImg = c;
-	const prev = S.pack.hat || {};
-	S.pack.hat = { dx: 0, dy: 0, tilt: 0, anims: {}, ...prev, id, on: true, mirror: false, anchor: [info.ax, info.ay], brim: info.brim };
-	S.pack.hat.size = snapSize(hatFit());
+	S.pack.hat = { dx: 0, dy: 0, tilt: 0, anims: {}, mirror: false, ...prev, id, on: true, scale, anchor: [...fit.anchor], brim: fit.brim };
+	sizeHat();
 	hatChanged(true);
 	renderHat();
 }
@@ -3665,6 +3776,7 @@ function tiltSlider(o) {
 function renderHat() {
 	const box = $('#hatPick');
 	if (!box || !S.pack) return;
+	syncHatFit();
 	const ro = !S.editable, H = S.pack.hat, on = hatOn();
 	const pic = (c) => {
 		const t = canvas(56, 56), x = ctx2d(t);
@@ -3691,26 +3803,142 @@ function renderHat() {
 	box.replaceChildren(...tiles);
 
 	const fit = $('#hatFit');
-	$('#hatFitCard').hidden = $('#hatAnimsCard').hidden = !on;
-	if (!on) return fit.replaceChildren();
-	const fit0 = hatFit();
-	const [sr, sv] = slider(40, 250, 5, Math.round(((H.size || 1) / fit0) * 100), (n) => {
-		H.size = snapSize((fit0 * n) / 100);
+	$('#hatOwnCard').hidden = $('#hatFitCard').hidden = $('#hatAnimsCard').hidden = !on;
+	if (!on) {
+		$('#hatOwn').replaceChildren();
+		return fit.replaceChildren();
+	}
+	renderHatOwn();
+
+	// this head: the same for every hat
+	$('#hatFitTitle').textContent = `On ${S.pack.name || 'this character'}`;
+	const [sr, sv] = slider(40, 250, 5, hatScale(), (n) => {
+		H.scale = n;
+		sizeHat();
 		hatChanged();
 	}, (n) => `${n}%`);
 	const [tr, tv] = tiltSlider(H);
 	for (const el of [sr, tr]) el.disabled = ro;
 	fit.replaceChildren(
-		field('Size', sr, h('div', { class: 'row' }, sv, h('button', { class: 'ghost small', text: 'Auto', disabled: ro, title: 'Its brim a little wider than the head',
-			onclick: () => { H.size = snapSize(hatFit()); hatChanged(); renderHat(); } }))),
+		field('Size', sr, h('div', { class: 'row' }, sv, h('button', { class: 'ghost small', text: 'Auto', disabled: ro, title: 'Each hat as wide as fits this head',
+			onclick: () => { H.scale = 100; sizeHat(); hatChanged(); renderHat(); } }))),
 		field('Tilt', tr, tv),
 		field('Position', ro ? h('span') : hatNudger(H, renderHat)),
 		field('', h('div', { class: 'row', style: 'gap:18px' },
-			h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!H.mirror, disabled: ro, onchange: (e) => { H.mirror = e.target.checked; hatChanged(true); } }), 'Mirror it'),
+			h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!H.mirror, disabled: ro, onchange: (e) => { H.mirror = e.target.checked; hatChanged(true); renderHatOwn(); } }), 'Mirror hats'),
 			h('div', { class: 'grow' }),
-			h('button', { class: 'ghost small', text: 'Reset fit', disabled: ro, title: 'Back to the automatic fit everywhere',
-				onclick: () => { Object.assign(H, { dx: 0, dy: 0, tilt: 0, anims: {} }); H.size = snapSize(hatFit()); hatChanged(); renderHat(); } }))));
+			h('button', { class: 'ghost small', text: 'Reset', disabled: ro, title: 'Size, tilt and position back to automatic, here and in every animation',
+				onclick: () => { Object.assign(H, { dx: 0, dy: 0, tilt: 0, anims: {}, scale: 100 }); sizeHat(); hatChanged(); renderHat(); } }))));
 	renderHatAnims(true);
+}
+
+// The hat's own fit, drawn: the hat on a stand-in head. Dragging the head moves where the hat sits on
+// it; dragging its sides (or the wheel) sizes the hat to it. In hat pixels, as worn.
+const HEAD_TOP = 0.22, HEAD_H = 0.86;   // the stand-in head: how far its top is above the hat's point, and its height (of its width)
+function renderHatOwn() {
+	const box = $('#hatOwn'), H = S.pack.hat, ro = !S.editable, listed = hatListed(H.id);
+	$('#hatOwnTitle').textContent = listed ? hatName(H.id) : 'Its own hat';
+	$('#hatOwnDesc').textContent = listed ? 'Where it sits on a head. Set once, it fits every character.' : 'Where it sits on a head.';
+	const state = h('span', { class: 'muted small' });
+	const cv = h('canvas', { class: 'hat-own' + (ro ? ' ro' : ''), 'aria-label': 'The hat on a stand-in head' });
+	const auto = h('button', { class: 'ghost small', text: 'Auto', disabled: ro, title: 'Back to where it was found to sit', onclick: () => { autoHatFit(); draw(); } });
+	let view = null, drag = null;
+	const worn = () => {   // the hat as worn: the picture, its point and the head's width
+		const img = hatWorn(), [ax, ay] = hatAnchor();
+		return { img, ax, ay, d: H.brim / BRIM_OVER };
+	};
+	const viewOf = (w) => {   // hat pixels to the canvas: the hat and the head, with room round them
+		const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+		const cw = Math.max(1, Math.round(r.width * dpr)), chh = Math.max(1, Math.round(r.height * dpr));
+		if (cv.width !== cw || cv.height !== chh) { cv.width = cw; cv.height = chh; }
+		const x0 = Math.min(0, w.ax - w.d / 2), x1 = Math.max(w.img.width, w.ax + w.d / 2);
+		const y0 = Math.min(0, w.ay - HEAD_TOP * w.d), y1 = Math.max(w.img.height, w.ay + (HEAD_H - HEAD_TOP) * w.d);
+		const pad = Math.max(x1 - x0, y1 - y0) * 0.15;
+		const z = Math.min(cw / (x1 - x0 + pad * 2), chh / (y1 - y0 + pad * 2));
+		return { z, dpr, ox: (cw - (x1 + x0) * z) / 2, oy: (chh - (y1 + y0) * z) / 2 };
+	};
+	const draw = () => {
+		if (!cv.isConnected || !hatOn()) return;
+		const w = worn();
+		const v = drag ? view : (view = viewOf(w));
+		const x = ctx2d(cv), X = (px) => v.ox + px * v.z, Y = (py) => v.oy + py * v.z;
+		x.clearRect(0, 0, cv.width, cv.height);
+		const css = getComputedStyle(cv), accent = css.getPropertyValue('--accent').trim() || '#e8562a';
+		// the head: behind the hat, and its outline over it, so where it goes in the hat reads
+		const hx = X(w.ax), hy = Y(w.ay + (HEAD_H / 2 - HEAD_TOP) * w.d), rx = (w.d / 2) * v.z, ry = ((HEAD_H * w.d) / 2) * v.z;
+		x.beginPath();
+		x.ellipse(hx, hy, rx, ry, 0, 0, Math.PI * 2);
+		x.fillStyle = 'rgba(255,255,255,.13)';
+		x.fill();
+		x.imageSmoothingEnabled = v.z < 1;
+		x.imageSmoothingQuality = 'high';
+		x.drawImage(w.img, X(0), Y(0), w.img.width * v.z, w.img.height * v.z);
+		x.setLineDash([4 * v.dpr, 3 * v.dpr]);
+		x.lineWidth = 1.5 * v.dpr;
+		x.strokeStyle = accent;
+		x.stroke();
+		x.setLineDash([]);
+		// its sides, to size it by
+		for (const s of [-1, 1]) {
+			x.beginPath();
+			x.arc(hx + s * rx, hy, 5 * v.dpr, 0, Math.PI * 2);
+			x.fillStyle = accent;
+			x.fill();
+		}
+		state.textContent = hatFitSet() ? (listed ? 'Set by you · every character' : 'Set by you') : 'Automatic';
+		auto.disabled = ro || !hatFitSet();
+	};
+	const at = (e) => {   // the pointer, in canvas pixels
+		const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+		return [(e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr];
+	};
+	const onSide = (p) => {
+		const w = worn(), v = view, hy = v.oy + (w.ay + (HEAD_H / 2 - HEAD_TOP) * w.d) * v.z;
+		return [-1, 1].some((s) => Math.hypot(p[0] - (v.ox + (w.ax + (s * w.d) / 2) * v.z), p[1] - hy) < 10 * v.dpr);
+	};
+	const fitOf = (ax, ay, brim) => {   // from as worn back to as drawn, in half hat pixels
+		const half = (n) => Math.round(n * 2) / 2;
+		return { anchor: [half(H.mirror ? S.hatImg.width - ax : ax), half(ay)], brim: Math.max(2, half(brim)) };
+	};
+	if (!ro) {
+		cv.addEventListener('pointerdown', (e) => {
+			if (e.button !== 0 || !view) return;
+			const p = at(e), w = worn();
+			drag = { p, w, side: onSide(p) };
+			cv.setPointerCapture(e.pointerId);
+			cv.classList.add(drag.side ? 'sizing' : 'dragging');
+		});
+		cv.addEventListener('pointermove', (e) => {
+			const p = at(e);
+			if (!drag) return void cv.classList.toggle('side', !!view && onSide(p));
+			const { w } = drag, z = view.z;
+			if (drag.side) {
+				const hx = view.ox + w.ax * z;
+				changeHatFit(fitOf(w.ax, w.ay, (Math.abs(p[0] - hx) * 2 * BRIM_OVER) / z));
+			} else {
+				changeHatFit(fitOf(w.ax + (p[0] - drag.p[0]) / z, w.ay + (p[1] - drag.p[1]) / z, H.brim));   // (the head is drawn at the hat's point)
+			}
+			draw();
+		});
+		const end = () => {
+			if (!drag) return;
+			drag = null;
+			cv.classList.remove('sizing', 'dragging');
+			draw();
+		};
+		cv.addEventListener('pointerup', end);
+		cv.addEventListener('pointercancel', end);
+		cv.addEventListener('wheel', (e) => {
+			e.preventDefault();
+			const w = worn();
+			changeHatFit(fitOf(w.ax, w.ay, H.brim * (e.deltaY < 0 ? 1.05 : 1 / 1.05)));   // (up: a bigger head, so a smaller hat on it)
+			draw();
+		}, { passive: false });
+	}
+	box.replaceChildren(cv, h('div', { class: 'row hat-own-foot' },
+		h('span', { class: 'muted small', text: ro ? 'Make your own copy to change it.' : 'Drag the head to where it goes in the hat. Drag its sides, or scroll, to fit the hat to it.' }),
+		h('div', { class: 'grow' }), state, auto));
+	requestAnimationFrame(draw);
 }
 
 // the animations, one row each; the one shown on the preview opens up with its own moves and frames
@@ -3832,6 +4060,7 @@ function wireHatStage() {
 		const fit = hatFit(), up = e.deltaY < 0, v = H.size || 1;
 		H.size = hatPixelArt(v) && hatPixelArt(fit * 0.4) ? clamp(v + (up ? 1 : -1), 1, 16)   // (pixel art: whole steps)
 			: snapSize(clamp(v * (up ? 1.05 : 1 / 1.05), fit * 0.4, fit * 2.5));
+		H.scale = Math.round((H.size / fit) * 100);   // (every hat this size on this head)
 		hatChanged();
 		renderHat();
 	}, { passive: false });

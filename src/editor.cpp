@@ -15,6 +15,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <ctime>
 #include <map>
 #include <mutex>
@@ -281,6 +282,21 @@ std::vector<std::string> pngs_in(const std::string &dir)
 	return out;
 }
 
+// a hat's fit, as `,"fit":{...}` for the hats list, or nothing (then the editor finds it from the
+// picture): the user's (hats/<id>.json, set in the editor), else the plugin's for a built-in hat
+std::string hat_fit_of(const std::string &id)
+{
+	for (const std::string &dir : {user_hats_dir(), slash(module_data_path("hats"))}) {
+		Data d = data_json(read_all(dir + id + ".json"));
+		if (!d)
+			continue;
+		double x = obs_data_get_double(d.get(), "x"), y = obs_data_get_double(d.get(), "y"), b = obs_data_get_double(d.get(), "brim");
+		if (std::isfinite(x) && std::isfinite(y) && std::isfinite(b) && b >= 1)
+			return ",\"fit\":{\"x\":" + num(x) + ",\"y\":" + num(y) + ",\"brim\":" + num(b) + "}";
+	}
+	return "";
+}
+
 const PackEntry *find_pack(const std::vector<PackEntry> &all, const std::string &id)
 {
 	for (auto &p : all)
@@ -374,8 +390,11 @@ std::string pack_json(const PackEntry &e)
 	o += "},\"poses\":{";
 	first = true;
 	for (auto &k : P->own_poses) {
-		const Cell &c = P->poses.at(k);
-		o += (first ? "" : ",") + jstr(k) + ":[" + num(c.col) + "," + num(c.row) + "]";
+		const Anim &a = P->poses.at(k);
+		o += (first ? "" : ",") + jstr(k) + ":{\"fps\":" + num(a.fps) + ",\"loop\":" + (a.loop ? "true" : "false") + ",\"cells\":[";
+		for (size_t i = 0; i < a.cells.size(); i++)
+			o += (i ? ",[" : "[") + num(a.cells[i].col) + "," + num(a.cells[i].row) + "]";
+		o += "]}";
 		first = false;
 	}
 	o += "},\"sounds\":{";
@@ -496,7 +515,9 @@ HttpResp editor_api(const HttpReq &r)
 		return json(o);
 	}
 
-	// the hats to pick from: {"hats":[{"id":"christmas","builtin":true},...]} (a user's hat with a built-in one's id wins)
+	// the hats to pick from: {"hats":[{"id":"christmas","builtin":true,"fit":{"x":..,"y":..,"brim":..}},...]}
+	// (a user's hat with a built-in one's id wins). `fit` (hat_fit_of), once it's set: where the hat
+	// meets a head, the same on every character
 	if (what == "hats" && get) {
 		std::string o = "{\"hats\":[";
 		std::set<std::string> seen;
@@ -505,7 +526,8 @@ HttpResp editor_api(const HttpReq &r)
 			for (auto &n : pngs_in(u ? user_hats_dir() : slash(module_data_path("hats")))) {
 				if (!seen.insert(n).second)
 					continue;
-				o += (first ? "" : ",") + std::string("{\"id\":") + jstr(n) + ",\"builtin\":" + (u ? "false" : "true") + "}";
+				o += (first ? "" : ",") + std::string("{\"id\":") + jstr(n) + ",\"builtin\":" + (u ? "false" : "true") +
+				     hat_fit_of(n) + "}";
 				first = false;
 			}
 		return json(o + "]}");
@@ -529,6 +551,7 @@ HttpResp editor_api(const HttpReq &r)
 		std::string dir = user_hats_dir();
 		if (is_link(dir.substr(0, dir.size() - 1)))
 			return fail(403, "the hats folder is a link");
+		os_unlink((dir + n + ".json").c_str());   // (a new picture, or none: the old one's fit goes)
 		if (what == "hat-del") {
 			os_unlink((dir + n + ".png").c_str());
 			return json("{\"ok\":true}");
@@ -538,6 +561,36 @@ HttpResp editor_api(const HttpReq &r)
 		os_mkdirs(dir.c_str());
 		if (!write_all(dir + n + ".png", r.body))
 			return fail(500, "couldn't write the hat");
+		return json("{\"ok\":true}");
+	}
+	// where a hat meets a head, for every character: x, y (its point that sits on top of the head) and
+	// brim (how wide it is round the head), in the hat's own pixels. Without them: back to automatic.
+	if (what == "hat-fit" && post) {
+		std::string n = r.q("hat");
+		if (!good_id(n))
+			return fail(400, "bad hat");
+		std::lock_guard<std::mutex> one_at_a_time(write_mu);
+		std::string dir = user_hats_dir();
+		if (is_link(dir.substr(0, dir.size() - 1)))
+			return fail(403, "the hats folder is a link");
+		if (r.q("brim").empty()) {
+			os_unlink((dir + n + ".json").c_str());
+			return json("{\"ok\":true}");
+		}
+		double v[3];
+		const char *keys[3] = {"x", "y", "brim"};
+		for (int i = 0; i < 3; i++) {
+			std::string t = r.q(keys[i]);
+			char *end = nullptr;
+			v[i] = std::strtod(t.c_str(), &end);
+			if (t.empty() || *end || !std::isfinite(v[i]) || std::fabs(v[i]) > 4096)
+				return fail(400, "bad fit");
+		}
+		if (v[2] < 1)
+			return fail(400, "bad fit");
+		os_mkdirs(dir.c_str());
+		if (!write_all(dir + n + ".json", "{\"x\":" + num(v[0]) + ",\"y\":" + num(v[1]) + ",\"brim\":" + num(v[2]) + "}\n"))
+			return fail(500, "couldn't write it");
 		return json("{\"ok\":true}");
 	}
 

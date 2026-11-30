@@ -31,7 +31,7 @@ The easy way. In the Pet's properties, click **Edit characters** (or open **OBSP
 - **A sprite sheet with every animation:** drop it anywhere on the page, or click **Add a sprite sheet…**. You only add it once:
   - Each animation is a colored card along the top, playing its frames. The sheet below shows each card's frames in its color.
   - Each row with drawings starts as a card, and its name is a guess. If a preview does something else, pick the right name under it.
-  - Click a card, then click its first and last frame on the sheet, or drag across them. A jump pose takes one click.
+  - Click a card, then click its first and last frame on the sheet, or drag across them. A one-frame jump pose takes one click.
   - **+** adds an animation or a jump pose. **×** removes one.
   - Sheets from known asset packs are recognised and set up completely, for example Elthen's 2D Pixel Art Cat. Only the layout is built in, never the art, so you still get the sheet from its artist.
   - The sheet is kept with the character, so **Edit sheet**, **Change frames** and **Pick it from your sheet** open it again any time. **Export** leaves it out: a shared character carries only the frames it uses, never the artist's whole sheet.
@@ -41,6 +41,9 @@ The easy way. In the Pet's properties, click **Edit characters** (or open **OBSP
   - Right-click a frame to drop it. A slot you leave empty borrows another animation, as the cards say.
 - **Sounds:** drop a sound on a role, or click **+ Add**. Any format the browser plays works. It is trimmed, set to a stream-friendly loudness and saved as a 48 kHz `.wav`. Click a sound's name to trim it again or change its volume. **Built-in sounds** at the top picks which of OBSPETS's sound sets plays for roles with no sounds of their own: **Soft** (suits any pet), **Cat**, **Dog**, or **None**. A role with no sounds of its own shows the built-in one (▶ previews it); its list can make it **Silent** instead, or share another role's sounds.
 - **Hat:** pick the built-in **Christmas** hat, or **Your own** (a PNG, GIF or WebP drawn for a pet facing right; drop it on the tile). It finds the head in every frame and keeps the hat clear of the eyes.
+  - Two things place it, so a new hat needs no work per animation:
+    - **The hat** (the card named after it): where it sits on a head, set once for every character. Drag the stand-in head to where it goes in the hat, and drag its sides (or scroll) to fit the hat to it. **Auto** goes back to where it was found to sit. It is kept in `%APPDATA%\obs-studio\plugin_config\obspet\hats\<hat>.json`, and a character wearing that hat takes the change the next time the editor opens it.
+    - **The character** (the card named after it, and **Each animation**): its size, tilt and moves. Every hat it wears sits by these, so they stay when you switch hats.
   - **Size** is a percent of the fit: 100% is a brim a little wider than the head. **Auto** goes back to it.
   - **Drag** the hat on the preview to move it in the animation shown; **Shift**-drag moves it in all of them. The mouse wheel sizes it, and the arrow keys nudge it.
   - **Each animation** has its own move, tilt and a switch to take the hat off in it. Click a frame to hold it (**‹ ›** step through them): it shows where the hat is in that frame, as x and y in the cell's pixels, to type or nudge. **Auto** puts it back where the fit had it.
@@ -114,7 +117,7 @@ Each animation is written in one of three ways:
 - `{ 4, 8, 10 }`: the same thing, shorter.
 - `{ cells = { {0, 4}, {1, 4}, {3, 2} }, fps = 10 }`: any cells, as `{column, row}`.
 
-**Poses** are single frames held during jumps, written `{ row = .., col = .. }`:
+**Poses** show during jumps. Each is one frame, `{ row = .., col = .. }`, or a short animation like those above (`{ row = 9, col = 0, frames = 3, fps = 10 }`, or `cells`). An animated pose plays once and holds its last frame; add `loop = true` to play it round and round. In a jump, crouch and land hold long enough to play through (up to 0.5 s and 0.6 s).
 
 | Pose | When it shows |
 |---|---|

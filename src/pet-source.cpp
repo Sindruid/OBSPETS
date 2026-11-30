@@ -332,7 +332,8 @@ void Pet::use_pack(const std::string &dir)
 							check(std::string("animation ") + k, c);
 				}
 				for (const char *k : POSES)
-					check(std::string("pose ") + k, P->poses[k]);
+					for (auto &c : P->poses[k].cells)
+						check(std::string("pose ") + k, c);
 				for (auto &w8 : P->warnings)
 					warn("%s: %s", P->name.c_str(), w8.c_str());
 				uint32_t hw = 0, hh = 0;
@@ -1274,6 +1275,11 @@ void Pet::tick(double dt)
 	}
 	now += dt;
 	at += dt;
+	if (fixed != fixed_was) {
+		fixed_was = fixed;
+		fixed_at = 0;
+	} else
+		fixed_at += dt;
 	if (scene_seen != owner->scene_n) {   // (the source looked at the scene again)
 		scan(*this);
 		if (on == On::Floor && mode == Mode::Ground)

@@ -597,13 +597,34 @@ std::shared_ptr<Pack> load_pack(const std::string &dir_in, std::string &err)
 		if (!pt)
 			break;
 		if (l.field(pt, k) == LUA_TTABLE) {
-			double row = 0, col = 0;
-			if (!l.get_num(-1, "row", row))
-				l.get_numi(-1, 1, row);
-			if (!l.get_num(-1, "col", col))
-				l.get_numi(-1, 2, col);
-			P->poses[k] = {(int)col, (int)row};
-			P->own_poses.insert(k);
+			// { row = .., col = .. } (one frame, or `{ row, col }`), or an animation: frames = .., fps = ..,
+			// or cells = {..}. It plays once and holds its last frame, unless loop = true.
+			Anim a;
+			double v;
+			bool anim = l.get_num(-1, "frames", v);
+			l.field(-1, "cells");
+			anim = anim || lua_istable(s, -1);
+			lua_pop(s, 1);
+			if (anim) {
+				if (!read_anim(l, -1, a))
+					warn_(std::string("pose ") + k + " isn't { row = .., col = .., frames = .., fps = .. }");
+				if (!l.get_num(-1, "fps", v))
+					a.fps = 10;
+			} else {
+				double row = 0, col = 0;
+				if (!l.get_num(-1, "row", row))
+					l.get_numi(-1, 1, row);
+				if (!l.get_num(-1, "col", col))
+					l.get_numi(-1, 2, col);
+				a.cells.push_back({(int)sane(col, 0, MAX_GRID, 0), (int)sane(row, 0, MAX_GRID, 0)});
+			}
+			l.field(-1, "loop");
+			a.loop = lua_toboolean(s, -1);
+			lua_pop(s, 1);
+			if (a.n()) {
+				P->poses[k] = a;
+				P->own_poses.insert(k);
+			}
 		}
 		lua_pop(s, 1);
 	}
@@ -614,7 +635,13 @@ std::shared_ptr<Pack> load_pack(const std::string &dir_in, std::string &err)
 		std::string f = POSE_FALLBACK.at(k);
 		while (f != "idle" && !P->poses.count(f))
 			f = POSE_FALLBACK.at(f);
-		P->poses[k] = f == "idle" ? P->anims["idle"].cells[0] : P->poses[f];
+		if (f == "idle") {
+			Anim a;
+			a.cells = {P->anims["idle"].cells[0]};
+			a.loop = false;
+			P->poses[k] = a;
+		} else
+			P->poses[k] = P->poses[f];
 	}
 
 	// the hat: hat = { image = "hat.png", size = 1, anchor = { x, y }, at = { { col, row, x, y [, tilt] }, ... } }

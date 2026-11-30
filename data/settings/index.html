@@ -121,7 +121,7 @@
 					<div class="card-pad"><div class="slots" id="slotsReact"></div></div>
 				</section>
 				<section class="card">
-					<div class="card-hd"><h3>Jump poses</h3><span class="card-desc">Single frames held mid-jump.</span></div>
+					<div class="card-hd"><h3>Jump poses</h3><span class="card-desc">One frame each, or a short animation.</span></div>
 					<div class="card-pad"><div class="slots poses" id="poses"></div></div>
 				</section>
 				<section class="card">
@@ -218,18 +218,22 @@
 				<div class="sec-head">
 					<div>
 						<h2 class="sec-title">Hat</h2>
-						<p class="sec-sub">Pick one and it finds the head in every frame. Drag it on the preview to move it.</p>
+						<p class="sec-sub">Pick one and it finds the head in every frame.</p>
 					</div>
 				</div>
 				<section class="card">
 					<div class="card-pad"><div class="hat-tiles" id="hatPick"></div></div>
 				</section>
+				<section class="card" id="hatOwnCard" hidden>
+					<div class="card-hd"><h3 id="hatOwnTitle">This hat</h3><span class="card-desc" id="hatOwnDesc"></span></div>
+					<div class="card-pad" id="hatOwn"></div>
+				</section>
 				<section class="card" id="hatFitCard" hidden>
-					<div class="card-hd"><h3>Fit</h3><span class="card-desc">Every animation.</span></div>
+					<div class="card-hd"><h3 id="hatFitTitle">On this character</h3><span class="card-desc">Every hat sits by this, so it stays when you switch hats. Drag the hat on the preview to move it.</span></div>
 					<div class="card-pad" id="hatFit"></div>
 				</section>
 				<section class="card" id="hatAnimsCard" hidden>
-					<div class="card-hd"><h3>Each animation</h3><span class="card-desc">Moves add to the fit above. Hold a frame to move it alone.</span></div>
+					<div class="card-hd"><h3>Each animation</h3><span class="card-desc">For every hat too. Moves add to the ones above. Hold a frame to move it alone.</span></div>
 					<div class="list" id="hatAnims"></div>
 				</section>
 			</div>

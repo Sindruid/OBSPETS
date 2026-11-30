@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -25,7 +26,15 @@ struct Anim {
 	std::vector<Cell> cells;
 	double fps = 8;
 	int whoosh = 0, hit = 0;   // (paw) the frames the swipe sound plays on and sparks fly
+	bool loop = true;          // (a pose) false: plays once, then holds its last frame
 	int n() const { return (int)cells.size(); }
+	// the cell t seconds in
+	const Cell &at(double t) const
+	{
+		int i = (int)std::floor(std::max(0.0, t) * fps), k = std::max(1, n());
+		return cells[(size_t)(loop ? i % k : std::min(i, k - 1))];
+	}
+	double secs() const { return n() / std::max(0.1, fps); }
 };
 struct Rgb {
 	float r = 1, g = 1, b = 1;
@@ -95,7 +104,7 @@ struct Pack {
 	// where marks and the raid label go: over the head, or over the hat when it wears one (sprite px)
 	double over = 15, over_asleep = 10;
 	std::map<std::string, Anim> anims;   // every name in ANIMS (missing ones copy their stand-in)
-	std::map<std::string, Cell> poses;   // every name in POSES
+	std::map<std::string, Anim> poses;   // every name in POSES (one frame, or a few played once)
 	std::map<std::string, Rgb> colors;
 	std::map<std::string, Glyph> glyphs;
 	std::map<std::string, SoundRole> sounds;
