@@ -52,6 +52,7 @@ struct File {
 	{"chat", "chat.css", "text/css; charset=utf-8"},
 	{"editor", "index.html", "text/html; charset=utf-8"},
 	{"editor", "editor.js", "text/javascript; charset=utf-8"},
+	{"editor", "hat-fit.js", "text/javascript; charset=utf-8"},
 	{"editor", "editor.css", "text/css; charset=utf-8"},
 	{"settings", "index.html", "text/html; charset=utf-8"},
 	{"settings", "settings.js", "text/javascript; charset=utf-8"},

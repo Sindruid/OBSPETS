@@ -14,14 +14,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <set>
 
 namespace obspet {
 
 const char *PET_SOURCE_ID = "obspet";   // OBS saves sources by this id: changing it orphans existing Pets
-static const char *DEFAULT_PACKS[] = {"blob"};   // the first one found is the default character
+static const char *DEFAULT_PACKS[] = {"cat-ginger"};   // the first one found is the default character
 // the characters pets 2, 3, ... start as (the default character if one isn't there)
-static const char *EXTRA_PACKS[] = {"cat-ginger", "dog-retriever", "cat-black", "dog-husky", "cat-tabby"};
+static const char *EXTRA_PACKS[] = {"dog-retriever", "cat-black", "dog-husky", "cat-tabby", "dog-akita"};
 
 static const struct {
 	const char *id;
@@ -188,6 +189,116 @@ static gs_texture_t *sheet_texture(const std::string &path, const Look &L)
 	return t;
 }
 
+// A fine hat's mipmaps (4 bytes a pixel, alpha last): the picture in the corner of a power-of-two
+// square (OBS has mipmaps only for those), then each level half the last. The see-through pixels
+// take the colour next to them first, so the smooth scaling never darkens its edge.
+static std::vector<std::vector<uint8_t>> hat_mips(const uint8_t *px, uint32_t cx, uint32_t cy, uint32_t &W, uint32_t &H)
+{
+	W = H = 1;
+	while (W < cx)
+		W <<= 1;
+	while (H < cy)
+		H <<= 1;
+	std::vector<uint8_t> l0((size_t)W * H * 4, 0);
+	for (uint32_t y = 0; y < cy; y++)
+		memcpy(&l0[(size_t)y * W * 4], px + (size_t)y * cx * 4, (size_t)cx * 4);
+	std::vector<uint8_t> known((size_t)W * H, 0);
+	for (size_t i = 0; i < known.size(); i++)
+		known[i] = l0[i * 4 + 3] > 0;
+	for (int pass = 0; pass < 8; pass++) {   // (a few pixels out is all the smoothing ever reaches)
+		std::vector<uint8_t> was = known;
+		for (uint32_t y = 0; y < H; y++)
+			for (uint32_t x = 0; x < W; x++) {
+				size_t i = (size_t)y * W + x;
+				if (was[i])
+					continue;
+				int sum[3] = {0, 0, 0}, n = 0;
+				for (int dy = -1; dy <= 1; dy++)
+					for (int dx = -1; dx <= 1; dx++) {
+						int nx = (int)x + dx, ny = (int)y + dy;
+						if (nx < 0 || ny < 0 || nx >= (int)W || ny >= (int)H || !was[(size_t)ny * W + nx])
+							continue;
+						for (int c = 0; c < 3; c++)
+							sum[c] += l0[((size_t)ny * W + nx) * 4 + c];
+						n++;
+					}
+				if (!n)
+					continue;
+				for (int c = 0; c < 3; c++)
+					l0[i * 4 + c] = (uint8_t)(sum[c] / n);
+				known[i] = 1;
+			}
+	}
+	std::vector<std::vector<uint8_t>> out;
+	out.push_back(std::move(l0));
+	for (uint32_t w = W, h = H; w > 1 || h > 1;) {
+		uint32_t w2 = std::max(1u, w / 2), h2 = std::max(1u, h / 2);
+		const std::vector<uint8_t> &a = out.back();
+		std::vector<uint8_t> b((size_t)w2 * h2 * 4);
+		for (uint32_t y = 0; y < h2; y++)
+			for (uint32_t x = 0; x < w2; x++) {
+				int alpha = 0, col[3] = {0, 0, 0}, plain[3] = {0, 0, 0};
+				for (uint32_t sy = 0; sy < 2; sy++)
+					for (uint32_t sx = 0; sx < 2; sx++) {
+						const uint8_t *p = &a[((size_t)std::min(h - 1, y * 2 + sy) * w + std::min(w - 1, x * 2 + sx)) * 4];
+						alpha += p[3];
+						for (int c = 0; c < 3; c++) {
+							col[c] += p[c] * p[3];
+							plain[c] += p[c];
+						}
+					}
+				uint8_t *q = &b[((size_t)y * w2 + x) * 4];
+				for (int c = 0; c < 3; c++)
+					q[c] = (uint8_t)(alpha ? col[c] / alpha : plain[c] / 4);
+				q[3] = (uint8_t)(alpha / 4);
+			}
+		out.push_back(std::move(b));
+		w = w2;
+		h = h2;
+	}
+	return out;
+}
+
+// the character's hat picture as a texture (nullptr: it has none, or it won't load). w, h: the
+// picture's size (a fine hat's texture is bigger: see hat_mips)
+static gs_texture_t *hat_texture(const Pack &P, uint32_t &w, uint32_t &h)
+{
+	w = h = 0;
+	if (P.hat.image.empty())
+		return nullptr;
+	if (!hat_pixel_art(P.hat.size)) {
+		gs_color_format fmt = GS_UNKNOWN;
+		uint32_t cx = 0, cy = 0, W = 0, H = 0;
+		uint8_t *px = gs_create_texture_file_data(P.hat.image.c_str(), &fmt, &cx, &cy);
+		gs_texture_t *t = nullptr;
+		if (px && (fmt == GS_RGBA || fmt == GS_BGRA) && cx && cy && cx <= 2048 && cy <= 2048) {
+			auto levels = hat_mips(px, cx, cy, W, H);
+			std::vector<const uint8_t *> ptrs;
+			for (auto &l : levels)
+				ptrs.push_back(l.data());
+			obs_enter_graphics();
+			t = gs_texture_create(W, H, fmt, (uint32_t)ptrs.size(), ptrs.data(), 0);
+			obs_leave_graphics();
+		}
+		bfree(px);
+		if (t) {
+			w = cx;
+			h = cy;
+			return t;
+		}
+	}
+	obs_enter_graphics();
+	gs_texture_t *t = gs_texture_create_from_file(P.hat.image.c_str());
+	if (t) {
+		w = gs_texture_get_width(t);
+		h = gs_texture_get_height(t);
+	}
+	obs_leave_graphics();
+	if (!t)
+		warn("%s: the hat's picture didn't load: %s", P.name.c_str(), P.hat.image.c_str());
+	return t;
+}
+
 void Pet::use_pack(const std::string &dir)
 {
 	std::string err;
@@ -224,13 +335,20 @@ void Pet::use_pack(const std::string &dir)
 					check(std::string("pose ") + k, P->poses[k]);
 				for (auto &w8 : P->warnings)
 					warn("%s: %s", P->name.c_str(), w8.c_str());
+				uint32_t hw = 0, hh = 0;
+				gs_texture_t *ht = hat_texture(*P, hw, hh);
 				obs_enter_graphics();
 				if (tex)
 					gs_texture_destroy(tex);
+				if (hat_tex)
+					gs_texture_destroy(hat_tex);
 				obs_leave_graphics();
 				tex = t;
 				tw = w;
 				th = h;
+				hat_tex = ht;
+				hat_w = hw;
+				hat_h = hh;
 				pack = P;
 				info("character %s from %s", P->name.c_str(), P->dir.c_str());
 			}
@@ -449,6 +567,7 @@ void PetSource::defaults(obs_data_t *s)
 			obs_data_set_default_int(s, slot_key("scale", i).c_str(), default_scale());
 		}
 		obs_data_set_default_int(s, slot_key("weight", i).c_str(), 5);
+		obs_data_set_default_bool(s, slot_key("hat", i).c_str(), true);
 		for (auto &r : REACTS)
 			obs_data_set_default_bool(s, do_key(r.id, i).c_str(), true);
 	}
@@ -600,6 +719,7 @@ void Pet::update(obs_data_t *s)
 	double unit = pack ? pack->unit : 1;
 	px = (double)std::clamp<long long>(obs_data_get_int(s, k("scale").c_str()), 1, 12);
 	weight = (double)std::clamp<long long>(obs_data_get_int(s, k("weight").c_str()), 0, 10);
+	hat_on = obs_data_get_bool(s, k("hat").c_str());
 	S = px * unit;   // motion unit: one pixel of a 32 px tall pet, on screen
 	floor_px = (double)obs_data_get_int(s, "floor");
 	perch_name = trim(str(s, "perch"));
@@ -760,6 +880,9 @@ Pet::Pet(PetSource *o, SheetPtr sh, obs_data_t *settings) : owner(o), slot(-1), 
 	tex = sheet->tex;
 	tw = sheet->w;
 	th = sheet->h;
+	hat_tex = sheet->hat;
+	hat_w = sheet->hat_w;
+	hat_h = sheet->hat_h;
 	mixer = o->mixer.get();
 	ears = o->ear_mixer.get();
 	update(settings);   // (no label: a visitor never shows one)
@@ -767,18 +890,21 @@ Pet::Pet(PetSource *o, SheetPtr sh, obs_data_t *settings) : owner(o), slot(-1), 
 
 Pet::~Pet()
 {
-	if (guest) {   // (the lead pet's effect, and the sheet's texture)
+	if (guest) {   // (the lead pet's effect, and the sheet's textures)
 		effect = nullptr;
-		tex = nullptr;
+		tex = hat_tex = nullptr;
 	}
 	free_gfx(*this);
 }
 
 Sheet::~Sheet()
 {
-	if (tex) {
+	if (tex || hat) {
 		obs_enter_graphics();
-		gs_texture_destroy(tex);
+		if (tex)
+			gs_texture_destroy(tex);
+		if (hat)
+			gs_texture_destroy(hat);
 		obs_leave_graphics();
 	}
 }
@@ -1394,6 +1520,7 @@ SheetPtr PetSource::sheet_for(const std::string &dir)
 			sh = std::make_shared<Sheet>();
 			sh->pack = P;
 			sh->tex = t;
+			sh->hat = hat_texture(*P, sh->hat_w, sh->hat_h);
 			obs_enter_graphics();
 			sh->w = gs_texture_get_width(t);
 			sh->h = gs_texture_get_height(t);

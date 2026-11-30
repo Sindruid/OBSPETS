@@ -24,6 +24,7 @@ const BUILTIN = [path.join(root, 'data', 'packs'), path.resolve(root, '..', '..'
 const USER = path.resolve(process.argv[2] || path.join(root, '.editor-dev'));
 const PORT = 8798, KEY = 'dev';
 const SOUNDS = path.join(root, 'data', 'sounds');   // the plugin's sound sets: <set>/<role>/*.wav
+const HATS = path.join(root, 'data', 'hats'), MY_HATS = path.join(USER, '.hats');   // the plugin's hats, and yours
 fs.mkdirSync(USER, { recursive: true });
 let onStream = null;
 
@@ -220,7 +221,7 @@ function listPacks() {
 // ------------------------------------------------------------------ the API
 
 const GOOD_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
-const GOOD_PATH = /^(pack\.json|pack\.lua|sheet\.png|source\/sheet\.png|anims\/[a-z0-9]{1,16}\.png|sounds\/[a-z]{1,16}\/[a-z0-9][a-z0-9_-]{0,47}\.wav)$/;
+const GOOD_PATH = /^(pack\.json|pack\.lua|sheet\.png|hat\.png|source\/sheet\.png|anims\/[a-z0-9]{1,16}\.png|sounds\/[a-z]{1,16}\/[a-z0-9][a-z0-9_-]{0,47}\.wav)$/;
 const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 function keepOld(dir, rel) {
 	const from = path.join(dir, rel);
@@ -256,6 +257,26 @@ async function api(what, q, req) {
 		const sets = soundSets();
 		return [200, Object.fromEntries(Object.entries(sets).map(([s, roles]) => [s, Object.fromEntries(Object.entries(roles).map(([k, v]) => [k, v.map((f) => path.basename(f))]))]))];
 	}
+	// the hats to pick from, like src/editor.cpp
+	const hatIds = (d) => (fs.existsSync(d) ? fs.readdirSync(d).filter((n) => /^[a-z0-9][a-z0-9_-]{0,39}\.png$/.test(n)).map((n) => n.slice(0, -4)).sort() : []);
+	if (what === 'hats') {
+		const mine = hatIds(MY_HATS);
+		return [200, { hats: [...mine.map((id) => ({ id, builtin: false })), ...hatIds(HATS).filter((id) => !mine.includes(id)).map((id) => ({ id, builtin: true }))] }];
+	}
+	if (what === 'hat' || what === 'hat-put' || what === 'hat-del') {
+		const n = q.get('hat') || '';
+		if (!GOOD_ID.test(n)) return [400, { error: 'bad hat' }];
+		const mine = path.join(MY_HATS, n + '.png'), theirs = path.join(HATS, n + '.png');
+		if (what === 'hat') return fs.existsSync(mine) || fs.existsSync(theirs) ? [200, fs.readFileSync(fs.existsSync(mine) ? mine : theirs), 'image/png'] : [404, { error: 'no such hat' }];
+		if (what === 'hat-del') {
+			if (fs.existsSync(mine)) fs.unlinkSync(mine);
+			return [200, { ok: true }];
+		}
+		if (body.subarray(0, 8).toString('latin1') !== '\x89PNG\r\n\x1a\n') return [400, { error: 'a hat is a PNG' }];
+		fs.mkdirSync(MY_HATS, { recursive: true });
+		fs.writeFileSync(mine, body);
+		return [200, { ok: true }];
+	}
 	if (what === 'default-sound') {
 		const f = soundSets()[q.get('set') || 'default']?.[q.get('role')]?.[+q.get('i')];
 		return f ? [200, fs.readFileSync(f), 'audio/wav'] : [404, { error: 'no such sound' }];
@@ -276,6 +297,11 @@ async function api(what, q, req) {
 			} catch (err) {
 				return [200, { id, user: e.user, editor, error: err.message }];
 			}
+		}
+		if (what === 'hat-of') {
+			const T = e && parseLua(fs.readFileSync(path.join(e.path, 'pack.lua'), 'utf8'));
+			const f = T?.hat?.image && path.join(e.path, T.hat.image);
+			return f && fs.existsSync(f) ? [200, fs.readFileSync(f), 'image/png'] : [404, { error: 'no hat' }];
 		}
 		if (what === 'sheet') return e ? [200, fs.readFileSync(loadPack(e.path).sheet), 'image/png'] : [404, { error: 'no such character' }];
 		if (what === 'sound') {
@@ -340,6 +366,7 @@ createServer(async (req, res) => {
 			res.writeHead(status, { 'Content-Type': type || 'application/json', 'Cache-Control': 'no-store' });
 			return res.end(Buffer.isBuffer(out) ? out : JSON.stringify(out));
 		}
+		if (u.pathname === '/settings/api/ping') return res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
 		if (u.pathname === '/settings/api/state' || u.pathname === '/settings/api/fonts') {   // (just enough for the page)
 			res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
 			return res.end(JSON.stringify(u.pathname.endsWith('fonts') ? { fonts: [] } : {

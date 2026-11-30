@@ -97,8 +97,8 @@ inline const int MAX_GUESTS = 16;
 // A character sheet loaded for visitors, kept for the next raid (and shared by visitors that look alike).
 struct Sheet {
 	PackPtr pack;
-	gs_texture_t *tex = nullptr;
-	uint32_t w = 0, h = 0;
+	gs_texture_t *tex = nullptr, *hat = nullptr;
+	uint32_t w = 0, h = 0, hat_w = 0, hat_h = 0;
 	~Sheet();
 };
 using SheetPtr = std::shared_ptr<Sheet>;
@@ -160,8 +160,10 @@ struct Pet {
 	gs_eparam_t *p_image = nullptr, *p_frame = nullptr, *p_texsize = nullptr, *p_flip = nullptr, *p_color = nullptr,
 		    *p_alpha = nullptr;
 	gs_texture_t *tex = nullptr, *yimg = nullptr;
+	gs_texture_t *hat_tex = nullptr;   // its character's hat (pack->hat), if it has one
 	gs_texrender_t *tr = nullptr, *ytr = nullptr;
-	uint32_t tw = 0, th = 0, yw = 0, yh = 0;
+	uint32_t tw = 0, th = 0, yw = 0, yh = 0, hat_w = 0, hat_h = 0;
+	bool hat_on = true;   // wears its character's hat ("hat", "hat2", ...)
 	obs_source_t *lname = nullptr, *lrest = nullptr, *yname = nullptr, *ytext = nullptr;
 	std::string font_key;
 
@@ -428,6 +430,7 @@ std::string add_pet_to_scene();                 // UI thread: finds or creates O
 
 // behavior (pet.cpp)
 void scan_scene(PetSource &ps);   // the scene lookup all of a source's pets share
+double head_room(const Pet &d, bool asleep = false);   // how far over its feet its head (and the hat it wears) reach, in its pixels
 void scan(Pet &d);                 // a pet's own floor and perch, from that
 void decide(Pet &d);
 void react(Pet &d);

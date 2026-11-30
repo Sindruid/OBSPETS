@@ -32,10 +32,10 @@ bool good_id(const std::string &id)
 }
 
 // the only files a pack made in the editor has (source/sheet.png: the sprite sheet its animations
-// were picked from, so the sheet dialog opens again; Export leaves it out)
+// were picked from, so the sheet dialog opens again; Export leaves it out. hat.png: its hat)
 bool good_path(const std::string &p)
 {
-	static const std::regex re("^(pack\\.json|pack\\.lua|sheet\\.png|source/sheet\\.png|anims/[a-z0-9]{1,16}\\.png|"
+	static const std::regex re("^(pack\\.json|pack\\.lua|sheet\\.png|hat\\.png|source/sheet\\.png|anims/[a-z0-9]{1,16}\\.png|"
 				   "sounds/[a-z]{1,16}/[a-z0-9][a-z0-9_-]{0,47}\\.wav)$");
 	return std::regex_match(p, re);
 }
@@ -220,7 +220,7 @@ void keep_old(const std::string &dir, const std::string &rel)
 	// sheet.png and pack.lua are made from the rest, once the editor has a pack: before that
 	// (a pack written by hand that the editor takes over) they're the user's own work and kept
 	bool made = file_exists(dir + "pack.json");
-	if (rel.rfind("anims/", 0) != 0 && rel.rfind("sounds/", 0) != 0 && (made || rel == "pack.json")) {
+	if (rel.rfind("anims/", 0) != 0 && rel.rfind("sounds/", 0) != 0 && rel != "hat.png" && (made || rel == "pack.json")) {
 		os_unlink(from.c_str());
 		return;
 	}
@@ -251,6 +251,34 @@ void empty_trash(const std::string &udir)
 		if (std::regex_match(n, m, re) && m[1].str() < cutoff)
 			rm_tree(trash + n);
 	}
+}
+
+// The hats to pick from: the plugin's own (data/hats/<id>.png) and the user's (plugin_config/obspet/hats/).
+// A character wears a copy of one (its hat.png), so it travels with the character.
+static std::string slash(std::string dir)
+{
+	std::replace(dir.begin(), dir.end(), '\\', '/');
+	if (!dir.empty() && dir.back() != '/')
+		dir += '/';
+	return dir;
+}
+std::string user_hats_dir()
+{
+	return slash(config_path("hats"));
+}
+std::vector<std::string> pngs_in(const std::string &dir)
+{
+	std::vector<std::string> out;
+	if (os_dir_t *d = os_opendir(dir.c_str())) {
+		while (os_dirent *e = os_readdir(d)) {
+			std::string n = e->d_name;
+			if (!e->directory && n.size() > 4 && lower(n.substr(n.size() - 4)) == ".png" && good_id(n.substr(0, n.size() - 4)))
+				out.push_back(n.substr(0, n.size() - 4));
+		}
+		os_closedir(d);
+	}
+	std::sort(out.begin(), out.end());
+	return out;
 }
 
 const PackEntry *find_pack(const std::vector<PackEntry> &all, const std::string &id)
@@ -373,7 +401,19 @@ std::string pack_json(const PackEntry &e)
 		o += (first ? "" : ",") + jstr(kv.first) + ":" + jstr(hex_of(kv.second));
 		first = false;
 	}
-	o += "},\"warnings\":[";
+	o += "}";
+	// a hat (pack.lua's own, for a character the editor didn't make: its picture is at hat-of)
+	if (!P->hat.image.empty()) {
+		o += ",\"hat\":{\"size\":" + num(P->hat.size) + ",\"anchor\":[" + num(P->hat.ax) + "," + num(P->hat.ay) + "],\"at\":[";
+		bool fa = true;
+		for (auto &kv : P->hat.at) {
+			o += std::string(fa ? "" : ",") + "[" + num(kv.first.first) + "," + num(kv.first.second) + "," + num(kv.second.x) + "," +
+			     num(kv.second.y) + "," + num(kv.second.tilt) + "]";
+			fa = false;
+		}
+		o += "]}";
+	}
+	o += ",\"warnings\":[";
 	for (size_t i = 0; i < P->warnings.size(); i++)
 		o += (i ? "," : "") + jstr(P->warnings[i]);
 	return o + "]}";
@@ -456,6 +496,51 @@ HttpResp editor_api(const HttpReq &r)
 		return json(o);
 	}
 
+	// the hats to pick from: {"hats":[{"id":"christmas","builtin":true},...]} (a user's hat with a built-in one's id wins)
+	if (what == "hats" && get) {
+		std::string o = "{\"hats\":[";
+		std::set<std::string> seen;
+		bool first = true;
+		for (int u = 1; u >= 0; u--)
+			for (auto &n : pngs_in(u ? user_hats_dir() : slash(module_data_path("hats")))) {
+				if (!seen.insert(n).second)
+					continue;
+				o += (first ? "" : ",") + std::string("{\"id\":") + jstr(n) + ",\"builtin\":" + (u ? "false" : "true") + "}";
+				first = false;
+			}
+		return json(o + "]}");
+	}
+	if (what == "hat" && get) {
+		std::string n = r.q("hat");
+		if (!good_id(n))
+			return fail(400, "bad hat");
+		std::string b = read_all(user_hats_dir() + n + ".png");
+		if (b.empty())
+			b = read_all(slash(module_data_path("hats")) + n + ".png");
+		if (!media(b))
+			return fail(404, "no such hat");
+		return bytes(std::move(b), n + ".png");
+	}
+	if ((what == "hat-put" || what == "hat-del") && post) {   // a hat of the user's own (a PNG)
+		std::string n = r.q("hat");
+		if (!good_id(n))
+			return fail(400, "bad hat");
+		std::lock_guard<std::mutex> one_at_a_time(write_mu);
+		std::string dir = user_hats_dir();
+		if (is_link(dir.substr(0, dir.size() - 1)))
+			return fail(403, "the hats folder is a link");
+		if (what == "hat-del") {
+			os_unlink((dir + n + ".png").c_str());
+			return json("{\"ok\":true}");
+		}
+		if (r.body.compare(0, 8, "\x89PNG\r\n\x1a\n") != 0)
+			return fail(400, "a hat is a PNG");
+		os_mkdirs(dir.c_str());
+		if (!write_all(dir + n + ".png", r.body))
+			return fail(500, "couldn't write the hat");
+		return json("{\"ok\":true}");
+	}
+
 	// the plugin's sound sets, for roles a character leaves to them: {"set":{"role":["file.wav",...]}}
 	if (what == "defaults" && get) {
 		std::string o = "{";
@@ -516,6 +601,16 @@ HttpResp editor_api(const HttpReq &r)
 			if (!media(b))
 				return fail(404, "the sprite sheet isn't a picture");
 			return bytes(std::move(b), P->sheet);
+		}
+		if (what == "hat-of") {   // the hat a pack.lua names
+			if (!e)
+				return fail(404, "no such character");
+			std::string err;
+			auto P = load_pack(e->path, err);
+			std::string b = P && !P->hat.image.empty() ? read_all(P->hat.image) : "";
+			if (!media(b))
+				return fail(404, "no hat");
+			return bytes(std::move(b), "hat.png");
 		}
 		if (what == "sound") {
 			if (!e)

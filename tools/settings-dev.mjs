@@ -128,7 +128,7 @@ function listPacks() {
 						anims[k] = { fps: a.fps ?? a.__arr[2] ?? 8, cells };
 					}
 					out.push({
-						id: n, path: p, name: T.name || n, user: false, ok: true, nsounds: 6, cant: cantOf(named),
+						id: n, path: p, name: T.name || n, user: false, ok: true, nsounds: 6, cant: cantOf(named), hat: !!T.hat,
 						sheet: path.isAbsolute(T.sheet) ? T.sheet : path.join(p, T.sheet),
 						info: {
 							id: n, name: T.name || n, faces: T.faces === 'left' ? 'left' : 'right',
@@ -192,7 +192,7 @@ const state = {
 			unknown: { credit_micro: -1, credit_state: '', reactions_left: 0 },
 		})[process.env.CREDIT || 'ok'],
 		credit_page: 'https://sindruid.com/streamtools/obspets#credit',
-		reward_title: 'Pet Blob',
+		reward_title: 'Pet Ginger',
 		reward: 'there',
 		reward_msg: 'Reward active on Twitch',
 		kick_reward: 'unknown',
@@ -205,8 +205,8 @@ const state = {
 			active: true,
 			settings: {
 				pets: 1,
-				pack: PACKS[0]?.id || 'blob',
-				pack2: PACKS[1]?.id || 'blob',
+				pack: PACKS[0]?.id || 'cat-ginger',
+				pack2: PACKS[1]?.id || 'dog-retriever',
 				pack_dir: '',
 				name: '',
 				scale: 5,
@@ -243,18 +243,18 @@ const state = {
 			},
 			meta: {
 				pack_ok: true,
-				pack_id: PACKS[0]?.id || 'blob',
-				pack_name: PACKS[0]?.name || 'Blob',
+				pack_id: PACKS[0]?.id || 'cat-ginger',
+				pack_name: PACKS[0]?.name || 'Ginger',
 				pack_err: '',
-				pack_status: `${PACKS[0]?.name || 'Blob'} is loaded, with OBSPETS's default sounds.`,
+				pack_status: `${PACKS[0]?.name || 'Ginger'} is loaded, with OBSPETS's default sounds.`,
 				pack_has_sounds: true,
 				auto_chat: 'OBSPETS Chat',
 				auto_alert: 'Stream Alerts',
 				moved: false,
 				chat_kind: 'ours',
 				chat_name: 'OBSPETS Chat',
-				effective_name: PACKS[0]?.name || 'Blob',
-				reward_now: `Pet ${PACKS[0]?.name || 'Blob'}`,
+				effective_name: PACKS[0]?.name || 'Ginger',
+				reward_now: `Pet ${PACKS[0]?.name || 'Ginger'}`,
 				avoid_items: ['Webcam'],
 			},
 		},
@@ -323,7 +323,7 @@ const state = {
 		{ name: 'Webcam', is_obspet_chat: false },
 		{ name: 'Game Capture', is_obspet_chat: false },
 	],
-	packs: PACKS.map(({ id, name, user, ok, nsounds, cant }) => ({ id, name, user, ok, nsounds, cant: cant || {} })),
+	packs: PACKS.map(({ id, name, user, ok, nsounds, cant, hat }) => ({ id, name, user, ok, nsounds, cant: cant || {}, hat: !!hat })),
 };
 
 const TYPES = {

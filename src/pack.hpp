@@ -3,6 +3,7 @@
 // See data/packs/README.md.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
@@ -45,6 +46,37 @@ struct Look {
 		return !recolor.empty() || hue != 0 || saturation != 1 || contrast != 1 || lightness != 0 || tint_amount > 0;
 	}
 };
+// A hat: one picture drawn over the pet, on its head in every frame. The character editor finds the
+// head in each frame (or the streamer places it) and writes where the hat sits per cell of the sheet,
+// so a stand-in or a pose drawn from an animation's frame wears it the same way.
+struct HatAt {
+	double x = 0, y = 0;   // where the hat's anchor goes, in the cell's pixels from its top-left
+	double tilt = 0;       // degrees, clockwise (for a pet facing the way it's drawn)
+};
+struct Hat {
+	std::string image;           // the picture's full path ("": no hat)
+	double size = 1;             // one hat pixel, in sprite pixels (under 1: a fine hat, drawn smooth)
+	double ax = 0, ay = 0;       // the picture's point that sits on the head, in its own pixels
+	std::map<std::pair<int, int>, HatAt> at;   // by cell (col, row); a cell that isn't here shows no hat
+	const HatAt *find(const Cell &c) const
+	{
+		auto it = at.find({c.col, c.row});
+		return it == at.end() ? nullptr : &it->second;
+	}
+};
+// A hat drawn about as coarse as the pet (size 1 or more) is pixel art: hard pixels, a whole number of
+// screen pixels each. A finer one is scaled smoothly (the editor's preview does the same: hat-fit.js).
+inline bool hat_pixel_art(double size)
+{
+	return size >= 1;
+}
+// how many screen pixels one hat pixel takes
+inline double hat_px(double px, double size)
+{
+	double v = px * size;
+	return hat_pixel_art(size) ? std::max(1.0, (double)(long long)(v + 0.5)) : v;
+}
+
 struct SoundRole {
 	std::vector<std::string> files;
 	bool fallback = false;   // the plugin's default sound for this role (data/sounds/<role>/), not the pack's own
@@ -59,6 +91,9 @@ struct Pack {
 	Look look;        // the sprite's colors, changed (hue, tint, recolor...)
 	double half = 9, top = 15, top_asleep = 10, head = 3, paw_x = 9, paw_y = 8, shadow = 6;
 	double walk = 24, run = 70;
+	Hat hat;
+	// where marks and the raid label go: over the head, or over the hat when it wears one (sprite px)
+	double over = 15, over_asleep = 10;
 	std::map<std::string, Anim> anims;   // every name in ANIMS (missing ones copy their stand-in)
 	std::map<std::string, Cell> poses;   // every name in POSES
 	std::map<std::string, Rgb> colors;

@@ -27,10 +27,11 @@ The build is based on [obs-plugintemplate](https://github.com/obsproject/obs-plu
 |---|---|
 | `src/` | The plugin. `plugin-main` registers everything. `pet-source.cpp`, `pet.cpp` and `pet-render.cpp` are the pet source, its behavior and its drawing. `chat-source.cpp` is OBSPETS Chat, and `chat-server.cpp` is the loopback HTTP server its page talks back to. `editor.cpp` is the character editor's API. `updater.cpp` is the Update card. `pack.cpp` loads packs. `hub.cpp` holds the account, Twitch EventSub, Kick's chat socket and chat reactions. `net.cpp` does HTTP and WebSockets over OBS's libcurl. |
 | `deps/lua/` | Lua 5.4.7's library (MIT), built as a static library and used only to read `pack.lua` in a sandbox. Don't edit it. |
-| `data/` | Installed to `obspet/data/`: `locale/`, OBSPETS Chat's page (`chat/`), the settings page (`settings/`), the character editor that is its Characters view (`editor/`: its script and styles, which the settings page loads), the Update card (`update/`), the bundled packs (`packs/`) and the built-in sounds (`sounds/`, see `data/sounds/SOURCES.md`). |
+| `data/` | Installed to `obspet/data/`: `locale/`, OBSPETS Chat's page (`chat/`), the settings page (`settings/`), the character editor that is its Characters view (`editor/`: its script and styles, which the settings page loads), the Update card (`update/`), the bundled packs (`packs/`), the built-in hats (`hats/`, see `data/hats/SOURCES.md`) and the built-in sounds (`sounds/`, see `data/sounds/SOURCES.md`). |
 | `tools/package.py` | Builds the installer and the zip. |
 | `tools/fake-updater.mjs` | A pretend update for the dev servers, to work on the Update card (`data/update/`) without OBS: `FAKE_UPDATE=9.9.0 node tools/settings-dev.mjs` (see the file for failures and the other states). |
 | `tools/editor-dev.mjs` | Serves the settings page's Characters view with a fake editor API, to work on `data/editor/` without OBS (`node tools/editor-dev.mjs`). |
+| `tools/draw-hats.py` | Draws the built-in hats into `data/hats/` (`python tools/draw-hats.py`). |
 | `tools/installer/` | The Inno Setup installer (`obspet.iss`) and its art (`make-art.py`). |
 | `tools/zip/` | The text files that ship in the zip. |
 
@@ -81,7 +82,8 @@ OBSPETS Chat is the page in `data/chat/`, loaded in a private browser source.
   - **Who reacts** to an alert or channel points: take turns, random, or all of them.
   - **On screen at once:** with fewer places than pets, they swap every N minutes and/or after an alert. The one leaving runs off and the next jumps on from that side.
   - **Reactions:** a per-pet list to turn individual reactions off.
-  - Settings keys: `pets`, `who`, `at_once`, `swap_min`, `swap_alert`, `next_in`. Pet 1 uses `pack`/`name`/`scale`/`weight`, pet 2 `pack2`/`name2`/…, and so on.
+  - **Hat:** shown when its character has one (set up in Characters); off takes it off that pet.
+  - Settings keys: `pets`, `who`, `at_once`, `swap_min`, `swap_alert`, `next_in`. Pet 1 uses `pack`/`name`/`scale`/`weight`/`hat`, pet 2 `pack2`/`name2`/…, and so on.
 - With several OBSPETS sources, chat reactions go to one that's visible in the program.
 
 Settings saved by versions before 0.5 are migrated when a pet loads.
@@ -160,4 +162,4 @@ The zip is for installing by hand: `README.txt`, `SOURCE.txt`, `THIRD-PARTY.txt`
 
 - The plugin links libobs (GPLv2), so it is licensed **GPLv2 or later** (`LICENSE`). It ships as `LICENSE.txt` in the zip and in the installed plugin folder, with `SOURCE.txt` saying where the source is.
 - **Lua 5.4** is MIT. Its notice ships in `THIRD-PARTY.txt`.
-- The backend at sindruid.com is a separate service that the plugin only talks to over HTTP. Character packs (art and sounds) are data the plugin loads, under their own licenses (see each pack's `LICENSE.txt`). The default `blob` character is generated from code.
+- The backend at sindruid.com is a separate service that the plugin only talks to over HTTP. Character packs (art and sounds) are data the plugin loads, under their own licenses (see each pack's `LICENSE.txt`). The built-in hats are drawn from code by `tools/draw-hats.py` and are under the plugin's license (`data/hats/SOURCES.md`).

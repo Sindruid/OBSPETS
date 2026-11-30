@@ -56,6 +56,13 @@ float4 PSSprite(VertInOut v) : TARGET
 	return image.Sample(pt, (frame.xy + p) / texsize);
 }
 
+// a fine hat: smooth, from its mipmaps, at any size and turn
+float4 PSSmooth(VertInOut v) : TARGET
+{
+	float2 p = float2(lerp(v.uv.x, 1.0 - v.uv.x, flip), v.uv.y) * frame.zw;
+	return image.Sample(lin, (frame.xy + p) / texsize);
+}
+
 float4 PSSolid(VertInOut v) : TARGET
 {
 	return color;
@@ -67,6 +74,7 @@ float4 PSTex(VertInOut v) : TARGET
 }
 
 technique Sprite { pass { vertex_shader = VSDefault(v); pixel_shader = PSSprite(v); } }
+technique Smooth { pass { vertex_shader = VSDefault(v); pixel_shader = PSSmooth(v); } }
 technique Solid  { pass { vertex_shader = VSDefault(v); pixel_shader = PSSolid(v); } }
 technique Tex    { pass { vertex_shader = VSDefault(v); pixel_shader = PSTex(v); } }
 )";
@@ -182,6 +190,8 @@ void free_gfx(Pet &d)
 		gs_texture_destroy(d.tex);
 	if (d.yimg)
 		gs_texture_destroy(d.yimg);
+	if (d.hat_tex)
+		gs_texture_destroy(d.hat_tex);
 	if (d.effect)
 		gs_effect_destroy(d.effect);
 	if (d.tr)
@@ -193,7 +203,7 @@ void free_gfx(Pet &d)
 	if (d.px_stage)
 		gs_stagesurface_destroy(d.px_stage);
 	obs_leave_graphics();
-	d.tex = d.yimg = nullptr;
+	d.tex = d.yimg = d.hat_tex = nullptr;
 	d.effect = nullptr;
 	d.tr = d.ytr = d.px_tr = nullptr;
 	d.px_stage = nullptr;
@@ -419,7 +429,7 @@ static void draw_label(Pet &d)
 	double x, y;
 	if (d.label_above) {   // (a raid's) over its head, centred on it
 		x = d.x - w / 2.0;
-		y = d.y - d.pack->top * d.px - 3 * d.px - h + rise;
+		y = d.y - head_room(d) * d.px - 3 * d.px - h + rise;
 	} else {   // beside it, level with its body, on the side it had more room on when the label came up
 		double gap = d.pack->half * d.px;
 		x = d.label_side > 0 ? d.x + gap : d.x - gap - w;
@@ -467,7 +477,7 @@ static void draw_parts(Pet &d)
 			if (p.throb)
 				pop *= 1 + 0.14 * std::sin(t * 15);
 			double bob = d.bobbing ? std::sin(d.bob / 0.24 * 3.14159265358979) * 1.5 * S : 0;
-			double hy = d.y - (d.anim == "sleep" ? P.top_asleep : P.top) * d.px - bob;
+			double hy = d.y - head_room(d, d.anim == "sleep") * d.px - bob;
 			double hx = d.x + d.face * (p.side ? P.half - 1 : P.head) * d.px;
 			if (p.side)
 				hy += 2 * S;
@@ -489,6 +499,42 @@ static void draw_parts(Pet &d)
 		}
 		}
 	}
+}
+
+// The hat, on the head in this frame (Hat in pack.hpp), with the frame's squash, bob and turn. The
+// sprite is drawn at (left, top), w x h; flip: mirrored.
+static void draw_hat(Pet &d, const Cell &cell, double left, double top, double w, double h, bool flip)
+{
+	const Pack &P = *d.pack;
+	const HatAt *at = d.hat_tex && d.hat_on ? P.hat.find(cell) : nullptr;
+	if (!at || !d.hat_w || !d.hat_h)
+		return;
+	double kx = w / P.cw, ky = h / P.ch;   // screen px per cell px
+	double hp = hat_px(d.px, P.hat.size);   // ... per hat px, before the squash
+	double sx = hp * kx / d.px, sy = hp * ky / d.px;
+	double X = left + (flip ? P.cw - at->x : at->x) * kx, Y = top + at->y * ky;
+	double ax = flip ? d.hat_w - P.hat.ax : P.hat.ax;
+	double ang = (flip ? -at->tilt : at->tilt) * 3.14159265358979 / 180;
+	vec4 v;
+	vec4_set(&v, 0, 0, (float)d.hat_w, (float)d.hat_h);
+	gs_effect_set_vec4(d.p_frame, &v);
+	vec2 ts;
+	vec2_set(&ts, (float)gs_texture_get_width(d.hat_tex), (float)gs_texture_get_height(d.hat_tex));
+	gs_effect_set_vec2(d.p_texsize, &ts);
+	gs_effect_set_float(d.p_flip, flip ? 1.0f : 0.0f);
+	gs_effect_set_texture(d.p_image, d.hat_tex);
+	gs_matrix_push();
+	if (ang == 0) {   // on whole pixels, like the pet
+		gs_matrix_translate3f((float)std::floor(X - ax * sx + 0.5), (float)std::floor(Y - P.hat.ay * sy + 0.5), 0);
+	} else {
+		gs_matrix_translate3f((float)std::floor(X + 0.5), (float)std::floor(Y + 0.5), 0);
+		gs_matrix_rotaa4f(0, 0, 1, (float)ang);
+		gs_matrix_translate3f((float)(-ax * sx), (float)(-P.hat.ay * sy), 0);
+	}
+	gs_matrix_scale3f((float)(d.hat_w * sx), (float)(d.hat_h * sy), 1);
+	while (gs_effect_loop(d.effect, hat_pixel_art(P.hat.size) ? "Sprite" : "Smooth"))
+		gs_draw_sprite(nullptr, 0, 1, 1);
+	gs_matrix_pop();
 }
 
 void Pet::render()
@@ -530,16 +576,19 @@ void Pet::render()
 	vec2 ts;
 	vec2_set(&ts, (float)tw, (float)th);
 	gs_effect_set_vec2(p_texsize, &ts);
-	gs_effect_set_float(p_flip, ((face < 0) != P.faces_left) ? 1.0f : 0.0f);
+	bool flip = (face < 0) != P.faces_left;
+	gs_effect_set_float(p_flip, flip ? 1.0f : 0.0f);
 	gs_effect_set_texture(p_image, tex);
 	double w = P.cw * px * (1 - sq * 0.6), h = P.ch * px * (1 + sq);
 	double bb = bobbing ? std::sin(bob / 0.24 * 3.14159265358979) * 1.5 * S : 0;
+	double left = std::floor(x - w / 2 + jx + 0.5), top = std::floor(y - h - bb + P.feet * px + 0.5);
 	gs_matrix_push();
-	gs_matrix_translate3f((float)std::floor(x - w / 2 + jx + 0.5), (float)std::floor(y - h - bb + P.feet * px + 0.5), 0);
+	gs_matrix_translate3f((float)left, (float)top, 0);
 	gs_matrix_scale3f((float)w, (float)h, 1);
 	while (gs_effect_loop(effect, "Sprite"))
 		gs_draw_sprite(nullptr, 0, 1, 1);
 	gs_matrix_pop();
+	draw_hat(*this, cell, left, top, w, h, flip);
 
 	// z's, hearts, "!" and sparks, then the label
 	draw_parts(*this);

@@ -132,6 +132,11 @@
 .ed .nudge { display: flex; gap: 4px; align-items: center; }
 .ed .nudge button { width: 30px; padding: 4px 0; }
 .ed .nudge .val { min-width: 70px; text-align: center; }
+.ed .nudge.xy label { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; color: var(--muted); font-size: 12px; }
+.ed .nudge.xy input { width: 64px; }
+.ed .frame-nav { display: flex; align-items: center; gap: 2px; }
+.ed .frame-nav span { min-width: 58px; text-align: center; }
+.ed .frame-nav button { padding: 2px 7px; }
 .ed .frames { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .ed .frame { position: relative; padding: 0; overflow: hidden; background: var(--well); border: 1px solid var(--line); }
 .ed .frame canvas { display: block; width: 52px; height: 52px; image-rendering: pixelated; }
@@ -195,6 +200,41 @@
 .ed .presets .dot { width: 18px; height: 18px; min-width: 0; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .25); cursor: pointer; }
 .ed .presets .dot:hover:not(:disabled) { transform: scale(1.15); }
 .ed .presets .dot:disabled { opacity: .4; cursor: not-allowed; }
+
+/* ---- the hat ---- */
+.ed .hat-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.ed .hat-tile {
+	position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px 7px; cursor: pointer;
+	background: var(--panel2); border: 1px solid var(--line); font-size: 12px; color: var(--muted); user-select: none;
+}
+.ed .hat-tile canvas { display: block; width: 56px; height: 56px; image-rendering: pixelated; background: var(--well); }
+.ed .hat-tile:hover { border-color: var(--accent-line); color: var(--text); }
+.ed .hat-tile:focus-visible { outline: 1px solid var(--accent); }
+.ed .hat-tile.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); color: var(--text); }
+.ed .hat-tile.ro { cursor: default; }
+.ed .hat-tile .x {
+	position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; padding: 0; line-height: 1; font-size: 14px;
+	background: rgba(10, 10, 10, .7); border: 0; color: var(--muted); opacity: 0;
+}
+.ed .hat-tile:hover .x { opacity: 1; }
+.ed .hat-tile .x:hover { color: var(--danger); }
+.ed .hat-tile.add { border-style: dashed; }
+.ed .hat-tile.add .plus { width: 56px; height: 56px; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 300; }
+.ed .hat-tile.drop { border-color: var(--accent); background: var(--accent-dim); }
+.ed .hat-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 12px; padding: 0 16px 0 0; }
+.ed .hat-row.sel { background: var(--panel2); }
+.ed .hat-row-hd {
+	display: flex; align-items: center; gap: 12px; padding: 6px 0 6px 12px; background: none; border: 0; text-align: left; justify-content: flex-start;
+	color: var(--text); min-width: 0;
+}
+.ed .hat-row-hd canvas { display: block; width: 64px; height: 48px; image-rendering: pixelated; background: var(--well); flex: none; }
+.ed .hat-row-hd .name { font-weight: 600; min-width: 90px; }
+.ed .hat-row-hd .state { color: var(--faint); font-size: 12px; }
+.ed .hat-row.sel .hat-row-hd .name { color: var(--accent); }
+.ed .hat-row-body { grid-column: 1 / -1; padding: 2px 0 10px 16px; }
+.ed .frame.moved .n { color: var(--accent); }
+.ed #stage.dragging { cursor: grabbing; }
+.ed .hatview #stage { cursor: grab; }
 
 /* ---- the editor's dialog (#edModal) ---- */
 .ed .dialog { width: min(760px, 100%); }

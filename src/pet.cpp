@@ -906,6 +906,14 @@ static void mark(Pet &d, const char *glyph, const char *c, double life, bool big
 
 static void bang(Pet &d, bool big = false) { mark(d, "bang", "bang", big ? 1.6 : 1.2, big); }
 
+double head_room(const Pet &d, bool asleep)
+{
+	const Pack &P = *d.pack;
+	if (d.hat_on && d.hat_tex)
+		return asleep ? P.over_asleep : P.over;
+	return asleep ? P.top_asleep : P.top;
+}
+
 static void hearts(Pet &d, int n, const char *glyph = nullptr, const char *c = nullptr)
 {
 	int alive = 0;
@@ -921,7 +929,7 @@ static void hearts(Pet &d, int n, const char *glyph = nullptr, const char *c = n
 		p.g = glyph;
 		p.c = c ? c : "heart";
 		p.x = d.x + rnd(-6, 6) * d.S;
-		p.y = d.y - (d.pack->top - 2) * d.px;
+		p.y = d.y - (head_room(d) - 2) * d.px;
 		p.vy = rnd(6, 9) * d.S;
 		p.vx = rnd(-2.5, 2.5) * d.S;
 		spawn(d, p);
@@ -1295,7 +1303,7 @@ static void confetti(Pet &d, int tier)
 		if (p.k == Part::K::Confetti)
 			have++;
 	int n = std::min(tier == 2 ? 70 : tier == 1 ? 46 : 26, CONFETTI_MAX - have);
-	double hx = d.x + d.face * d.pack->head * d.px, hy = d.y - d.pack->top * d.px;
+	double hx = d.x + d.face * d.pack->head * d.px, hy = d.y - head_room(d) * d.px;
 	for (int i = 0; i < n; i++) {
 		double a = rnd(-3.14159 * 0.88, -3.14159 * 0.12), v = rnd(40, 95) * d.S;
 		confetti_piece(d, hx + rnd(-3, 3) * d.S, hy, std::cos(a) * v, std::sin(a) * v, rnd(2.6, 3.8),
@@ -2273,7 +2281,7 @@ void tick_motion(Pet &d, double dt)
 			p.k = Part::K::Z;
 			p.life = 3.2;
 			p.x = d.x + d.face * (d.pack->head + 1) * d.px;
-			p.y = d.y - (d.pack->top_asleep + 2) * d.px;
+			p.y = d.y - (head_room(d, true) + 2) * d.px;
 			p.f = d.face;
 			spawn(d, p);
 		}

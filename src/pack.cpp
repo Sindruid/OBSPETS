@@ -13,6 +13,7 @@ extern "C" {
 #include <cmath>
 #include <functional>
 #include <cstdio>
+#include <cstring>
 #include <set>
 
 namespace obspet {
@@ -197,6 +198,22 @@ const SoundRole *builtin_sound(const std::string &set, const std::string &role)
 			return &r->second;
 	}
 	return nullptr;
+}
+
+// a PNG's size, from its header
+static bool png_size(const std::string &path, int &w, int &h)
+{
+	FILE *f = os_fopen(path.c_str(), "rb");
+	if (!f)
+		return false;
+	unsigned char b[24];
+	bool ok = fread(b, 1, 24, f) == 24 && memcmp(b, "\x89PNG\r\n\x1a\n", 8) == 0 && memcmp(b + 12, "IHDR", 4) == 0;
+	fclose(f);
+	if (!ok)
+		return false;
+	w = (b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19];
+	h = (b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23];
+	return w > 0 && h > 0 && w <= 4096 && h <= 4096;
 }
 
 static bool is_abs(const std::string &p)
@@ -600,6 +617,53 @@ std::shared_ptr<Pack> load_pack(const std::string &dir_in, std::string &err)
 		P->poses[k] = f == "idle" ? P->anims["idle"].cells[0] : P->poses[f];
 	}
 
+	// the hat: hat = { image = "hat.png", size = 1, anchor = { x, y }, at = { { col, row, x, y [, tilt] }, ... } }
+	P->over = P->top;
+	P->over_asleep = P->top_asleep;
+	if (l.field(T, "hat") == LUA_TTABLE) {
+		int ht = lua_gettop(s);
+		std::string img = in_dir(l.get_str(ht, "image"), dir);
+		if (img.empty())
+			warn_("hat has no `image`");
+		else if (!file_exists(img))
+			warn_("the hat's picture isn't there: " + img);
+		else
+			P->hat.image = img;
+		double v2;
+		if (l.get_num(ht, "size", v2))
+			P->hat.size = sane(v2, 0.01, 16, 1);
+		if (l.field(ht, "anchor") == LUA_TTABLE) {
+			l.get_numi(-1, 1, P->hat.ax);
+			l.get_numi(-1, 2, P->hat.ay);
+			P->hat.ax = sane(P->hat.ax, -4096, 4096, 0);
+			P->hat.ay = sane(P->hat.ay, -4096, 4096, 0);
+		}
+		lua_pop(s, 1);
+		if (l.field(ht, "at") == LUA_TTABLE) {
+			int att = lua_gettop(s);
+			for (lua_Integer i = 1; i <= 8192; i++) {
+				if (lua_geti(s, att, i) != LUA_TTABLE) {
+					lua_pop(s, 1);
+					break;
+				}
+				double c = -1, r = -1, x = 0, y = 0, t = 0;
+				if (l.get_numi(-1, 1, c) && l.get_numi(-1, 2, r) && l.get_numi(-1, 3, x) && l.get_numi(-1, 4, y)) {
+					l.get_numi(-1, 5, t);
+					HatAt a;
+					a.x = sane(x, -4096, 4096, 0);
+					a.y = sane(y, -4096, 4096, 0);
+					a.tilt = sane(t, -180, 180, 0);
+					P->hat.at[{(int)sane(c, 0, MAX_GRID, 0), (int)sane(r, 0, MAX_GRID, 0)}] = a;
+				}
+				lua_pop(s, 1);
+			}
+		}
+		lua_pop(s, 1);
+		if (P->hat.at.empty())
+			P->hat.image.clear();
+	}
+	lua_pop(s, 1);
+
 	// colors and marks
 	l.field(T, "colors");
 	int ct = lua_istable(s, -1) ? lua_gettop(s) : 0;
@@ -733,6 +797,23 @@ std::shared_ptr<Pack> load_pack(const std::string &dir_in, std::string &err)
 	}
 	lua_pop(s, 1);
 	P->nsounds = (int)P->sounds.size();
+
+	// marks go over the hat: the highest its top gets in idle (and, for z's, in sleep)
+	if (!P->hat.image.empty()) {
+		int hw = 0, hh = 0;
+		if (!png_size(P->hat.image, hw, hh)) {
+			warn_("the hat's picture isn't a PNG: " + P->hat.image);
+			P->hat.image.clear();
+		} else {
+			auto over = [&](const char *k, double &out) {
+				for (auto &c : P->anims[k].cells)
+					if (const HatAt *a = P->hat.find(c))
+						out = std::max(out, (P->ch - P->feet) - (a->y - P->hat.ay * P->hat.size) + 1);
+			};
+			over("idle", P->over);
+			over("sleep", P->over_asleep);
+		}
+	}
 	return P;
 }
 

@@ -17,8 +17,7 @@ The Pet source draws whichever character you pick under **Character** in its pro
 
 | Bundled pack | What it is |
 |---|---|
-| `blob/` | A small slime drawn from code. It uses the default sounds. |
-| `cat-ginger/`, `cat-black/`, `cat-siamese/`, `cat-sphynx/`, `cat-fluffy/`, `cat-tabby/` | Six cats (Ginger, Midnight, Mochi, Pixel, Snow and Tabby) from [LuizMelo's Pet Cats Pack](https://luizmelo.itch.io/pet-cat-pack), CC0. They use the cat sounds. |
+| `cat-ginger/`, `cat-black/`, `cat-siamese/`, `cat-sphynx/`, `cat-fluffy/`, `cat-tabby/` | Six cats (Ginger, Midnight, Mochi, Pixel, Snow and Tabby) from [LuizMelo's Pet Cats Pack](https://luizmelo.itch.io/pet-cat-pack), CC0. They use the cat sounds. Ginger is the default character. |
 | `dog-retriever/`, `dog-akita/`, `dog-great-dane/`, `dog-schnauzer/`, `dog-saint-bernard/`, `dog-husky/` | Six dogs (Goldie, Kuma, Duke, Pepper, Bernie and Nova) from [LuizMelo's Pet Dogs Pack](https://luizmelo.itch.io/pet-dogs-pack), CC0. They use the dog sounds. |
 | `_template/` | A commented `pack.lua` to copy. |
 
@@ -41,6 +40,12 @@ The easy way. In the Pet's properties, click **Edit characters** (or open **OBSP
   - **Position** nudges an animation that still sits a pixel off, with idle shown faintly behind it. **Mirror it** turns one drawn the other way.
   - Right-click a frame to drop it. A slot you leave empty borrows another animation, as the cards say.
 - **Sounds:** drop a sound on a role, or click **+ Add**. Any format the browser plays works. It is trimmed, set to a stream-friendly loudness and saved as a 48 kHz `.wav`. Click a sound's name to trim it again or change its volume. **Built-in sounds** at the top picks which of OBSPETS's sound sets plays for roles with no sounds of their own: **Soft** (suits any pet), **Cat**, **Dog**, or **None**. A role with no sounds of its own shows the built-in one (▶ previews it); its list can make it **Silent** instead, or share another role's sounds.
+- **Hat:** pick the built-in **Christmas** hat, or **Your own** (a PNG, GIF or WebP drawn for a pet facing right; drop it on the tile). It finds the head in every frame and keeps the hat clear of the eyes.
+  - **Size** is a percent of the fit: 100% is a brim a little wider than the head. **Auto** goes back to it.
+  - **Drag** the hat on the preview to move it in the animation shown; **Shift**-drag moves it in all of them. The mouse wheel sizes it, and the arrow keys nudge it.
+  - **Each animation** has its own move, tilt and a switch to take the hat off in it. Click a frame to hold it (**‹ ›** step through them): it shows where the hat is in that frame, as x and y in the cell's pixels, to type or nudge. **Auto** puts it back where the fit had it.
+  - Every move is half a pet pixel, as fine as the fit places it.
+  - A hat drawn about as coarse as the pet stays pixel art, in whole steps. A finer one, like the Christmas hat, is scaled smoothly to any size.
 - **Details:** the name, what it is and its personality (for chat reactions), which way the drawings face, the body measurements (measured from the animations unless you set them), and walking speed.
 - **Try it in OBS** plays a reaction on the Pets that show this character. **Show on my Pet** switches every Pet to it.
 - **⋯ → Export** saves the character as a `.zip` to share; **Import** adds one.
@@ -54,6 +59,7 @@ A character made in the editor is a folder like any other pack, plus the editor'
 | `pack.json` | What the editor knows: frames, speed, nudges, sounds, details. |
 | `anims/<slot>.png` | One strip per animation, and per jump pose with its own drawing. |
 | `sounds/<role>/*.wav` | The sounds. |
+| `hat.png` | The hat it wears, as worn. `pack.json`'s `hat` says which one, its size and every move. |
 | `source/sheet.png` | The sprite sheet the animations were picked from, if they were. `pack.json`'s `source` says which cells each one uses. Not exported. |
 | `sheet.png`, `pack.lua` | Made from the files above every time it saves. Don't edit these by hand: the next save writes them again. |
 
@@ -191,6 +197,26 @@ Files are looked for in `sound_dir`, which is relative to the pack's folder. If 
 
 - **Colors:** `colors` sets the color of everything the pet draws around itself, as `"#rrggbb"`: `heart` and its `glint`, the alert "!" (`bang`), the `anger` mark, "?" (`mark`), "..." (`dots`, the same as `mark` unless set), music notes (`note`, `note2`), `spark` and `z`.
 - **Marks:** `marks` redraws any of the little pixel marks as rows of `#` (filled) and `.` (empty). The marks are `z`, `heart`, `bang`, `spark`, `anger`, `what`, `note` and `dots`.
+
+### Hat
+
+A picture drawn on the pet's head, with the frame's flip, squash and bob. The editor writes it; by hand:
+
+```lua
+hat = {
+	image = "hat.png",
+	size = 0.07,          -- one hat pixel, in pet pixels: 1 or more is pixel art (whole steps), less is scaled smoothly
+	anchor = { 71.5, 115 },   -- the point of the picture that sits on the head (the middle of the brim's bottom)
+	at = {                -- { column, row, x, y, tilt }: where the anchor goes in that cell of the sheet, in its pixels
+		{ 0, 0, 17.5, 23, 0 }, { 1, 0, 17.5, 23, 0 },   -- tilt: degrees, clockwise
+	},
+},
+```
+
+- Draw the hat for a pet facing the way the sheet does. It is mirrored with the pet.
+- A cell missing from `at` shows no hat. Stand-ins and jump poses use the cells they show, so they wear it the same way.
+- Hearts, marks, z's and a raid's label go over the hat.
+- Each pet can take it off: **Hat** on its card on the settings page (settings key `hat`, `hat2`, …).
 
 ## Sharing a pack
 

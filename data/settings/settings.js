@@ -384,6 +384,11 @@ function loadPackAsset(id) {
 		.then((info) => {
 			if (info.error || !info.anims?.idle) throw new Error(info.error || 'bad pack');
 			entry.info = info;
+			if (info.hat?.at?.length) {   // its hat, drawn when it comes (the pet shows without it till then)
+				const hat = new Image();
+				hat.onload = () => (entry.hat = hat);
+				hat.src = `/editor/api/hat-of?${q}`;
+			}
 			return new Promise((resolve, reject) => {
 				const img = new Image();
 				img.onload = () => resolve(img);
@@ -401,7 +406,7 @@ function loadPackAsset(id) {
 	return entry;
 }
 
-function drawPackSprite(ctx, id, cx, bottomY, maxW, maxH, t, animName = 'idle') {
+function drawPackSprite(ctx, id, cx, bottomY, maxW, maxH, t, animName = 'idle', withHat = true) {
 	const entry = loadPackAsset(id);
 	if (!entry || !entry.ready || !entry.info || !entry.canvas) return false;
 	const info = entry.info;
@@ -426,6 +431,20 @@ function drawPackSprite(ctx, id, cx, bottomY, maxW, maxH, t, animName = 'idle') 
 		ctx.drawImage(entry.canvas, col * cw, row * ch, cw, ch, dx, dy, dw, dh);
 	}
 	ctx.restore();
+	const at = withHat && entry.hat && info.hat.at.find((a) => a[0] === col && a[1] === row);
+	if (at) {   // like the plugin's draw_hat (pet-render.cpp): pixel art at 1 or more, smooth below
+		const H = info.hat, size = +H.size || 1, hp = size >= 1 ? Math.max(1, Math.round(scale * size)) : scale * size;
+		const [ax, ay] = H.anchor || [entry.hat.width / 2, entry.hat.height];
+		const left = info.faces === 'left';
+		ctx.save();
+		ctx.imageSmoothingEnabled = size < 1;
+		ctx.imageSmoothingQuality = 'high';
+		ctx.translate(left ? dx + (cw - at[2]) * scale : dx + at[2] * scale, dy + at[3] * scale);
+		if (left) ctx.scale(-1, 1);
+		if (at[4]) ctx.rotate((at[4] * Math.PI) / 180);
+		ctx.drawImage(entry.hat, -ax * hp, -ay * hp, entry.hat.width * hp, entry.hat.height * hp);
+		ctx.restore();
+	}
 	return true;
 }
 
@@ -438,7 +457,7 @@ function slotPackId(src, slot) {
 	const packs = S.data?.packs || [];
 	const id = cfg[slotKey('pack', slot)];
 	if (id && packs.some((p) => p.id === id)) return id;
-	return (packs.find((p) => p.id === 'blob') || packs[0])?.id || '';   // (the plugin's default)
+	return (packs.find((p) => p.id === 'cat-ginger') || packs[0])?.id || '';   // (the plugin's default)
 }
 // {reaction: "Angry"}: the reactions this pet's character can't do, and the animation each needs
 function slotCant(src, slot) {
@@ -1509,6 +1528,8 @@ function buildPetSlotsSection(src) {
 				edBtn.href = editorUrl(nextId);
 				nameInput.placeholder = packTitle(nextId);
 				if (i === 0 || nPets > 1) renderPetRail(currentSource() || src);   // (the stage card names it)
+				const hat = (id) => !!S.data.packs.find((p) => p.id === id)?.hat;
+				if (hat(nextId) !== hat(packId)) renderPetContent(currentSource() || src);   // (the Hat row comes and goes)
 			},
 		}, ...S.data.packs.map((p) => h('option', {
 			value: p.id,
@@ -1550,6 +1571,9 @@ function buildPetSlotsSection(src) {
 				onChange: (v, imm) => patchSource(src.name, { [sKey]: v }, { immediate: imm }),
 			}),
 		);
+		if (S.data.packs.find((p) => p.id === packId)?.hat)
+			body.append(makeToggleRow('Hat', 'Wears the hat set up in Characters.', cfg[slotKey('hat', i)] !== false,
+				(on) => patchSource(src.name, { [slotKey('hat', i)]: on }, { immediate: true })));
 
 		if (nPets > 1) {
 			const chanceRow = makeSliderRow('Chance', 'Its share of the random picks: who reacts to an alert, and who comes in next, when those are set to Random.', {
@@ -3904,7 +3928,7 @@ function frameLoop(ms) {
 				ctx.beginPath();
 				ctx.ellipse(cx, c.height - 20, Math.min(28, slotW * 0.22), 5, 0, 0, Math.PI * 2);
 				ctx.fill();
-				drawPackSprite(ctx, id, cx, c.height - 20, Math.min(132, slotW - 12), c.height - 34, t + i * 0.37, animName);
+				drawPackSprite(ctx, id, cx, c.height - 20, Math.min(132, slotW - 12), c.height - 34, t + i * 0.37, animName, src.settings[slotKey('hat', i)] !== false);
 			}
 		}
 	}

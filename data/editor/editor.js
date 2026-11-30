@@ -7,6 +7,7 @@
 //   pack.json            what the editor knows (frames, speed, nudges, sounds, details)
 //   anims/<slot>.png     one strip per animation (and per jump pose drawn on its own)
 //   sounds/<role>/*.wav  48 kHz stereo, trimmed and set to a stream-friendly loudness
+//   hat.png              the hat it wears, if any (pack.json's `hat` says how: see "the hat" below)
 //   source/sheet.png     the sprite sheet the animations were picked from, if any (pack.json's
 //                        `source` says which cells), so the sheet dialog can reopen. Not exported.
 //   sheet.png, pack.lua  generated from the above on every save, for the Pet to load
@@ -14,6 +15,8 @@
 // silence, or absent for the built-in sound from its `sound_set` (data/sounds/<set>/<role>/).
 // All image and audio processing happens here, in the browser.
 'use strict';
+
+import { findHead, headsOf, hatInfo, fitSize, snapSize, hatPixelArt, hatPx } from './hat-fit.js';
 
 const KEY = new URLSearchParams(location.search).get('k') || '';
 
@@ -197,6 +200,10 @@ const S = {
 	show: null,               // "Hear it" playing: { k: the animation it shows, role }
 	zoom: 4, turn: false, guides: false, bg: 0, ghost: false, scrub: -1,
 	dirty: new Set(), dirtySheet: false, dirtyMeta: false,
+	hats: [], hatPics: {},     // the hats to pick from (the plugin's and the user's), and their pictures
+	hatImg: null,              // the open character's hat picture (as drawn, before `mirror`)
+	hatDirty: false,           // hat.png needs writing (or removing)
+	hatSel: 'idle', hatFrame: -1,   // the Hat view: the animation shown, and the frame held (-1: playing)
 };
 
 function blankPack(name) {
@@ -283,6 +290,7 @@ function drawCell(ctx, k, i, x, y, z, cw, ch, clip = true, src = null) {
 // showing: never for the sheet that's saved (the plugin changes the colors as it loads it).
 function drawPet(ctx, k, i, x, y, z, cw, ch) {
 	drawCell(ctx, k, i, x, y, z, cw, ch, true, lookStrip(k));
+	drawHat(ctx, k, i, x, y, z);
 }
 // -> the pack's hue shift in degrees, -180..180 (0: the colors as drawn)
 function hueNow() {
@@ -532,6 +540,7 @@ function buildLua(where, cw, ch) {
 	L.push('\t},');
 	const cols = COLORS.filter((c) => p.colors[c.k]).map((c) => `${c.k} = ${luaStr(p.colors[c.k])}`);
 	if (cols.length) L.push(`\tcolors = { ${cols.join(', ')} },`);
+	L.push(...hatLua(where));
 	L.push('}');
 	return L.join('\n') + '\n';
 }
@@ -582,6 +591,11 @@ async function save() {
 			await saveSource(id);
 			const b = buildSheet();
 			if (sheet && has('idle')) await put(id, 'sheet.png', await blobOf(b.canvas));
+			if (S.hatDirty) {
+				S.hatDirty = false;
+				if (hatOn()) await put(id, 'hat.png', await blobOf(hatWorn()));
+				else await post('del', { id, path: 'hat.png' });
+			}
 			await put(id, 'pack.lua', buildLua(b.where, b.cw, b.ch));
 			await put(id, 'pack.json', JSON.stringify(S.pack, null, '\t'));
 			await post('done', { id });
@@ -665,6 +679,10 @@ async function openPack(id) {
 	}
 	S.info = info;
 	S.builtin = false;
+	S.hatImg = null;
+	S.hatDirty = false;
+	S.hatSel = 'idle';
+	S.hatFrame = -1;
 	if (info.editor && info.user) {
 		S.editable = true;
 		S.pack = Object.assign(blankPack(info.name || id), info.editor);
@@ -674,6 +692,14 @@ async function openPack(id) {
 			} catch {
 				delete S.pack.anims[k];
 				delete S.pack.poses[k];
+			}
+		}
+		if (S.pack.hat && S.pack.hat.on !== false) {
+			try {
+				const c = await imageFrom(await (await api('file', { id, path: 'hat.png' })).blob());
+				S.hatImg = S.pack.hat.mirror ? mirrored(c) : c;   // (saved as worn)
+			} catch {
+				S.pack.hat.on = false;
 			}
 		}
 		await loadSource(id);
@@ -727,6 +753,14 @@ async function convert(info) {
 			S.strips[k] = cut([[c, r]]);
 			p.poses[k] = { own: true, dx: 0, dy: 0 };
 		}
+	}
+	// a hat it wears: the picture, fitted here like any other (pack.lua's own places aren't kept)
+	if (info.hat) {
+		try {
+			S.hatImg = await imageFrom(await (await api('hat-of', { id: info.id })).blob());
+			const hi = hatInfo(pixels(S.hatImg));
+			p.hat = { id: '', on: true, size: +info.hat.size || 1, anchor: info.hat.anchor || [hi.ax, hi.ay], brim: hi?.brim, mirror: false, dx: 0, dy: 0, tilt: 0, anims: {} };
+		} catch { /* no picture */ }
 	}
 	// measured from the animations, like a character made here (one click keeps the pack's own instead)
 	p.body = { auto: true };
@@ -834,6 +868,8 @@ async function writeAll(id, sources) {
 	let n = 0;
 	setSaved('busy', 'Copying…');
 	for (const k of keys) await put(id, `anims/${k}.png`, await blobOf(S.strips[k]));
+	if (hatOn()) await put(id, 'hat.png', await blobOf(hatWorn()));
+	S.hatDirty = false;
 	for (const [role, v] of Object.entries(S.pack.sounds)) {
 		if (!Array.isArray(v)) continue;
 		const names = [];
@@ -1059,6 +1095,7 @@ async function exportPack() {
 		const add = async (name, blob) => files.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
 		const b = buildSheet();
 		for (const k of slotsDrawn()) await add(`anims/${k}.png`, await blobOf(S.strips[k]));
+		if (hatOn()) await add('hat.png', await blobOf(hatWorn()));
 		const sounds = await currentSounds();
 		const pack = JSON.parse(JSON.stringify(S.pack));
 		delete pack.source;   // the artist's whole sheet stays on this PC: only the frames in use travel
@@ -1111,6 +1148,14 @@ async function importZip(file) {
 				delete pack.anims[k];
 				delete pack.poses[k];
 			}
+		}
+		S.hatImg = null;
+		if (pack.hat && pack.hat.on !== false) {
+			const e = get('hat.png');
+			if (e) {
+				const c = await imageFrom(new Blob([e.data]));
+				S.hatImg = pack.hat.mirror ? mirrored(c) : c;
+			} else pack.hat.on = false;
 		}
 		const sounds = {};
 		for (const [role, v] of Object.entries(pack.sounds)) {
@@ -2586,7 +2631,8 @@ function frameNow(k, t) {
 	const r = resolveAnim(k);
 	if (!r) return null;
 	const g = geom(r);
-	if (k === S.sel && S.scrub >= 0 && r === k) return [r, Math.min(S.scrub, g.n - 1)];
+	const hold = S.tab === 'hat' ? (k === S.hatSel ? S.hatFrame : -1) : k === S.sel ? S.scrub : -1;
+	if (hold >= 0 && r === k) return [r, Math.min(hold, g.n - 1)];
 	const fps = S.pack.anims[r].fps || 8;
 	return [r, Math.floor(t * fps) % g.n];
 }
@@ -2615,9 +2661,10 @@ function drawStage(t) {
 		x.scale(-1, 1);
 	}
 	// a reaction (or the call) with nothing drawn and no stand-in never borrows: show nothing, like its tile
-	const def = ANIMS.find((a) => a.k === S.sel);
-	const off = !S.show && def && (def.group === 'reaction' || S.sel === 'call') && !hasOrStand(S.sel);
-	const f = off ? null : frameNow(S.show?.k || S.sel, t);
+	const hatView = S.tab === 'hat' && hatOn(), sel = hatView ? S.hatSel : S.sel;
+	const def = ANIMS.find((a) => a.k === sel);
+	const off = !S.show && def && (def.group === 'reaction' || sel === 'call') && !hasOrStand(sel);
+	const f = off ? null : frameNow(S.show?.k || sel, t);
 	if (S.ghost && !S.show && f && f[0] !== 'idle' && S.tab === 'anims') {
 		x.globalAlpha = 0.28;
 		drawPet(x, 'idle', 0, ox, oy, z, cw, ch);
@@ -2627,11 +2674,12 @@ function drawStage(t) {
 	x.restore();
 	if (S.guides) drawGuides(x, cx, ground, z, m, cw, ch);
 	else guideLabels(W, H, []);
-	const borrowed = !POSES.some((p) => p.k === S.sel) && f && f[0] !== S.sel && !standIn(S.sel);
-	const nm = [...ANIMS, ...POSES].find((a) => a.k === S.sel)?.name;
+	const borrowed = !POSES.some((p) => p.k === sel) && f && f[0] !== sel && !standIn(sel);
+	const nm = [...ANIMS, ...POSES].find((a) => a.k === sel)?.name;
 	const by = f && [...ANIMS, ...POSES].find((a) => a.k === f[0])?.name;
 	if (S.show) $('#playing').textContent = '\u266A ' + VOICE.find((v) => v.k === S.show.role).name;
-	else if (off) $('#playing').textContent = S.sel === 'call' ? `${nm} (sound only)` : `${nm} (off: no stand-in)`;
+	else if (off) $('#playing').textContent = sel === 'call' ? `${nm} (sound only)` : `${nm} (off: no stand-in)`;
+	else if (hatView) $('#playing').textContent = `${nm}${S.hatFrame >= 0 ? ` · frame ${S.hatFrame + 1}` : ''} · drag the hat (Shift: every animation), scroll to size it`;
 	else $('#playing').textContent = borrowed ? `${nm} (borrows ${by})` : nm || '';
 }
 
@@ -2706,7 +2754,7 @@ function loop(now) {
 	if (active) {
 		if (S.pack) {
 			drawStage(t);
-			if (S.tab === 'anims') for (const c of document.querySelectorAll('canvas[data-thumb]')) drawThumb(c, c.dataset.thumb, t);
+			if (S.tab === 'anims' || S.tab === 'hat') for (const c of document.querySelectorAll(`#tab-${S.tab} canvas[data-thumb]`)) drawThumb(c, c.dataset.thumb, t);
 		}
 		if (modalTick) modalTick();
 		fillRanges();
@@ -2752,6 +2800,7 @@ function renderAll() {
 	renderSounds();
 	renderDetails();
 	renderColors();
+	renderHat();
 }
 
 function slotState(k) {
@@ -3327,6 +3376,475 @@ function renderLook() {
 	redraw();
 }
 
+// ------------------------------------------------------------------ the hat
+// One picture worn on the head in every frame. pack.json's `hat`:
+//   id, on        which hat (from the hats list), and whether it's worn (off keeps the fit)
+//   size          one hat pixel, in pet pixels (1 or more: pixel art, whole steps; under: smooth)
+//   anchor, brim  the picture's point that sits on the head, and its brim's width (its own pixels)
+//   mirror        the picture turned the other way
+//   dx, dy, tilt  moves it in every animation (cell pixels, y down; degrees, clockwise)
+//   anims.<slot>  { dx, dy, tilt, off, frames: { <i>: { dx, dy, tilt } } }: one animation, one frame
+// Where the head is in each frame is found here (hat-fit.js), every time from the drawings: only the
+// moves are kept. hat.png is the picture as worn; pack.lua says where it sits in every cell.
+
+const HAT_MAX = 256;   // an uploaded hat's longest side, in its own pixels (finer than that is lost when it's worn)
+const hatOn = () => !!(S.pack && S.pack.hat && S.pack.hat.on !== false && S.hatImg);
+const hatName = (id) => (id || 'hat').split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+const pixels = (c) => ({ w: c.width, h: c.height, data: ctx2d(c).getImageData(0, 0, c.width, c.height).data });
+function mirrored(c) {
+	const o = canvas(c.width, c.height), x = ctx2d(o);
+	x.translate(c.width, 0);
+	x.scale(-1, 1);
+	x.drawImage(c, 0, 0);
+	return o;
+}
+let worn = null;
+function hatWorn() {   // the picture as worn
+	const m = !!S.pack.hat?.mirror;
+	if (!worn || worn.img !== S.hatImg || worn.m !== m) worn = { img: S.hatImg, m, c: m ? mirrored(S.hatImg) : S.hatImg };
+	return worn.c;
+}
+// the size it fits this character's head at (100% on the Size slider)
+function hatFit() {
+	const H = S.pack.hat;
+	return fitSize(heads().idle?.[0]?.w, H.brim || hatInfo(pixels(S.hatImg))?.brim);
+}
+function hatAnchor() {   // [x, y] on the picture as worn
+	const H = S.pack.hat, [ax, ay] = H.anchor || [S.hatImg.width / 2, S.hatImg.height];
+	return [H.mirror ? S.hatImg.width - ax : ax, ay];
+}
+
+// slot -> the head in each of its frames ({ x, y, w } in cell pixels, or null), found again only
+// when the drawings or the cell change
+const stripIds = new WeakMap();
+let stripN = 0, headCache = { key: '', heads: {} };
+const stripId = (c) => (stripIds.has(c) ? stripIds.get(c) : (stripIds.set(c, ++stripN), stripN));
+function heads() {
+	const { cw, ch } = cellSize();
+	const slots = slotsDrawn();
+	const key = [cw, ch, S.pack.faces, ...slots.map((k) => {
+		const g = geom(k);
+		return `${k}:${stripId(S.strips[k])}:${g.n}:${g.dx}:${g.dy}:${g.flip}`;
+	})].join('|');
+	if (headCache.key === key) return headCache.heads;
+	const right = S.pack.faces !== 'left';
+	const frame = (k, i) => {
+		const c = canvas(cw, ch);
+		drawCell(ctx2d(c), k, i, 0, 0, 1, cw, ch);
+		return pixels(c);
+	};
+	const refs = [];
+	if (has('idle')) {
+		const f = frame('idle', 0), head = findHead(f, right);
+		if (head) refs.push({ f, head });
+	}
+	const out = {};
+	for (const k of slots) out[k] = headsOf([...Array(geom(k).n).keys()].map((i) => frame(k, i)), right, refs);
+	headCache = { key, heads: out };
+	return out;
+}
+
+// where the hat sits in frame i of slot k: { x, y, tilt } in cell pixels, or null (none)
+function hatAt(k, i) {
+	if (!hatOn()) return null;
+	const H = S.pack.hat, a = H.anims?.[k] || {};
+	if (a.off) return null;
+	const hs = heads()[k] || [];
+	let base = hs[i];
+	for (let d = 1; !base && d < hs.length; d++) base = hs[i - d] || hs[i + d];   // (a frame with no head found: its neighbour's)
+	base ||= heads().idle?.[0];
+	if (!base) return null;
+	const f = a.frames?.[i] || {};
+	const sum = (key) => (+H[key] || 0) + (+a[key] || 0) + (+f[key] || 0);
+	return { x: base.x + sum('dx'), y: base.y + sum('dy'), tilt: sum('tilt') };
+}
+// the hat on frame i of slot k, drawn on a cell whose top-left is (x, y), z screen pixels per pet pixel
+function drawHat(ctx, k, i, x, y, z) {
+	const p = hatAt(k, i);
+	if (!p) return;
+	const size = S.pack.hat.size || 1, img = hatWorn(), [ax, ay] = hatAnchor(), hp = hatPx(z, size);
+	ctx.save();
+	ctx.imageSmoothingEnabled = !hatPixelArt(size);
+	ctx.imageSmoothingQuality = 'high';
+	if (p.tilt) {
+		ctx.translate(x + p.x * z, y + p.y * z);
+		ctx.rotate((p.tilt * Math.PI) / 180);
+		ctx.drawImage(img, -ax * hp, -ay * hp, img.width * hp, img.height * hp);
+	} else {
+		ctx.drawImage(img, Math.round(x + p.x * z - ax * hp), Math.round(y + p.y * z - ay * hp), img.width * hp, img.height * hp);
+	}
+	ctx.restore();
+}
+
+// pack.lua's hat: every cell's head, one animation to a line
+function hatLua(where) {
+	if (!hatOn()) return [];
+	const H = S.pack.hat, [ax, ay] = hatAnchor(), r2 = (v) => luaNum(Math.round(v * 2) / 2);
+	const lines = [];
+	const line = (cells, name) => {
+		const at = cells.map(([c, r, k, i]) => [c, r, hatAt(k, i)]).filter((x) => x[2]);
+		if (at.length) lines.push(`\t\t\t${at.map(([c, r, q]) => `{ ${c}, ${r}, ${r2(q.x)}, ${r2(q.y)}, ${luaNum(Math.round(q.tilt))} }`).join(', ')},   -- ${name}`);
+	};
+	for (const k of SHEET_ORDER) if (k in where.anims) line([...Array(geom(k).n).keys()].map((i) => [i, where.anims[k], k, i]), k);
+	for (const { k } of POSES) if (k in where.poses) line([[where.poses[k][0], where.poses[k][1], k, 0]], k);
+	if (!lines.length) return [];
+	return ['\that = {', '\t\timage = "hat.png",', `\t\tsize = ${luaNum(H.size, 1)},   -- one hat pixel, in pet pixels`,
+		`\t\tanchor = { ${r2(ax)}, ${r2(ay)} },   -- the point of the picture that sits on the head`,
+		'\t\tat = {   -- { column, row, x, y, tilt }: where it sits in that cell, in its pixels', ...lines, '\t\t},', '\t},'];
+}
+
+// ---- the hats to pick from
+
+async function loadHats() {
+	const r = await apiJson('hats');
+	S.hats = r.hats || [];
+	for (const x of S.hats) {
+		if (S.hatPics[x.id]) continue;
+		try {
+			S.hatPics[x.id] = await imageFrom(await (await api('hat', { hat: x.id })).blob());
+		} catch { /* gone */ }
+	}
+	if (S.tab === 'hat') renderHat();
+}
+function hatChanged(img = false) {
+	if (img) S.hatDirty = true;
+	changed(false);
+	renderHatAnims();
+}
+async function wearHat(id) {
+	let c = S.hatPics[id];
+	try {
+		c ||= await imageFrom(await (await api('hat', { hat: id })).blob());
+	} catch (e) {
+		return toast("Couldn't load that hat: " + e.message, true);
+	}
+	const info = hatInfo(pixels(c));
+	if (!info) return toast('That picture is empty.', true);
+	S.hatImg = c;
+	const prev = S.pack.hat || {};
+	S.pack.hat = { dx: 0, dy: 0, tilt: 0, anims: {}, ...prev, id, on: true, mirror: false, anchor: [info.ax, info.ay], brim: info.brim };
+	S.pack.hat.size = snapSize(hatFit());
+	hatChanged(true);
+	renderHat();
+}
+function takeOffHat() {
+	if (!S.pack.hat) return;
+	S.pack.hat.on = false;
+	hatChanged(true);
+	renderHat();
+}
+async function uploadHat(files) {
+	if (!S.editable) return toast('Make your own copy first (the button at the top).', true);
+	const f = files.find((x) => /^image\//.test(x.type) || /\.(png|gif|webp)$/i.test(x.name));
+	if (!f) return toast('A hat is a picture: PNG, GIF or WebP.', true);
+	let c;
+	try {
+		c = await imageFrom(f);
+	} catch {
+		return toast("That picture didn't open.", true);
+	}
+	const b = alphaBox(c, 0, 0, c.width, c.height);
+	if (!b) return toast('That picture is empty.', true);
+	let t = canvas(b.maxX - b.minX + 1, b.maxY - b.minY + 1);
+	ctx2d(t).drawImage(c, b.minX, b.minY, t.width, t.height, 0, 0, t.width, t.height);
+	const k = pixelScale(t, [[0, 0]], t.width, t.height);   // pixel art saved bigger: back to its own pixels
+	if (k > 1) {
+		const s = canvas(t.width / k, t.height / k);
+		ctx2d(s).drawImage(t, 0, 0, s.width, s.height);
+		t = s;
+	}
+	if (Math.max(t.width, t.height) > HAT_MAX) {   // a big picture: about a pet's size
+		const r = HAT_MAX / Math.max(t.width, t.height), s = canvas(t.width * r, t.height * r), x = s.getContext('2d');
+		x.imageSmoothingQuality = 'high';
+		x.drawImage(t, 0, 0, s.width, s.height);
+		t = s;
+	}
+	const base = f.name.replace(/\.[a-z0-9]+$/i, '');
+	const id = uniqueName(S.hats.map((x) => x.id), /[a-z0-9]/i.test(base) ? slug(base) : 'hat');
+	try {
+		await api('hat-put', { hat: id }, { method: 'POST', body: await blobOf(t) });
+		S.hatPics[id] = t;
+		await loadHats();
+	} catch (e) {
+		return toast("Couldn't add it: " + e.message, true);
+	}
+	await wearHat(id);
+}
+async function deleteHat(id) {
+	if (!(await confirmBox(`Delete ${hatName(id)}?`, 'Characters wearing it keep theirs.', 'Delete'))) return;
+	try {
+		await api('hat-del', { hat: id }, { method: 'POST' });
+		delete S.hatPics[id];
+		await loadHats();
+	} catch (e) {
+		toast("Couldn't delete it: " + e.message, true);
+	}
+}
+
+// ---- what a move applies to: the frame held, else the animation shown (all: every animation)
+const hatAnim = (k) => ((S.pack.hat.anims ||= {})[k] ||= {});
+function hatTarget(all) {
+	if (all) return S.pack.hat;
+	const a = hatAnim(S.hatSel);
+	return S.hatFrame >= 0 ? ((a.frames ||= {})[S.hatFrame] ||= {}) : a;
+}
+const moved = (o) => !!o && !!((+o.dx || 0) || (+o.dy || 0) || (+o.tilt || 0));
+function hatState(k) {
+	const a = S.pack.hat?.anims?.[k];
+	if (a?.off) return 'Hidden';
+	const nf = Object.values(a?.frames || {}).filter(moved).length;
+	return [moved(a) ? 'Moved' : 'Auto', nf ? `${nf} frame${nf > 1 ? 's' : ''} moved` : ''].filter(Boolean).join(', ');
+}
+// Moves go in half pet pixels, as fine as the fit places it (and as pack.lua keeps it). Places read as
+// pixels of the cell: x from its left, y from its top.
+const HAT_STEP = 0.5;
+const halfPx = (v) => Math.round(v / HAT_STEP) * HAT_STEP;
+const signed = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v);
+function hatMove(dx, dy, all) {
+	if (!hatOn() || !S.editable) return;
+	const t = hatTarget(all);
+	t.dx = halfPx((+t.dx || 0) + dx);
+	t.dy = halfPx((+t.dy || 0) + dy);
+	hatChanged();
+	renderHat();
+}
+const arrows = (step) => [
+	h('button', { text: '←', title: 'Left half a pixel', onclick: step(-HAT_STEP, 0) }), h('button', { text: '→', title: 'Right half a pixel', onclick: step(HAT_STEP, 0) }),
+	h('button', { text: '↑', title: 'Up half a pixel', onclick: step(0, -HAT_STEP) }), h('button', { text: '↓', title: 'Down half a pixel', onclick: step(0, HAT_STEP) })];
+// a move that adds to the fit (every animation's, or one animation's): how far, from where the fit put it
+function hatNudger(o, after) {
+	const val = h('span', { class: 'val', title: 'Moved from the fit, in pet pixels', text: `x ${signed(+o.dx || 0)} · y ${signed(+o.dy || 0)}` });
+	const step = (dx, dy) => () => {
+		o.dx = halfPx((+o.dx || 0) + dx);
+		o.dy = halfPx((+o.dy || 0) + dy);
+		hatChanged();
+		after();
+	};
+	return h('div', { class: 'nudge' }, ...arrows(step), val);
+}
+// where the hat is in frame i of slot k, to read, type or nudge: changes `o` (that frame's own move, or
+// the animation's when it has one frame)
+function hatXY(k, i, o, ro) {
+	const inputs = {};
+	const refresh = () => {
+		const p = hatAt(k, i);
+		for (const a of ['x', 'y']) if (document.activeElement !== inputs[a]) inputs[a].value = p ? p[a] : '';
+	};
+	const set = (a, v) => {
+		const p = hatAt(k, i);
+		if (!p || !Number.isFinite(v)) return refresh();
+		const key = a === 'x' ? 'dx' : 'dy';
+		o[key] = halfPx((+o[key] || 0) + halfPx(v) - p[a]);
+		hatChanged();
+		refresh();
+	};
+	for (const a of ['x', 'y'])
+		inputs[a] = h('input', { type: 'number', step: HAT_STEP, disabled: ro,
+			title: a === 'x' ? 'From the left of the cell, in pet pixels' : 'From the top of the cell, in pet pixels',
+			onchange: (e) => set(a, parseFloat(e.target.value)), onkeydown: (e) => e.key === 'Enter' && e.target.blur() });
+	refresh();
+	const step = (dx, dy) => () => {
+		o.dx = halfPx((+o.dx || 0) + dx);
+		o.dy = halfPx((+o.dy || 0) + dy);
+		hatChanged();
+		refresh();
+	};
+	return h('div', { class: 'nudge xy' }, ...(ro ? [] : arrows(step)),
+		h('label', {}, h('span', { text: 'x' }), inputs.x), h('label', {}, h('span', { text: 'y' }), inputs.y));
+}
+function tiltSlider(o) {
+	const [r, v] = slider(-45, 45, 1, +o.tilt || 0, (n) => {
+		o.tilt = n;
+		hatChanged();
+	}, (n) => `${n}°`);
+	return [r, v];
+}
+
+// ---- the Hat view
+
+function renderHat() {
+	const box = $('#hatPick');
+	if (!box || !S.pack) return;
+	const ro = !S.editable, H = S.pack.hat, on = hatOn();
+	const pic = (c) => {
+		const t = canvas(56, 56), x = ctx2d(t);
+		if (c) {
+			const z = Math.min(48 / c.width, 48 / c.height), zz = z >= 1 ? Math.floor(z) : z;
+			x.imageSmoothingEnabled = zz < 1;
+			x.drawImage(c, Math.round((56 - c.width * zz) / 2), Math.round((56 - c.height * zz) / 2), c.width * zz, c.height * zz);
+		}
+		return t;
+	};
+	const tile = (label, c, sel, onclick, del) => h('div', {
+		class: 'hat-tile' + (sel ? ' sel' : '') + (ro ? ' ro' : ''), role: 'button', tabindex: 0, title: label,
+		onclick: () => !ro && onclick(), onkeydown: (e) => (e.key === 'Enter' || e.key === ' ') && !ro && (e.preventDefault(), onclick()),
+	}, pic(c), h('span', { text: label }),
+	del && !ro ? h('button', { class: 'x', text: '×', title: 'Delete this hat', onclick: (e) => { e.stopPropagation(); deleteHat(del); } }) : null);
+	const known = S.hats.some((x) => x.id === H?.id);
+	const tiles = [tile('None', null, !on, takeOffHat)];
+	if (on && !known) tiles.push(tile('Its own', S.hatImg, true, () => {}));
+	for (const x of S.hats) tiles.push(tile(hatName(x.id), S.hatPics[x.id], on && H.id === x.id, () => wearHat(x.id), x.builtin ? null : x.id));
+	const add = h('div', { class: 'hat-tile add' + (ro ? ' ro' : ''), role: 'button', tabindex: 0, title: 'A PNG, GIF or WebP, drawn for a pet facing right',
+		onclick: () => !ro && pick(uploadHat) }, h('div', { class: 'plus', text: '+' }), h('span', { text: 'Your own' }));
+	dropTarget(add, uploadHat);
+	tiles.push(add);
+	box.replaceChildren(...tiles);
+
+	const fit = $('#hatFit');
+	$('#hatFitCard').hidden = $('#hatAnimsCard').hidden = !on;
+	if (!on) return fit.replaceChildren();
+	const fit0 = hatFit();
+	const [sr, sv] = slider(40, 250, 5, Math.round(((H.size || 1) / fit0) * 100), (n) => {
+		H.size = snapSize((fit0 * n) / 100);
+		hatChanged();
+	}, (n) => `${n}%`);
+	const [tr, tv] = tiltSlider(H);
+	for (const el of [sr, tr]) el.disabled = ro;
+	fit.replaceChildren(
+		field('Size', sr, h('div', { class: 'row' }, sv, h('button', { class: 'ghost small', text: 'Auto', disabled: ro, title: 'Its brim a little wider than the head',
+			onclick: () => { H.size = snapSize(hatFit()); hatChanged(); renderHat(); } }))),
+		field('Tilt', tr, tv),
+		field('Position', ro ? h('span') : hatNudger(H, renderHat)),
+		field('', h('div', { class: 'row', style: 'gap:18px' },
+			h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!H.mirror, disabled: ro, onchange: (e) => { H.mirror = e.target.checked; hatChanged(true); } }), 'Mirror it'),
+			h('div', { class: 'grow' }),
+			h('button', { class: 'ghost small', text: 'Reset fit', disabled: ro, title: 'Back to the automatic fit everywhere',
+				onclick: () => { Object.assign(H, { dx: 0, dy: 0, tilt: 0, anims: {} }); H.size = snapSize(hatFit()); hatChanged(); renderHat(); } }))));
+	renderHatAnims(true);
+}
+
+// the animations, one row each; the one shown on the preview opens up with its own moves and frames
+function renderHatAnims(rebuild = false) {
+	const box = $('#hatAnims');
+	if (!box || !hatOn()) return;
+	const slots = slotsDrawn();
+	if (!slots.includes(S.hatSel)) S.hatSel = slots[0] || 'idle';
+	if (!rebuild) {   // (only the words and the frame pictures change while dragging or sliding)
+		for (const el of box.querySelectorAll('[data-hatstate]')) el.textContent = hatState(el.dataset.hatstate);
+		drawHatFrames();
+		return;
+	}
+	const ro = !S.editable, H = S.pack.hat;
+	const nameOf = (k) => [...ANIMS, ...POSES].find((a) => a.k === k)?.name || k;
+	box.replaceChildren(...slots.map((k) => {
+		const a = H.anims?.[k] || {}, sel = k === S.hatSel;
+		const row = h('div', { class: 'hat-row' + (sel ? ' sel' : '') },
+			h('button', { class: 'hat-row-hd', onclick: () => { S.hatSel = k; S.hatFrame = -1; renderHatAnims(true); } },
+				h('canvas', { width: 64, height: 48, 'data-thumb': k }),
+				h('span', { class: 'name', text: nameOf(k) }),
+				h('span', { class: 'state', 'data-hatstate': k, text: hatState(k) })),
+			h('label', { class: 'switch', title: 'Wear it in this animation' },
+				h('input', { type: 'checkbox', checked: !a.off, disabled: ro, onchange: (e) => {
+					hatAnim(k).off = !e.target.checked;
+					hatChanged();
+					renderHatAnims(true);
+				} })));
+		if (!sel || a.off) return row;
+		const g = geom(k);
+		const body = h('div', { class: 'hat-row-body' });
+		const auto = (title, fn) => (ro ? h('span') : h('button', { class: 'ghost small', text: 'Auto', title, onclick: () => { fn(); hatChanged(); renderHatAnims(true); } }));
+		const animAuto = auto('Back to the automatic fit in this animation', () => (H.anims[k] = { off: false }));
+		const [tr, tv] = tiltSlider(hatAnim(k));
+		tr.disabled = ro;
+		if (g.n === 1) {   // (one frame: its place is the animation's)
+			body.append(field('Position', hatXY(k, 0, hatAnim(k), ro), animAuto), field('Tilt', tr, tv));
+		} else {
+			body.append(field('All frames', ro ? h('span') : hatNudger(hatAnim(k), () => renderHatAnims(true)), animAuto), field('Tilt', tr, tv));
+			body.append(h('div', { class: 'field', style: 'align-items:start' }, h('span', { text: 'Frames' }), h('div', { class: 'frames', id: 'hatFrames' }), h('span')));
+			const i = S.hatFrame;
+			if (i >= 0) {
+				const fo = ((hatAnim(k).frames ||= {})[i] ||= {});
+				const go = (d) => () => { S.hatFrame = (i + d + g.n) % g.n; renderHatAnims(true); };
+				const [fr, fv] = tiltSlider(fo);
+				fr.disabled = ro;
+				body.append(
+					h('div', { class: 'field' },
+						h('span', { class: 'frame-nav' },
+							h('button', { class: 'ghost small', text: '‹', title: 'The frame before', onclick: go(-1) }),
+							h('span', { text: `Frame ${i + 1}` }),
+							h('button', { class: 'ghost small', text: '›', title: 'The next frame', onclick: go(1) })),
+						hatXY(k, i, fo, ro), auto('Back to the fit in this frame', () => delete H.anims[k].frames[i])),
+					field('Tilt', fr, fv));
+			}
+		}
+		row.append(body);
+		return row;
+	}));
+	drawHatFrames();
+}
+function drawHatFrames() {
+	const fb = $('#hatFrames');
+	if (!fb) return;
+	const k = S.hatSel, g = geom(k);
+	const { cw, ch } = cellSize();
+	// close on the head, so the hat's place reads at a glance (the whole cell if there's no head to go by)
+	const hw = heads()[k]?.find(Boolean)?.w || heads().idle?.[0]?.w;
+	const fit = hw ? 52 / (hw * 2.6) : Math.min(48 / cw, 48 / ch), zz = fit >= 1 ? Math.floor(fit) : fit;
+	const same = fb.children.length === g.n;
+	for (let i = 0; i < g.n; i++) {
+		let b = same && fb.children[i];
+		if (!b) {
+			b = h('button', { class: 'frame', title: 'Click to hold this frame and move the hat in it alone',
+				onclick: () => { S.hatFrame = S.hatFrame === i ? -1 : i; renderHatAnims(true); } }, canvas(52, 52), h('span', { class: 'n', text: i + 1 }));
+			fb.append(b);
+		}
+		b.classList.toggle('sel', S.hatFrame === i);
+		b.classList.toggle('moved', moved(S.pack.hat.anims?.[k]?.frames?.[i]));
+		const x = ctx2d(b.firstChild);
+		x.clearRect(0, 0, 52, 52);
+		const p = hw && hatAt(k, i);
+		if (p) drawPet(x, k, i, Math.round(26 - p.x * zz), Math.round(30 - (p.y - hw * 0.3) * zz), zz, cw, ch);
+		else drawPet(x, k, i, (52 - cw * zz) / 2, 50 - ch * zz, zz, cw, ch);
+	}
+}
+
+// dragging the hat on the preview, the wheel for its size, the arrow keys to nudge it
+function wireHatStage() {
+	const st = $('#stage');
+	let drag = null;
+	st.addEventListener('pointerdown', (e) => {
+		if (S.tab !== 'hat' || !hatOn() || !S.editable || e.button !== 0) return;
+		const t = hatTarget(e.shiftKey), r = st.getBoundingClientRect();
+		drag = { x0: e.clientX, y0: e.clientY, t, dx: +t.dx || 0, dy: +t.dy || 0, k: st.width / r.width / S.zoom };
+		st.setPointerCapture(e.pointerId);
+		st.classList.add('dragging');
+	});
+	st.addEventListener('pointermove', (e) => {
+		if (!drag) return;
+		const dx = halfPx((e.clientX - drag.x0) * drag.k) * (S.turn ? -1 : 1), dy = halfPx((e.clientY - drag.y0) * drag.k);
+		if (drag.t.dx === drag.dx + dx && drag.t.dy === drag.dy + dy) return;
+		drag.t.dx = drag.dx + dx;
+		drag.t.dy = drag.dy + dy;
+		hatChanged();
+	});
+	const end = () => {
+		if (!drag) return;
+		drag = null;
+		st.classList.remove('dragging');
+		renderHat();
+	};
+	st.addEventListener('pointerup', end);
+	st.addEventListener('pointercancel', end);
+	st.addEventListener('wheel', (e) => {
+		if (S.tab !== 'hat' || !hatOn() || !S.editable) return;
+		e.preventDefault();
+		const H = S.pack.hat;
+		const fit = hatFit(), up = e.deltaY < 0, v = H.size || 1;
+		H.size = hatPixelArt(v) && hatPixelArt(fit * 0.4) ? clamp(v + (up ? 1 : -1), 1, 16)   // (pixel art: whole steps)
+			: snapSize(clamp(v * (up ? 1.05 : 1 / 1.05), fit * 0.4, fit * 2.5));
+		hatChanged();
+		renderHat();
+	}, { passive: false });
+	document.addEventListener('keydown', (e) => {
+		if (!active || S.tab !== 'hat' || !hatOn() || !$('#edModal').hidden || e.ctrlKey || e.altKey || e.metaKey) return;
+		if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && document.activeElement.type !== 'checkbox') return;
+		const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+		if (!d) return;
+		e.preventDefault();
+		hatMove(d[0] * HAT_STEP * (S.turn ? -1 : 1), d[1] * HAT_STEP, e.shiftKey);
+	});
+}
+
 // ------------------------------------------------------------------ drag and drop
 
 let dragDepth = 0;
@@ -3357,6 +3875,7 @@ async function dropPage(files) {
 	const zips = files.filter((f) => /\.(zip|obspet)$/i.test(f.name));
 	if (zips.length) return importZip(zips[0]);
 	if (S.tab === 'sounds') return toast('Drop sounds on the row they belong to.');
+	if (S.tab === 'hat') return uploadHat(files);
 	if (!S.editable) return toast('Make your own copy first (the button at the top).', true);
 	// files named after their slots go there, one after another; anything else to the selected slot
 	const named = files.map((f) => [slotFromName(f.name), f]);
@@ -3374,8 +3893,10 @@ async function dropPage(files) {
 function setTab(t) {
 	S.tab = t;
 	document.querySelectorAll('#edNav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-	for (const id of ['anims', 'sounds', 'details', 'colors']) $('#tab-' + id).hidden = id !== t;
+	for (const id of ['anims', 'sounds', 'details', 'colors', 'hat']) $('#tab-' + id).hidden = id !== t;
 	if (t === 'details') renderDetails();
+	if (t === 'hat') renderHat();
+	$('#edApp').classList.toggle('hatview', t === 'hat');
 }
 
 async function tryIt() {
@@ -3434,6 +3955,7 @@ function wire() {
 	$('#zoomOut').addEventListener('click', () => (S.zoom = Math.max(1, S.zoom - 1)));
 	$('#trySel').replaceChildren(...TESTS.map(([g, items]) => h('optgroup', { label: g }, ...items.map(([v, t]) => h('option', { value: v, text: t })))));
 	$('#tryGo').addEventListener('click', tryIt);
+	wireHatStage();
 	document.addEventListener('keydown', (e) => {
 		if (e.key !== 'Escape' || $('#edModal').hidden) return;
 		e.stopImmediatePropagation();
@@ -3484,6 +4006,7 @@ async function boot(want) {
 	try {
 		await refreshPacks();
 		S.defaults = await apiJson('defaults').catch(() => ({}));
+		loadHats().catch(() => {});
 	} catch (e) {
 		booted = false;
 		toast("Couldn't reach OBS. Is it still open? (" + e.message + ')', true);

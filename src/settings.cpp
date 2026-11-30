@@ -479,7 +479,8 @@ HttpResp handle_state(const HttpReq &r)
 		std::string name = P ? P->name : packs[i].id;
 		packs_json += (i ? "," : "") + std::string("{\"id\":") + jstr(packs[i].id) + ",\"name\":" + jstr(name) +
 			      ",\"user\":" + (packs[i].user ? "true" : "false") + ",\"ok\":" + (P ? "true" : "false") +
-			      ",\"nsounds\":" + std::to_string(P ? P->nsounds : 0) + ",\"cant\":" + cant_json(P.get()) + "}";
+			      ",\"nsounds\":" + std::to_string(P ? P->nsounds : 0) + ",\"hat\":" + (P && !P->hat.image.empty() ? "true" : "false") +
+			      ",\"cant\":" + cant_json(P.get()) + "}";
 	}
 	packs_json += "]";
 

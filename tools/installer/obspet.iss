@@ -68,7 +68,7 @@ WizardStyle=modern dynamic
 WizardSizePercent=100
 #define WizImages "art\wizard-164.png,art\wizard-205.png,art\wizard-246.png,art\wizard-287.png,art\wizard-328.png"
 #define SmallImages "art\small-55.png,art\small-68.png,art\small-82.png,art\small-96.png,art\small-110.png"
-; Blob, on a transparent background, in both looks; never stretched, so its pixels stay sharp.
+; The ginger cat, on a transparent background, in both looks; never stretched, so its pixels stay sharp.
 WizardImageFile={#WizImages}
 WizardImageFileDynamicDark={#WizImages}
 WizardSmallImageFile={#SmallImages}

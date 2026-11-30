@@ -91,6 +91,7 @@
 				<button type="button" data-tab="sounds"><span>Sounds</span></button>
 				<button type="button" data-tab="details"><span>Details</span></button>
 				<button type="button" data-tab="colors"><span>Colors</span></button>
+				<button type="button" data-tab="hat"><span>Hat</span></button>
 			</nav>
 
 			<div class="test-pad">
@@ -210,6 +211,26 @@
 				<section class="card">
 					<div class="card-hd"><h3>Marks</h3><span class="card-desc">Hearts, sparks, z's and the rest.</span></div>
 					<div class="list colors" id="colors"></div>
+				</section>
+			</div>
+
+			<div class="tab" id="tab-hat" hidden>
+				<div class="sec-head">
+					<div>
+						<h2 class="sec-title">Hat</h2>
+						<p class="sec-sub">Pick one and it finds the head in every frame. Drag it on the preview to move it.</p>
+					</div>
+				</div>
+				<section class="card">
+					<div class="card-pad"><div class="hat-tiles" id="hatPick"></div></div>
+				</section>
+				<section class="card" id="hatFitCard" hidden>
+					<div class="card-hd"><h3>Fit</h3><span class="card-desc">Every animation.</span></div>
+					<div class="card-pad" id="hatFit"></div>
+				</section>
+				<section class="card" id="hatAnimsCard" hidden>
+					<div class="card-hd"><h3>Each animation</h3><span class="card-desc">Moves add to the fit above. Hold a frame to move it alone.</span></div>
+					<div class="list" id="hatAnims"></div>
 				</section>
 			</div>
 		</section>
