@@ -233,6 +233,7 @@
 .ed .hat-row.sel .hat-row-hd .name { color: var(--accent); }
 .ed .hat-row-body { grid-column: 1 / -1; padding: 2px 0 10px 16px; }
 .ed .frame.moved .n { color: var(--accent); }
+.ed .hat-tip { margin-top: 0; }
 .ed .hat-own { display: block; width: 100%; height: 180px; background: var(--well); cursor: grab; touch-action: none; }
 .ed .hat-own.side, .ed .hat-own.sizing { cursor: ew-resize; }
 .ed .hat-own.dragging { cursor: grabbing; }

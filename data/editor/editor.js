@@ -3504,6 +3504,7 @@ function changeHatFit(f) {
 	const x = hatListed(S.pack.hat.id);
 	if (!x) return;
 	x.fit = { x: f.anchor[0], y: f.anchor[1], brim: f.brim };
+	if (!$('#hatTip').hidden) renderHatTip();
 	clearTimeout(fitSaveTimer);
 	fitSaveTimer = setTimeout(() => post('hat-fit', { hat: x.id, ...x.fit }).catch((e) => toast("Couldn't save the hat's fit: " + e.message, true)), 400);
 }
@@ -3621,6 +3622,7 @@ function hatChanged(img = false) {
 	if (img) S.hatDirty = true;
 	changed(false);
 	renderHatAnims();
+	if (!$('#hatTip').hidden) renderHatTip();
 }
 async function wearHat(id) {
 	let c = S.hatPics[id];
@@ -3805,6 +3807,7 @@ function renderHat() {
 
 	const fit = $('#hatFit');
 	$('#hatOwnCard').hidden = $('#hatFitCard').hidden = $('#hatAnimsCard').hidden = !on;
+	renderHatTip();
 	if (!on) {
 		$('#hatOwn').replaceChildren();
 		return fit.replaceChildren();
@@ -3831,6 +3834,30 @@ function renderHat() {
 			h('button', { class: 'ghost small', text: 'Reset', disabled: ro, title: 'Size, tilt and position back to automatic, here and in every animation',
 				onclick: () => { Object.assign(H, { dx: 0, dy: 0, tilt: 0, anims: {}, scale: 100 }); sizeHat(); hatChanged(); renderHat(); } }))));
 	renderHatAnims(true);
+}
+
+// Until anything is adjusted, say the fit is a guess and where to fix it. Gone once dismissed (in
+// this browser) or once something is moved.
+const HAT_TIP_KEY = 'obspets.hatTipSeen';
+const hatTouched = () => {
+	const H = S.pack.hat;
+	return hatFitSet() || moved(H) || hatScale() !== 100 ||
+		Object.values(H.anims || {}).some((a) => a.off || moved(a) || Object.values(a.frames || {}).some(moved));
+};
+function renderHatTip() {
+	const b = $('#hatTip');
+	let seen = false;
+	try { seen = localStorage.getItem(HAT_TIP_KEY) === '1'; } catch {}
+	b.hidden = seen || !S.editable || !hatOn() || hatTouched();
+	if (b.hidden) return b.replaceChildren();
+	b.replaceChildren(
+		h('div', { class: 'banner-body' },
+			h('div', { class: 'banner-title', text: 'Placed automatically' }),
+			h('div', { class: 'banner-sub', text: 'Adjust it below for a perfect fit.' })),
+		h('div', { class: 'banner-actions' }, h('button', { class: 'small', text: 'Got it', onclick: () => {
+			try { localStorage.setItem(HAT_TIP_KEY, '1'); } catch {}
+			renderHatTip();
+		} })));
 }
 
 // The hat's own fit, drawn: the hat on a stand-in head. Dragging the head moves where the hat sits on
