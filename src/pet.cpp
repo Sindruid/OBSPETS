@@ -827,6 +827,7 @@ static double sleepiness(Pet &d)
 }
 
 static void guest_decide(Pet &d);
+static bool ball_turn(Pet &d);
 
 void decide(Pet &d)
 {
@@ -837,7 +838,10 @@ void decide(Pet &d)
 	d.busy = false;
 	d.act.clear();   // (its own doings from here on)
 	d.chat_act.clear();
-	double z = sleepiness(d), e = d.energy;
+	if (ball_turn(d))   // a viewer's ball: mostly play, between its usual doings
+		return;
+	bool playing = d.has_ball && !d.ball.going;
+	double z = playing ? 0 : sleepiness(d), e = d.energy;   // (too excited to nap)
 	struct Act {
 		double w;
 		int id;
@@ -2011,6 +2015,368 @@ static void mood_yank(Pet &d)
 		  loops("clean", 1), hold("idle", 0.8)});
 }
 
+// ------------------------------------------------------------------ the ball
+
+// A viewer's ball (the "toy" reward). It drops in from the top, bounces and rolls on the stretch of
+// floor it lands on. For toy_secs the pet plays with it between everything else it does (chases,
+// bats, pounces on, tosses and dribbles it; alerts and chat reactions still cut in), then knocks
+// it away and it's gone. Walking into it pushes it along.
+
+static const double BALL_DRAG = 1.1;       // rolling slows by e^-1.1 a second
+static const double BALL_GRAVITY = 2200;   // px/s^2 (canvas px, like a yanked message)
+
+double ball_r(const Pet &d)
+{
+	double u = d.pack ? d.pack->unit : 1;
+	return std::max(5.0, std::floor(7 * u + 0.5)) * d.px / 2;   // 7 pixels of a 32 px pet across
+}
+
+// how far apart their centres are when the pet's front touches it
+static double reach(const Pet &d) { return d.half * 0.75 + ball_r(d); }
+
+// the floor the ball rolls on: the stretch at x (a pet's centre stays inside a stretch, so the
+// floor goes a body's half further), else the whole canvas when there's no floor plan
+static bool ball_floor(Pet &d, double x, double &lo, double &hi)
+{
+	double r = ball_r(d);
+	const Seg *s = seg_at(d, x);
+	if (!s) {
+		if (!d.segs.empty())
+			return false;
+		lo = r, hi = d.W - r;
+		return true;
+	}
+	lo = std::max(r, s->a - d.half + r);
+	hi = std::min(d.W - r, s->b + d.half - r);
+	if (hi < lo)
+		lo = hi = (lo + hi) / 2;
+	return true;
+}
+
+// where it will stop rolling
+static double ball_rest(const Pet &d)
+{
+	const Ball &b = d.ball;
+	return clampd(b.x + b.vx / BALL_DRAG, b.lo, b.hi);
+}
+
+// it has a ball it's still playing with, on the floor it's on itself
+static bool ball_here(Pet &d)
+{
+	if (!d.has_ball || d.ball.going || d.on != On::Floor)
+		return false;
+	double a, b;
+	range(d, a, b);
+	return d.ball.x >= a - d.half && d.ball.x <= b + d.half;
+}
+
+static void face_ball(Pet &d)
+{
+	if (d.has_ball && std::abs(d.ball.x - d.x) > 2 * d.S)
+		d.face = d.ball.x > d.x ? 1 : -1;
+}
+
+// which way to send it next: mostly toward the side with more room
+static void ball_dir(Pet &d)
+{
+	double x = ball_rest(d), left = x - d.ball.lo, right = d.ball.hi - x;
+	int dir = right > left ? 1 : -1;
+	if (rnd(0, 1) < 0.25 && std::min(left, right) > 40 * d.S)
+		dir = -dir;
+	d.ball.dir = dir;
+}
+
+static void kick_ball(Pet &d, double vx, double vy)
+{
+	Ball &b = d.ball;
+	b.vx = vx;
+	b.vy = vy;
+	b.ground = vy >= 0 && b.y >= d.floorY - 1;
+}
+
+// over behind the ball (the side it's sent away from), `gap` S further back than touching
+static Step to_ball(double gap)
+{
+	return [gap](Pet &d, Next n) {
+		if (!ball_here(d)) {
+			n(d);
+			return;
+		}
+		double a, b;
+		range(d, a, b);
+		double x = clampd(ball_rest(d) - d.ball.dir * (reach(d) + gap * d.S), a, b);
+		walk_to(d, x, std::abs(x - d.x) > 30 * d.S ? "run" : "walk", [n](Pet &dd) {
+			face_ball(dd);
+			n(dd);
+		});
+	};
+}
+
+// in reach of a paw, in front of it
+static bool pawable(Pet &d)
+{
+	const Ball &b = d.ball;
+	double off = (b.x - d.x) * d.face;   // ahead of it (+)
+	return d.has_ball && !b.going && off > -ball_r(d) && off < reach(d) + 10 * d.S && b.y > d.floorY - 24 * d.S;
+}
+
+// a swat: sends it rolling (and a little up) the way it faces, if it's in reach
+static Step bat(double lo, double hi, bool bye = false)
+{
+	return [lo, hi, bye](Pet &d, Next n) {
+		play(d, "paw");
+		double half = anim_len(d, "paw", 1) / 2;
+		after(d, half, [lo, hi, bye, half, n](Pet &dd) {
+			sound(dd, "swipe");
+			if (pawable(dd)) {
+				kick_ball(dd, dd.face * rnd(lo, hi) * dd.S, -rnd(25, 60) * dd.S);
+				sound(dd, "bounce");
+				sparks(dd);
+				if (bye)
+					dd.ball.going = true;
+			}
+			after(dd, half, n);
+		});
+	};
+}
+
+// a flick straight up, to watch it come down
+static void toss(Pet &d, Next n)
+{
+	play(d, "paw");
+	double half = anim_len(d, "paw", 1) / 2;
+	after(d, half, [half, n](Pet &dd) {
+		if (pawable(dd)) {
+			kick_ball(dd, dd.face * rnd(6, 22) * dd.S, -rnd(120, 165) * dd.S);
+			sound(dd, "bounce");
+		}
+		after(dd, half, n);
+	});
+}
+
+// eyes on it until it settles (or a few seconds)
+static void watch_ball(Pet &d, Next n)
+{
+	play(d, "look");
+	double until = d.now + 3.5;
+	auto chk = std::make_shared<Next>();
+	*chk = [n, until, w = std::weak_ptr<Next>(chk)](Pet &dd) {
+		const Ball &b = dd.ball;
+		if (!dd.has_ball || dd.now > until || (b.ground && std::abs(b.vx) < 8 * dd.S)) {
+			n(dd);
+			return;
+		}
+		face_ball(dd);
+		if (auto self = w.lock())
+			after(dd, 0.08, [self](Pet &d2) { (*self)(d2); });
+	};
+	(*chk)(d);
+}
+
+// a pounce onto it: it squirts out from under the paws (tick_ball)
+static void pounce_on_ball(Pet &d, Next n)
+{
+	if (!ball_here(d)) {
+		n(d);
+		return;
+	}
+	double a, b;
+	range(d, a, b);
+	leap(d, clampd(ball_rest(d), a, b), d.floorY, On::Floor, 11 * d.S, n);
+	d.prep = 0.04;
+	d.pounce_ball = true;
+	d.land_sfx = "pounce";
+}
+
+// runs on past it, pushing it along with each step (tick_ball)
+static void dribble(Pet &d, Next n)
+{
+	if (!ball_here(d)) {
+		n(d);
+		return;
+	}
+	double a, b;
+	range(d, a, b);
+	walk_to(d, clampd(d.ball.x + d.ball.dir * rnd(0.15, 0.3) * d.W, a, b), "run", n);
+}
+
+// One bout of play. The chain runs to its end, then it decides again (maybe more play).
+static void ball_play(Pet &d)
+{
+	ball_dir(d);
+	d.act = "toy";
+	switch (rnd_int(0, 5)) {
+	case 0:
+	case 1:   // swat it away and watch it roll
+		chain(d, {to_ball(3), to_ball(0), crouch(rnd(0.25, 0.5)), bat(70, 130), watch_ball, hold("idle", rnd(0.3, 0.8))});
+		break;
+	case 2:   // stalk it, wiggle, pounce
+		chain(d, {to_ball(22), fx(face_ball), crouch(rnd(0.6, 1.0)), pounce_on_ball, watch_ball,
+			  maybe(0.4, fx([](Pet &dd) { hearts(dd, 2); })), hold("idle", 0.5)});
+		break;
+	case 3:   // flick it up, watch it fall, hop with it
+		chain(d, {to_ball(2), to_ball(0), toss, watch_ball, maybe(0.5, hop(8, 0)), hold("idle", 0.6)});
+		break;
+	case 4:   // dribble it along, then a swat
+		chain(d, {to_ball(4), to_ball(0), dribble, fx(face_ball), bat(40, 80), watch_ball, hold("idle", 0.5)});
+		break;
+	default:   // sits and eyes it, then maybe a little tap
+		chain(d, {to_ball(10), hold("look", rnd(1.5, 3)), maybe(0.6, to_ball(0)), maybe(0.6, bat(20, 45)), watch_ball,
+			  hold("idle", 0.6)});
+		break;
+	}
+}
+
+// Time's up: a last big swat sends it off, and it fades away as it rolls. (Out of reach: it just fades.)
+static void ball_bye(Pet &d)
+{
+	if (!ball_here(d)) {
+		d.ball.going = true;
+		idle_then_decide(d);
+		return;
+	}
+	ball_dir(d);
+	d.act = "toy";
+	chain(d, {to_ball(3), to_ball(0), crouch(rnd(0.4, 0.6)), bat(150, 200, true), fx([](Pet &dd) { dd.ball.going = true; }),
+		  watch_ball, say("cheer"), loops("clean", 1), hold("idle", 0.8)});
+}
+
+// From decide: a turn with the ball while it has one (true: it took one). Most turns are play, the
+// rest its usual doings; up on the chat or a ledge, it mostly comes down to it first.
+static bool ball_turn(Pet &d)
+{
+	if (!d.has_ball || d.ball.going || !d.pack)
+		return false;
+	if (d.now >= d.toy_until) {
+		ball_bye(d);
+		return true;
+	}
+	if (d.on == On::Perch && d.has_perch && rnd(0, 1) < 0.6) {
+		act_leave(d);
+		return true;
+	}
+	if (d.on == On::Ledge && d.has_ledge && rnd(0, 1) < 0.6) {
+		act_down(d);
+		return true;
+	}
+	if (ball_here(d) && rnd(0, 1) < 0.65) {
+		ball_play(d);
+		return true;
+	}
+	return false;
+}
+
+void give_ball(Pet &d, const std::string &user, const std::string &color)
+{
+	std::string rest = " threw " + d.name + " a ball";
+	set_label(d, user.empty() ? "someone" : user, color, &rest);
+	d.toy_until = d.now + d.toy_secs;
+	Ball &b = d.ball;
+	if (d.has_ball && !b.going) {   // another one: it pops up, and there's more time
+		kick_ball(d, rnd(-20, 20) * d.S, -rnd(120, 160) * d.S);
+	} else {
+		// dropped from above, a little way off on the floor it stands on (or the nearest)
+		double gx = d.on == On::Floor ? d.x : nearest_floor_x(d, d.x);
+		double lo, hi;
+		if (!ball_floor(d, gx, lo, hi))
+			lo = hi = gx;
+		int side = hi - gx > gx - lo ? 1 : -1;
+		b = Ball();
+		b.lo = lo, b.hi = hi;
+		b.x = clampd(gx + side * rnd(0.1, 0.22) * d.W, lo, hi);
+		b.y = -2 * ball_r(d);
+		b.vx = -side * rnd(4, 12) * d.S;
+		d.has_ball = true;
+	}
+	d.pounce_ball = false;
+	if (d.busy || d.mode != Mode::Ground)
+		return;   // (it's in the middle of something: it goes for the ball once that's done)
+	interrupt(d);
+	d.act = "toy";
+	chain(d, {wake, fx([](Pet &dd) {
+			  face_ball(dd);
+			  bang(dd);
+		  }),
+		  say("notice"), watch_ball, hop(9, 2), hold("idle", 0.3)});
+}
+
+// The ball's motion (tick_motion): it falls, bounces, rolls to a stop, and is pushed by the pet
+// walking into it or squirts out from under a pounce.
+static void tick_ball(Pet &d, double dt)
+{
+	if (!d.has_ball)
+		return;
+	Ball &b = d.ball;
+	double r = ball_r(d), floor = d.floorY;
+	double lo, hi;
+	if (ball_floor(d, b.x, lo, hi))   // (the scene can change under it)
+		b.lo = lo, b.hi = hi;
+	if (!b.ground) {
+		b.vy += BALL_GRAVITY * dt;
+		b.y += b.vy * dt;
+		if (b.y >= floor && b.vy > 0) {
+			b.y = floor;
+			if (b.vy > 300 && d.now - b.bounce_t > 0.12) {
+				sound(d, "bounce", "toy");
+				b.bounce_t = d.now;
+			}
+			if (b.vy > 240) {
+				b.vy = -b.vy * 0.55;
+				b.vx *= 0.85;
+			} else {
+				b.vy = 0;
+				b.ground = true;
+			}
+		}
+	} else {
+		b.y = floor;
+		b.vx *= std::exp(-dt * BALL_DRAG);
+		if (std::abs(b.vx) < 3 * d.S)
+			b.vx = 0;
+	}
+	b.x += b.vx * dt;
+	b.a += b.vx * dt / r;
+	if ((b.x < b.lo && b.vx < 0) || (b.x > b.hi && b.vx > 0)) {   // the end of its floor: back it comes
+		if (std::abs(b.vx) > 60 * d.S && d.now - b.bounce_t > 0.12) {
+			sound(d, "bounce", "toy");
+			b.bounce_t = d.now;
+		}
+		b.vx = -b.vx * 0.55;
+	}
+	b.x = clampd(b.x, b.lo, b.hi);
+
+	// the pet walks into it: pushed ahead, a bit faster than it walks
+	if (!b.going && d.on == On::Floor && d.mode == Mode::Move && b.y > floor - 2 * r) {
+		double off = (b.x - d.x) * d.face;
+		int heading = d.tx > d.x ? 1 : -1;
+		if (heading == d.face && off > 0 && off < reach(d) && b.vx * d.face < d.speed * 1.2) {
+			b.vx = d.face * d.speed * rnd(1.25, 1.6);
+			if (b.ground && rnd(0, 1) < 0.5)
+				b.vy = -rnd(20, 45) * d.S, b.ground = false;
+		}
+	}
+	// a pounce comes down on it: it squirts out
+	if (d.pounce_ball && d.mode == Mode::Air && d.air >= d.T * 0.85) {
+		d.pounce_ball = false;
+		if (std::abs(b.x - d.ax1) < reach(d) + 6 * d.S) {
+			int side = rnd(0, 1) < 0.5 ? -1 : 1;
+			kick_ball(d, side * rnd(60, 120) * d.S, -rnd(50, 90) * d.S);
+			sound(d, "bounce", "toy");
+		}
+	}
+	if (d.pounce_ball && d.mode != Mode::Air)
+		d.pounce_ball = false;
+
+	// long past its time and still lying about (an alert went on and on): it goes
+	if (!b.going && d.now > d.toy_until + 20)
+		b.going = true;
+	if (b.going) {
+		b.fade -= dt / 1.6;
+		if (b.fade <= 0)
+			d.has_ball = false;
+	}
+}
+
 const char *const MOOD_NAMES[] = {"angry", "swat_chat", "hop_on", "hop_off", "love",  "happy",    "greet",
 				  "curious", "judge", "sleepy", "zoomies", "play", "show_off", "beg",
 				  "sulk", "scared", "vibe", "startled", "yank"};
@@ -2102,6 +2468,10 @@ void react(Pet &d)
 	if (d.has_pet) {
 		d.has_pet = false;
 		petted(d, d.next_pet_user, d.next_pet_color);
+	}
+	if (d.has_toy) {
+		d.has_toy = false;
+		give_ball(d, d.next_toy_user, d.next_toy_color);
 	}
 	if (d.mode == Mode::Air)
 		return;
@@ -2361,6 +2731,7 @@ void tick_motion(Pet &d, double dt)
 	}
 	if (d.pounce_yank && d.mode != Mode::Air)
 		d.pounce_yank = false;
+	tick_ball(d, dt);
 }
 
 // ------------------------------------------------------------------ coming on and going off
@@ -2368,7 +2739,7 @@ void tick_motion(Pet &d, double dt)
 void leave_stage(Pet &d, int dir)
 {
 	interrupt(d);
-	d.has_alert = d.has_mood = d.has_pet = d.has_yank_msg = false;
+	d.has_alert = d.has_mood = d.has_pet = d.has_toy = d.has_yank_msg = false;
 	d.label_on = false;
 	d.busy = true;
 	d.leaving = true;
@@ -2377,7 +2748,7 @@ void leave_stage(Pet &d, int dir)
 		sound(p, "notice");
 		leap(p, dir < 0 ? -p.half * 3 : p.W + p.half * 3, p.floorY, On::Floor, 34 * p.S, [](Pet &q) {
 			q.on_stage = q.leaving = q.started = q.busy = false;
-			q.has_yank = false;
+			q.has_yank = q.has_ball = false;
 		});
 		p.land_sfx.clear();   // (it lands out of sight)
 	};
@@ -2394,7 +2765,7 @@ void enter_stage(Pet &d, int dir)
 	scan(d);
 	d.started = true;
 	d.leaving = d.busy = false;
-	d.has_alert = d.has_mood = d.has_pet = d.has_yank_msg = d.has_yank = false;
+	d.has_alert = d.has_mood = d.has_pet = d.has_toy = d.has_yank_msg = d.has_yank = d.has_ball = false;
 	d.label_on = false;
 	d.act.clear();
 	interrupt(d);

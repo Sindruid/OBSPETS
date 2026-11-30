@@ -66,6 +66,18 @@ struct Yank {
 	std::string msg_id;   // the chat message it is (a mod deleting it pops it at once)
 };
 
+// The ball (the "toy" reward): it drops in, bounces, rolls and stops, on the stretch of floor it
+// landed on. x is its centre, y its bottom; a is how far it has rolled (radians).
+struct Ball {
+	double x = 0, y = 0, vx = 0, vy = 0, a = 0;
+	double lo = 0, hi = 0;    // the floor it can roll on (its centre's limits)
+	bool ground = false;      // rolling, not in the air
+	int dir = 1;              // which way the pet means to send it next
+	double fade = 1;          // 1: there; going: fades to 0, then it's gone
+	bool going = false;       // played with long enough: on its way out
+	double bounce_t = 0;      // when it last made a sound bouncing (not a rattle of them)
+};
+
 struct Alert {
 	std::string kind;
 	int n = 1;
@@ -177,6 +189,8 @@ struct Pet {
 	bool automod = true;         // Auto mod runs for this source (the account's categories)
 	bool automod_show = true;    // ... and a pet rips what it deletes out of the chat on stream
 	std::string reward;   // the channel-point reward that pets it ({name} filled in)
+	std::string toy_reward;   // ... and the one that gives it a ball
+	double toy_secs = 60;     // how long it plays with a ball it's given ("toy_secs")
 	std::string name, label_after;
 	uint32_t label_color = 0xFFDEE4EC;
 	Hear hear = Hear::Both;                  // who hears a sound with no "sfx_<id>" of its own
@@ -279,10 +293,16 @@ struct Pet {
 	YankMsg yank_msg;
 	Yank yank;
 
+	// a ball a viewer gave it: it plays with it, between everything else it does, until toy_until
+	bool has_ball = false, pounce_ball = false;
+	Ball ball;
+	double toy_until = 0;
+
 	// pending
-	bool has_alert = false, has_pet = false, has_mood = false;
+	bool has_alert = false, has_pet = false, has_mood = false, has_toy = false;
 	Alert next_alert;
 	std::string next_pet_user, next_pet_color;
+	std::string next_toy_user, next_toy_color;
 	MoodReq next_mood;
 
 	// copies other threads read (under mu_)
@@ -348,6 +368,7 @@ struct PetSource : PetClient {
 	std::vector<Pet *> stage();      // on screen and settled (not coming or going)
 	Pet *pick(const std::string &kind = "");             // one of them that does `kind`, by the rules
 	std::vector<Pet *> reactors(const std::string &kind);   // who reacts to an alert or channel points
+	void give_toy(const std::string &user, const std::string &color);   // a ball, to the pet whose it is
 	void alert(const Alert &a, bool test);                  // an alert (from the hub, or a test) to the pets that react
 
 	obs_source_t *source = nullptr;
@@ -424,7 +445,7 @@ void register_pet_source();
 void with_pets(const std::function<void(PetSource &)> &f);   // any thread: holds the list's lock, so only the "any thread" methods and ui (under mu_) are safe
 void add_account_properties(obs_properties_t *p, const std::string &pet_name = "", const std::string &prefix = "");
 std::string pet_name_now(PetSource *pet, obs_data_t *s);
-std::string pet_reward_now(PetSource *pet, obs_data_t *s);
+std::string pet_reward_now(PetSource *pet, obs_data_t *s, const std::string &kind = "pet");   // "pet" or "toy"
 std::string pet_pack_name(const std::string &id);
 ChatKind pet_chat_kind(PetSource *pet, obs_data_t *s, std::string &name);
 std::string add_chat_for_pet(PetSource *pet);   // UI thread: creates OBSPETS Chat in current scene (links to pet if non-null)
@@ -454,6 +475,8 @@ bool run_mood(Pet &d, const std::string &kind);
 bool run_alert(Pet &d, const Alert &a);
 void guest_arrive(Pet &d, int dir, int i);   // a visitor jumps in from that side (i: how many came before it)
 void petted(Pet &d, const std::string &user, const std::string &color);
+void give_ball(Pet &d, const std::string &user, const std::string &color);   // a viewer gave it a ball
+double ball_r(const Pet &d);                                                 // the ball's radius, on screen
 class ChatSource;
 bool with_chat(Pet &d, const std::function<void(ChatSource &)> &f);   // the OBSPETS Chat it uses, if it is one
 extern const char *const MOOD_NAMES[];

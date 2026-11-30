@@ -65,8 +65,17 @@ public:
 	virtual bool on_screen() const = 0;              // any thread: shown in the program right now
 };
 
-// The channel-point reward that pets it, on one platform, as far as this OBS knows.
+// A channel-point reward the pets answer to, on one platform, as far as this OBS knows.
 enum class Reward { Unknown, Checking, Missing, There, Made, NotAllowed, Failed };
+// The kinds of reward: "pet" pets it, "toy" gives it a ball to play with.
+inline const char *const REWARD_KINDS[] = {"pet", "toy"};
+
+// One kind of reward on each platform (HubStatus::rewards).
+struct RewardStatus {
+	std::string title;   // the title the states are about
+	Reward twitch = Reward::Unknown, kick = Reward::Unknown;
+	std::string twitch_msg, kick_msg;   // what went wrong, when it did
+};
 
 // A message Auto mod deleted, or tried to (HubStatus::automod_log).
 struct AutomodEntry {
@@ -90,9 +99,7 @@ struct HubStatus {
 	std::string kick_key, kick_cluster, kick_channel_id, kick_room;
 	bool moods_server_on = true;
 	std::string mood_note;    // e.g. "paused: this month's budget is used up"
-	std::string reward_title;   // the reward the states below are about
-	Reward reward = Reward::Unknown, kick_reward = Reward::Unknown;
-	std::string reward_msg, kick_reward_msg;   // what went wrong, when it did
+	std::map<std::string, RewardStatus> rewards;   // by kind (REWARD_KINDS), the ones looked at so far
 	// Auto mod, for the whole account (sindruid.com keeps it): on or off, and what it deletes
 	bool automod_on = true;
 	std::vector<std::string> automod;
@@ -154,8 +161,9 @@ public:
 	void set_automod(bool on, const std::vector<std::string> &cats);   // saves Auto mod for the account
 	// saves the account's reactions to chat: on or off, the time between them (s), a daily limit
 	void set_reacting(bool on, int gap_s, int daily_cap);
-	void check_reward(const std::string &title, bool again = false);   // looks whether the channel-point reward is there (again: even if known)
-	void ensure_reward(const std::string &title);     // makes the channel-point reward where it's missing
+	// looks whether the channel-point reward of this kind (REWARD_KINDS) is there (again: even if known)
+	void check_reward(const std::string &kind, const std::string &title, bool again = false);
+	void ensure_reward(const std::string &kind, const std::string &title);   // makes it where it's missing
 	// The chat tester: how `pet` would take `text` from a viewer, asked right away (blocks up to
 	// ~5 s; not the UI thread). Nothing is deleted and the pet does nothing: the page shows the answer.
 	ChatTry try_chat(PetClient *pet, const std::string &user, const std::string &text);
@@ -221,7 +229,7 @@ private:
 	// A message (id), everything a chatter said (user), or all of chat (both empty) was deleted.
 	void mark_gone(const std::string &id, const std::string &user);
 	Reward look_reward(const std::string &pf, const std::string &title);
-	void make_reward(const std::string &pf, const std::string &title);
+	void make_reward(const std::string &kind, const std::string &pf, const std::string &title);
 
 	std::mutex m_, refresh_m_;
 	std::condition_variable cv_;
@@ -243,11 +251,15 @@ private:
 	std::string twitch_missing_, kick_missing_;   // see HubStatus
 	std::atomic<bool> scopes_due_{true};          // look at what the tokens may do (start, sign-in, refresh)
 	std::string kick_key_, kick_cluster_;         // Kick's chat socket, as kick.com last said
-	// the channel-point reward, per platform
-	std::string reward_title_;
-	std::map<std::string, RewardState> rewards_;
-	double reward_checked_ = -1e9;   // when it last looked (a failed look waits a minute)
-	void set_reward(const std::string &pf, const std::string &title, Reward r, const std::string &msg = "");
+	// the channel-point rewards, by kind (REWARD_KINDS): the title, and its state on each platform
+	struct RewardSlot {
+		std::string title;
+		std::map<std::string, RewardState> on;   // by platform
+		double checked = -1e9;   // when it last looked (a failed look waits a minute)
+	};
+	std::map<std::string, RewardSlot> rewards_;
+	void set_reward(const std::string &kind, const std::string &pf, const std::string &title, Reward r,
+			const std::string &msg = "");
 	void signed_out(const std::string &why);   // forget the account, say why
 	// the account's settings, kept by sindruid.com (changed on the settings page)
 	bool cfg_moods_on_ = true, cfg_allow_delete_ = true;

@@ -43,7 +43,7 @@ bool good_path(const std::string &p)
 
 bool good_test(const std::string &t)
 {
-	static const std::regex re("^(follow|sub|pet|gift:[0-9]{1,3}|bits:[0-9]{1,6}|raid:[0-9]{1,5}|mood:[a-z_]{1,20})$");
+	static const std::regex re("^(follow|sub|pet|toy|gift:[0-9]{1,3}|bits:[0-9]{1,6}|raid:[0-9]{1,5}|mood:[a-z_]{1,20})$");
 	return std::regex_match(t, re);
 }
 

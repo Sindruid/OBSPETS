@@ -14,7 +14,8 @@ const REACTS = [
 	{ id: 'gift', label: 'Gifted subs', group: 'Alerts' },
 	{ id: 'bits', label: 'Bits & Kicks', group: 'Alerts' },
 	{ id: 'raid', label: 'Raids', group: 'Alerts' },
-	{ id: 'pet', label: 'Channel points', group: 'Alerts' },
+	{ id: 'pet', label: 'Channel points: pets', group: 'Alerts' },
+	{ id: 'toy', label: 'Channel points: ball', group: 'Alerts' },
 	{ id: 'happy', label: 'Happy hop', group: 'Chat' },
 	{ id: 'love', label: 'Hearts', group: 'Chat' },
 	{ id: 'greet', label: 'Says hi', group: 'Chat' },
@@ -43,6 +44,7 @@ const QUICK_TESTS = [
 	['bits:100', '100 Bits'],
 	['raid:8', 'Raid'],
 	['pet', 'Pet'],
+	['toy', 'Ball'],
 	['mood:yank', 'Yank chat'],
 	['mood:automod', 'Auto mod'],
 ];
@@ -664,7 +666,8 @@ async function refreshState({ check = false, preserveFocus = false } = {}) {
 }
 
 function syncPolling() {
-	const needFast = !!(S.data?.account?.linking || S.data?.account?.reward === 'checking' || S.data?.account?.kick_reward === 'checking');
+	const rw = Object.values(S.data?.account?.rewards || {});
+	const needFast = !!(S.data?.account?.linking || rw.some((r) => r.twitch === 'checking' || r.kick === 'checking'));
 	if (needFast && !S.pollTimer) {
 		S.pollTimer = setInterval(() => {
 			refreshState({ preserveFocus: true }).catch(() => {});
@@ -1950,48 +1953,67 @@ const REWARD_WORDS = {
 };
 const rewardWords = (state, msg) => (state === 'failed' && msg) || REWARD_WORDS[state] || msg || state;
 
+// The channel-point rewards a pet answers to: "pet" pets it, "toy" gives it a ball to play with.
+// Each one's settings key, default title, and the title it has now (with {name} filled in).
+const REWARD_KINDS = {
+	pet: { key: 'reward', def: 'Pet {name}', now: 'reward_now', what: 'Pet reward' },
+	toy: { key: 'toy_reward', def: 'Give {name} a ball', now: 'toy_reward_now', what: 'Ball reward' },
+};
+
+// One reward's state on Twitch and Kick, with Create it (where it's missing) and Check again.
+// `long`: the reward's name in front (the Account page, where both are listed).
+function rewardStatusBox(src, kind, long = false) {
+	const acct = S.data.account;
+	if (!acct.signed_in || !(acct.login || acct.kick_login)) return null;
+	const r = acct.rewards?.[kind] || {};
+	const tw = r.twitch || 'unknown', kk = r.kick || 'unknown';
+	const parts = [];
+	if (acct.login) parts.push(`Twitch: ${rewardWords(tw, r.twitch_msg)}`);
+	if (acct.kick_login) parts.push(`Kick: ${rewardWords(kk, r.kick_msg)}`);
+	const needsMake = (acct.login && tw === 'missing') || (acct.kick_login && kk === 'missing');
+	const isOk = (!acct.login || tw === 'there' || tw === 'made') && (!acct.kick_login || kk === 'there' || kk === 'made');
+	const K = REWARD_KINDS[kind];
+	const title = r.title || src.meta?.[K.now] || '';
+	return h('div', { class: 'info-box inline ' + (isOk ? 'ok' : needsMake ? 'warn' : ''), style: long ? { marginTop: '12px' } : null },
+		h('span', { class: 'grow', text: (long ? `${K.what}${title ? ` “${title}”` : ''}:  ` : '') + parts.join('  ·  ') }),
+		needsMake ? h('button', {
+			type: 'button', class: 'small primary', text: 'Create it',
+			onclick: () => runAction({ action: 'make_reward', source: src.name, kind }, { okToast: 'Creating the reward…' }),
+		}) : null,
+		h('button', {
+			type: 'button', class: 'small ghost', text: 'Check again',
+			title: 'Asks Twitch and Kick again whether the reward is there, say after you renamed or deleted it there.',
+			onclick: () => runAction({ action: 'check_reward', source: src.name, kind }),
+		}),
+	);
+}
+
+// A reward's title box, with what it reads as right now ({name} filled in).
+function rewardTitleRow(src, kind, label, hint) {
+	const cfg = src.settings;
+	const K = REWARD_KINDS[kind];
+	const effName = slotPetName(src, 0);
+	const live = (v) => 'Live title: ' + (v || '').replaceAll('{name}', effName);
+	const input = h('input', {
+		type: 'text',
+		value: cfg[K.key] ?? K.def,
+		placeholder: K.def,
+		maxlength: 60,
+		oninput: () => {
+			preview.textContent = live(input.value);
+			patchSource(src.name, { [K.key]: input.value });
+		},
+		onchange: () => patchSource(src.name, { [K.key]: input.value }, { immediate: true, refreshAfter: true }),
+	});
+	const preview = h('div', { class: 'row-hint', text: live(cfg[K.key] ?? K.def) });
+	return makeRow(label, hint, h('div', { style: { width: '100%' } }, input, preview));
+}
+
+const TOY_SECS = [20, 30, 45, 60, 90, 120, 180, 300];
+
 function buildPetReactionsSection(src) {
 	const cfg = src.settings;
 	const acct = S.data.account;
-	const effName = slotPetName(src, 0);
-
-	const rewardInput = h('input', {
-		type: 'text',
-		value: cfg.reward ?? 'Pet {name}',
-		placeholder: 'Pet {name}',
-		oninput: () => {
-			rewardPreview.textContent = 'Live title: ' + (rewardInput.value || '').replaceAll('{name}', effName);
-			patchSource(src.name, { reward: rewardInput.value });
-		},
-		onchange: () => patchSource(src.name, { reward: rewardInput.value }, { immediate: true, refreshAfter: true }),
-	});
-	const rewardPreview = h('div', {
-		class: 'row-hint',
-		text: 'Live title: ' + (cfg.reward ?? 'Pet {name}').replaceAll('{name}', effName),
-	});
-
-	// Inline reward status box
-	let rewardStatusBox = null;
-	if (acct.signed_in && (acct.login || acct.kick_login)) {
-		const parts = [];
-		const needsMake = acct.reward === 'missing' || acct.kick_reward === 'missing';
-		if (acct.login) parts.push(`Twitch: ${rewardWords(acct.reward, acct.reward_msg)}`);
-		if (acct.kick_login) parts.push(`Kick: ${rewardWords(acct.kick_reward, acct.kick_reward_msg)}`);
-		const isOk = (!acct.login || acct.reward === 'there' || acct.reward === 'made') &&
-			(!acct.kick_login || acct.kick_reward === 'there' || acct.kick_reward === 'made');
-		rewardStatusBox = h('div', { class: 'info-box inline ' + (isOk ? 'ok' : needsMake ? 'warn' : '') },
-			h('span', { class: 'grow', text: parts.join('  ·  ') }),
-			needsMake ? h('button', {
-				type: 'button', class: 'small primary', text: 'Create it',
-				onclick: () => runAction({ action: 'make_reward', source: src.name }, { okToast: 'Creating the reward…' }),
-			}) : null,
-			h('button', {
-				type: 'button', class: 'small ghost', text: 'Check again',
-				title: 'Asks Twitch and Kick again whether the reward is there, say after you renamed or deleted it there.',
-				onclick: () => runAction({ action: 'check_reward', source: src.name }),
-			}),
-		);
-	}
 
 	const alertsCard = h('div', { class: 'card' + (cfg.reactions === false ? ' is-off' : '') },
 		h('div', { class: 'card-hd' },
@@ -2001,10 +2023,19 @@ function buildPetReactionsSection(src) {
 		h('div', { class: 'card-body' },
 			makeToggleRow('Follows, subs, bits & raids', null,
 				cfg.twitch_alerts !== false, (v) => patchSource(src.name, { twitch_alerts: v }, { immediate: true })),
-			makeRow('Channel-point reward title', null,
-				h('div', { style: { width: '100%' } }, rewardInput, rewardPreview),
-			),
-			rewardStatusBox,
+			rewardTitleRow(src, 'pet', 'Pet reward title', 'A viewer pets it: hearts, a purr and their name.'),
+			rewardStatusBox(src, 'pet'),
+			rewardTitleRow(src, 'toy', 'Ball reward title', 'A viewer throws it a ball. It plays with it between everything else it does, then knocks it away.'),
+			(() => {
+				const secs = Number(cfg.toy_secs ?? 60);
+				const stops = TOY_SECS.includes(secs) ? TOY_SECS : TOY_SECS.concat(secs).sort((a, b) => a - b);
+				return makeSliderRow('Plays with the ball for', null, {
+					value: Math.max(0, stops.indexOf(secs)), min: 0, max: stops.length - 1, step: 1,
+					format: (i) => gapText(stops[i]),
+					onChange: (i, imm) => patchSource(src.name, { toy_secs: stops[i] }, { immediate: imm }),
+				});
+			})(),
+			rewardStatusBox(src, 'toy'),
 		),
 	);
 
@@ -3800,23 +3831,9 @@ function buildAccountCard(src) {
 	}
 
 	if (acct.signed_in && src?.kind === 'pet') {
-		const needsMake = acct.reward === 'missing' || acct.kick_reward === 'missing';
-		const lines = [];
-		if (acct.login) lines.push(`Twitch reward “${acct.reward_title || src.meta?.reward_now || 'Pet'}”: ${rewardWords(acct.reward, acct.reward_msg)}`);
-		if (acct.kick_login) lines.push(`Kick: ${rewardWords(acct.kick_reward, acct.kick_reward_msg)}`);
-		if (lines.length) {
-			kids.push(h('div', { class: 'info-box inline', style: { marginTop: '12px' } },
-				h('span', { class: 'grow', text: lines.join('  ·  ') }),
-				needsMake ? h('button', {
-					type: 'button', class: 'small primary', text: 'Create reward',
-					onclick: () => runAction({ action: 'make_reward', source: src.name }, { okToast: 'Creating reward…' }),
-				}) : null,
-				h('button', {
-					type: 'button', class: 'small ghost', text: 'Check again',
-					title: 'Asks Twitch and Kick again whether the reward is there, say after you renamed or deleted it there.',
-					onclick: () => runAction({ action: 'check_reward', source: src.name }),
-				}),
-			));
+		for (const kind of Object.keys(REWARD_KINDS)) {
+			const box = rewardStatusBox(src, kind, true);
+			if (box) kids.push(box);
 		}
 	}
 

@@ -53,7 +53,7 @@ static std::string slot_key(const char *base, int slot)
 }
 
 // Every reaction a pet can be set not to do (each pet's "Reactions" list): the alert kinds,
-// channel points ("pet") and the chat reactions (MOOD_NAMES). Pet N does it unless "do_<id>N" is off.
+// channel points ("pet" and "toy") and the chat reactions (MOOD_NAMES). Pet N does it unless "do_<id>N" is off.
 static const struct {
 	const char *id, *label;
 } REACTS[] = {
@@ -62,7 +62,8 @@ static const struct {
 	{"gift", "Gifted subs"},
 	{"bits", "Bits and Kicks"},
 	{"raid", "Raids"},
-	{"pet", "Channel points"},
+	{"pet", "Channel points: pets"},
+	{"toy", "Channel points: ball"},
 	{"happy", "Chat: happy hop"},
 	{"love", "Chat: hearts"},
 	{"greet", "Chat: says hi"},
@@ -595,6 +596,8 @@ void PetSource::defaults(obs_data_t *s)
 	obs_data_set_default_bool(s, "reactions", true);
 	obs_data_set_default_bool(s, "twitch_alerts", true);
 	obs_data_set_default_string(s, "reward", "Pet {name}");
+	obs_data_set_default_string(s, "toy_reward", "Give {name} a ball");
+	obs_data_set_default_int(s, "toy_secs", 60);   // how long a pet plays with a ball it's given
 	obs_data_set_default_bool(s, "moods", true);
 	obs_data_set_default_int(s, "chat_sound_every", 20);   // s: when small and clear chat reactions are heard again (0: always; mood-pace.hpp)
 	obs_data_set_default_bool(s, "allow_delete", true);
@@ -750,6 +753,8 @@ void Pet::update(obs_data_t *s)
 	if (name.empty())
 		name = pack ? pack->name : "Pet";
 	reward = lower(trim(fill_name(str(s, "reward"), name)));
+	toy_reward = lower(trim(fill_name(str(s, "toy_reward"), name)));
+	toy_secs = (double)std::clamp<long long>(obs_data_get_int(s, "toy_secs"), 10, 600);
 	label_after = fill_name(str(s, "label_after"), name);
 	label_color = (uint32_t)obs_data_get_int(s, "label_color");
 	{
@@ -1140,6 +1145,23 @@ std::vector<Pet *> PetSource::reactors(const std::string &kind)
 	return p ? std::vector<Pet *>{p} : std::vector<Pet *>{};
 }
 
+// A viewer gave a ball (the "toy" reward). There's one ball: a pet that's still playing with one
+// gets it again (more time), else the one whose turn it is.
+void PetSource::give_toy(const std::string &user, const std::string &color)
+{
+	Pet *to = nullptr;
+	for (Pet *p : stage())
+		if (p->can("toy") && (p->has_ball || p->has_toy))
+			to = p;
+	if (!to)
+		to = pick("toy");
+	if (!to)
+		return;
+	to->has_toy = true;
+	to->next_toy_user = user;
+	to->next_toy_color = color;
+}
+
 // The hub asks the chat model on behalf of one pet (its name, character and what it's doing): the
 // one that acts the answer out. Picked when the previous answer is handed out.
 void PetSource::profile_changed()
@@ -1172,12 +1194,17 @@ void PetSource::hub_event(const HubEvent &e)
 		break;
 	case HubEvent::T::Redeem:
 		post([e](PetSource &o) {
-			if (!o.lead_->reactions || o.lead_->reward.empty() || lower(trim(e.title)) != o.lead_->reward)
+			if (!o.lead_->reactions)
 				return;
-			for (Pet *p : o.reactors("pet")) {
-				p->has_pet = true;
-				p->next_pet_user = e.user;
-				p->next_pet_color = soften(e.color);
+			std::string t = lower(trim(e.title));
+			if (!o.lead_->reward.empty() && t == o.lead_->reward) {
+				for (Pet *p : o.reactors("pet")) {
+					p->has_pet = true;
+					p->next_pet_user = e.user;
+					p->next_pet_color = soften(e.color);
+				}
+			} else if (!o.lead_->toy_reward.empty() && t == o.lead_->toy_reward) {
+				o.give_toy(e.user, soften(e.color));
 			}
 		});
 		break;
@@ -1313,7 +1340,8 @@ bool PetSource::send_out(Pet *only)
 {
 	Pet *out = nullptr;
 	for (Pet *p : stage())
-		if ((!only || p == only) && !p->busy && !p->has_yank && !p->has_alert && !p->has_mood && !p->has_pet &&
+		if ((!only || p == only) && !p->busy && !p->has_yank && !p->has_alert && !p->has_mood && !p->has_pet && !p->has_toy &&
+		    !(p->has_ball && !p->ball.going) &&
 		    p->mode != Mode::Air && (!out || p->stage_at < out->stage_at))
 			out = p;
 	if (!out)
@@ -1635,6 +1663,9 @@ void PetSource::test(const std::string &what, const std::string &pack_id)
 		} else if (what.rfind("mood:", 0) == 0) {
 			if (Pet *p = o.pick(what == "mood:automod" ? "yank" : what.substr(5)))
 				to.push_back(p);
+		} else if (what == "toy") {   // one ball, to the pet that has one already or whose turn it is
+			o.give_toy("inkwell", "#a6c1db");
+			return;
 		} else if (what != "pet") {   // an alert: the way a real one comes (a raid brings its visitors)
 			auto c = what.find(':');
 			Alert a;
@@ -1656,6 +1687,10 @@ void PetSource::test(const std::string &what, const std::string &pack_id)
 				p.has_pet = true;
 				p.next_pet_user = "inkwell";
 				p.next_pet_color = "#a6c1db";
+			} else if (what == "toy") {
+				p.has_toy = true;
+				p.next_toy_user = "inkwell";
+				p.next_toy_color = "#a6c1db";
 			} else {
 				auto c = what.find(':');
 				p.has_alert = true;
@@ -1713,9 +1748,9 @@ std::string pet_name_now(PetSource *pet, obs_data_t *s)
 	return nm;
 }
 
-std::string pet_reward_now(PetSource *pet, obs_data_t *s)
+std::string pet_reward_now(PetSource *pet, obs_data_t *s, const std::string &kind)
 {
-	return trim(fill_name(str(s, "reward"), pet_name_now(pet, s)));
+	return trim(fill_name(str(s, kind == "toy" ? "toy_reward" : "reward"), pet_name_now(pet, s)));
 }
 
 static std::string pack_label(const std::string &id)

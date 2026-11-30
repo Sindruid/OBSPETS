@@ -80,6 +80,7 @@ const FOLEY = [
 	{ k: 'fling', name: 'Fling', what: 'A chat message it yanked, flying off' },
 	{ k: 'pop', name: 'Pop', what: '…and bursting' },
 	{ k: 'party', name: 'Party', what: 'A raid’s confetti' },
+	{ k: 'bounce', name: 'Bounce', what: 'A viewer’s ball bouncing and being batted' },
 ];
 const ROLES = [...VOICE, ...FOLEY];
 const isVoice = (r) => VOICE.some((v) => v.k === r);

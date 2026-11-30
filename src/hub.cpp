@@ -198,11 +198,15 @@ HubStatus Hub::status()
 	s.automod_failed = am_failed_;
 	s.automod_missed = am_missed_;
 	s.automod_log.assign(automod_log_.rbegin(), automod_log_.rend());
-	s.reward_title = reward_title_;
-	s.reward = rewards_["twitch"].r;
-	s.reward_msg = rewards_["twitch"].msg;
-	s.kick_reward = rewards_["kick"].r;
-	s.kick_reward_msg = rewards_["kick"].msg;
+	for (auto &[kind, sl] : rewards_) {
+		RewardStatus &r = s.rewards[kind];
+		r.title = sl.title;
+		auto tw = sl.on.find("twitch"), kk = sl.on.find("kick");
+		if (tw != sl.on.end())
+			r.twitch = tw->second.r, r.twitch_msg = tw->second.msg;
+		if (kk != sl.on.end())
+			r.kick = kk->second.r, r.kick_msg = kk->second.msg;
+	}
 	s.twitch_missing = acct_.twitch.on() ? twitch_missing_ : "";
 	s.kick_missing = acct_.kick.on() ? kick_missing_ : "";
 	s.kick_key = kick_key_;
@@ -417,7 +421,6 @@ void Hub::sign_out()
 			link_code_.clear();
 			message_ = "Signed out. The pet still walks about, but won't react to your channel until you sign in again.";
 			rewards_.clear();
-			reward_title_.clear();
 		}
 		if (!tok.empty())
 			http("POST", backend() + "/streamtools/api/device/signout", {"Authorization: Bearer " + tok});
@@ -460,7 +463,6 @@ void Hub::signed_out(const std::string &why)
 		acct_ = Account();
 		message_ = why;
 		rewards_.clear();
-		reward_title_.clear();
 		credit_micro_ = -1;   // (another account's, next time)
 		// (what Auto mod deleted was this channel's: the next account starts afresh)
 		automod_log_.clear();
@@ -481,7 +483,8 @@ void Hub::drop(const std::string &pf, const std::string &why)
 	{
 		std::lock_guard<std::mutex> g(m_);
 		plat(pf) = Platform();
-		rewards_.erase(pf);
+		for (auto &kv : rewards_)
+			kv.second.on.erase(pf);
 		message_ = why;
 	}
 	(pf == "kick" ? kick_gen_ : twitch_gen_)++;
@@ -555,8 +558,10 @@ void Hub::poll_link()
 			P.expires_at = wall() + (double)obs_data_get_int(o.get(), "expires_in");
 			message_.clear();
 			cfg_at_ = -1e9;   // fetch the page's settings now
-			rewards_.erase(got);   // look for the reward on this channel
-			reward_checked_ = -1e9;
+			for (auto &kv : rewards_) {   // look for the rewards on this channel
+				kv.second.on.erase(got);
+				kv.second.checked = -1e9;
+			}
 			(got == "kick" ? kick_fails_ : twitch_fails_) = 0;
 			(got == "kick" ? kick_missing_ : twitch_missing_).clear();
 			scopes_due_ = true;
@@ -984,15 +989,16 @@ void Hub::mark_gone(const std::string &id, const std::string &user)
 		yanked_.erase(mid);
 }
 
-// ------------------------------------------------------------------ the channel-point reward
+// ------------------------------------------------------------------ the channel-point rewards
 
-void Hub::set_reward(const std::string &pf, const std::string &title, Reward r, const std::string &msg)
+void Hub::set_reward(const std::string &kind, const std::string &pf, const std::string &title, Reward r, const std::string &msg)
 {
 	{
 		std::lock_guard<std::mutex> g(m_);
-		if (title != reward_title_)
+		RewardSlot &sl = rewards_[kind];
+		if (title != sl.title)
 			return;   // (the title changed meanwhile)
-		rewards_[pf] = {r, msg};
+		sl.on[pf] = {r, msg};
 	}
 	notify();
 }
@@ -1109,51 +1115,52 @@ void Hub::set_reacting(bool on, int gap_s, int daily_cap)
 	});
 }
 
-void Hub::check_reward(const std::string &title, bool again)
+void Hub::check_reward(const std::string &kind, const std::string &title, bool again)
 {
 	std::vector<std::string> pfs = platforms_on();
 	{
 		std::lock_guard<std::mutex> g(m_);
 		if (pfs.empty() || title.empty())
 			return;
-		bool known = title == reward_title_ &&
-			     std::all_of(pfs.begin(), pfs.end(), [&](const std::string &pf) { return rewards_[pf].r != Reward::Unknown; });
+		RewardSlot &sl = rewards_[kind];
+		bool known = title == sl.title &&
+			     std::all_of(pfs.begin(), pfs.end(), [&](const std::string &pf) { return sl.on[pf].r != Reward::Unknown; });
 		// asked again (the Check button: say it was deleted or renamed on Twitch): a fresh look,
 		// at most every few seconds
-		if (again && title == reward_title_ && now_s() - reward_checked_ < 3)
+		if (again && title == sl.title && now_s() - sl.checked < 3)
 			return;
-		if (!again && (known || (title == reward_title_ && now_s() - reward_checked_ < 60)))
+		if (!again && (known || (title == sl.title && now_s() - sl.checked < 60)))
 			return;
-		reward_checked_ = now_s();
-		if (title != reward_title_)
-			rewards_.clear();
-		reward_title_ = title;
+		sl.checked = now_s();
+		if (title != sl.title)
+			sl.on.clear();
+		sl.title = title;
 		for (auto &pf : pfs)
-			if (again || rewards_[pf].r == Reward::Unknown)
-				rewards_[pf] = {Reward::Checking, ""};
+			if (again || sl.on[pf].r == Reward::Unknown)
+				sl.on[pf] = {Reward::Checking, ""};
 	}
-	post_task([this, title, pfs] {
+	post_task([this, kind, title, pfs] {
 		for (auto &pf : pfs) {
 			bool look;
 			{
 				std::lock_guard<std::mutex> g(m_);
-				look = rewards_[pf].r == Reward::Checking;
+				look = rewards_[kind].on[pf].r == Reward::Checking;
 			}
 			if (look)
-				set_reward(pf, title, look_reward(pf, title));
+				set_reward(kind, pf, title, look_reward(pf, title));
 		}
 	});
 }
 
-void Hub::make_reward(const std::string &pf, const std::string &title)
+void Hub::make_reward(const std::string &kind, const std::string &pf, const std::string &title)
 {
 	Reward now = look_reward(pf, title);
 	if (now == Reward::There || now == Reward::NotAllowed) {
-		set_reward(pf, title, now);
+		set_reward(kind, pf, title, now);
 		return;
 	}
 	if (now != Reward::Missing) {
-		set_reward(pf, title, Reward::Failed, "Couldn't reach " + pname(pf) + ". Try again in a moment.");
+		set_reward(kind, pf, title, Reward::Failed, "Couldn't reach " + pname(pf) + ". Try again in a moment.");
 		return;
 	}
 	std::string uid, out;
@@ -1162,61 +1169,64 @@ void Hub::make_reward(const std::string &pf, const std::string &title)
 		uid = plat(pf).user_id;
 	}
 	if (pf != "kick" && !safe_id(uid)) {
-		set_reward(pf, title, Reward::Failed, "Sign in again, then try again.");
+		set_reward(kind, pf, title, Reward::Failed, "Sign in again, then try again.");
 		return;
 	}
 	Data b = data_new();
 	obs_data_set_string(b.get(), "title", title.c_str());
-	obs_data_set_int(b.get(), "cost", 100);
+	// a ball is a bigger treat than a pet, and the pet plays with it for a while
+	bool toy = kind == "toy";
+	obs_data_set_int(b.get(), "cost", toy ? 500 : 100);
 	obs_data_set_bool(b.get(), "should_redemptions_skip_request_queue", true);
-	obs_data_set_string(b.get(), "background_color", "#C42A1F");
+	obs_data_set_string(b.get(), "background_color", toy ? "#2E7FD0" : "#C42A1F");
 	long c;
 	if (pf == "kick") {
 		obs_data_set_bool(b.get(), "is_enabled", true);
 		c = kick_api("POST", "/channels/rewards", obs_data_get_json(b.get()), &out);
 	} else {
 		obs_data_set_bool(b.get(), "is_global_cooldown_enabled", true);
-		obs_data_set_int(b.get(), "global_cooldown_seconds", 10);
+		obs_data_set_int(b.get(), "global_cooldown_seconds", toy ? 60 : 10);
 		c = helix("POST", "/channel_points/custom_rewards?broadcaster_id=" + uid, obs_data_get_json(b.get()), &out);
 	}
 	if (c == 200 || c == 201) {
 		info("made the %s channel-point reward \"%s\"", pname(pf).c_str(), title.c_str());
-		set_reward(pf, title, Reward::Made);
+		set_reward(kind, pf, title, Reward::Made);
 	} else if (c == 400 && (out.find("DUPLICATE") != std::string::npos || out.find("already") != std::string::npos)) {
-		set_reward(pf, title, Reward::There);
+		set_reward(kind, pf, title, Reward::There);
 	} else if (c == 403) {
-		set_reward(pf, title, Reward::NotAllowed);
+		set_reward(kind, pf, title, Reward::NotAllowed);
 	} else {
 		warn("making the %s channel-point reward: HTTP %ld %.200s", pname(pf).c_str(), c, out.c_str());
 		std::string why = c == 400 && out.find("title") != std::string::npos
 					  ? pname(pf) + " didn't accept that title. Try a shorter one (45 letters at most), or another word."
 					  : pname(pf) + " said no. Try again in a moment.";
-		set_reward(pf, title, Reward::Failed, why);
+		set_reward(kind, pf, title, Reward::Failed, why);
 	}
 }
 
-void Hub::ensure_reward(const std::string &title)
+void Hub::ensure_reward(const std::string &kind, const std::string &title)
 {
 	std::vector<std::string> pfs = platforms_on();
 	{
 		std::lock_guard<std::mutex> g(m_);
-		if (title != reward_title_)
-			rewards_.clear();
-		reward_title_ = title;
+		RewardSlot &sl = rewards_[kind];
+		if (title != sl.title)
+			sl.on.clear();
+		sl.title = title;
 		for (auto &pf : pfs)
-			if (rewards_[pf].r != Reward::There && rewards_[pf].r != Reward::Made)
-				rewards_[pf] = {Reward::Checking, ""};
+			if (sl.on[pf].r != Reward::There && sl.on[pf].r != Reward::Made)
+				sl.on[pf] = {Reward::Checking, ""};
 	}
 	notify();
-	post_task([this, title, pfs] {
+	post_task([this, kind, title, pfs] {
 		for (auto &pf : pfs) {
 			bool make;
 			{
 				std::lock_guard<std::mutex> g(m_);
-				make = rewards_[pf].r == Reward::Checking;
+				make = rewards_[kind].on[pf].r == Reward::Checking;
 			}
 			if (make)
-				make_reward(pf, title);
+				make_reward(kind, pf, title);
 		}
 	});
 }

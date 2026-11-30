@@ -415,6 +415,73 @@ static void draw_yank(Pet &d)
 	}
 }
 
+// The ball (the "toy" reward): a round of pixel art in the pet's own pixels, red, lit from the top
+// left, outlined, with a band across it that turns as it rolls. Each row is drawn as runs of one color.
+static void draw_ball(Pet &d)
+{
+	if (!d.has_ball)
+		return;
+	const Ball &b = d.ball;
+	double alpha = std::clamp(b.fade, 0.0, 1.0);
+	if (alpha <= 0.01)
+		return;
+	double u = std::max(1.0, std::floor(d.px + 0.5));           // screen px per ball pixel
+	int D = std::max(5, (int)std::floor(2 * ball_r(d) / d.px + 0.5));   // pixels across
+	double R = D / 2.0;
+
+	// its shadow on the floor, fainter the higher it is
+	double up = std::max(0.0, d.floorY - b.y);
+	double sa = 0.32 * std::max(0.0, 1 - up / (60 * d.S)) * alpha;
+	if (sa > 0.02)
+		rect(d, b.x - D * u * 0.4, d.floorY - u * 0.6, D * u * 0.8, u * 0.6, 0, 0, 0, (float)sa);
+
+	struct C {
+		float r, g, b;
+	};
+	static const C OUTLINE{0.16f, 0.07f, 0.10f}, BASE{0.89f, 0.27f, 0.24f}, SHADE{0.68f, 0.16f, 0.18f},
+		BAND{0.98f, 0.84f, 0.34f}, BAND_SHADE{0.84f, 0.62f, 0.22f}, SHINE{1.0f, 0.74f, 0.64f};
+	double ca = std::cos(b.a), sn = std::sin(b.a);
+	auto color_at = [&](int i, int j, bool &in) -> C {
+		double dx = i + 0.5 - R, dy = j + 0.5 - R;
+		in = dx * dx + dy * dy <= R * R;
+		if (!in)
+			return OUTLINE;
+		auto inside = [&](int ii, int jj) {
+			double ex = ii + 0.5 - R, ey = jj + 0.5 - R;
+			return ex * ex + ey * ey <= R * R;
+		};
+		if (!inside(i - 1, j) || !inside(i + 1, j) || !inside(i, j - 1) || !inside(i, j + 1))
+			return OUTLINE;
+		double hx = dx + R * 0.38, hy = dy + R * 0.38;
+		if (hx * hx + hy * hy < R * R * 0.05)
+			return SHINE;
+		bool shade = dx + dy > R * 0.5;
+		bool band = std::abs(dx * sn - dy * ca) <= std::max(0.75, R * 0.2);   // a band through the middle, turned by the roll
+		return band ? (shade ? BAND_SHADE : BAND) : (shade ? SHADE : BASE);
+	};
+	double x0 = std::floor(b.x - D * u / 2 + 0.5), y0 = std::floor(b.y - D * u + 0.5);
+	for (int j = 0; j < D; j++) {
+		int i = 0;
+		while (i < D) {
+			bool in;
+			C c = color_at(i, j, in);
+			if (!in) {
+				i++;
+				continue;
+			}
+			int k = i + 1;
+			for (; k < D; k++) {
+				bool in2;
+				C c2 = color_at(k, j, in2);
+				if (!in2 || c2.r != c.r || c2.g != c.g || c2.b != c.b)
+					break;
+			}
+			rect(d, x0 + i * u, y0 + j * u, (k - i) * u, u, c.r, c.g, c.b, (float)alpha);
+			i = k;
+		}
+	}
+}
+
 static void draw_label(Pet &d)
 {
 	if (!d.label_on)
@@ -558,8 +625,9 @@ void Pet::render()
 		rect(*this, x - sh * 2 / 3, gy, sh * 4 / 3, S * 0.5, 0, 0, 0, (float)(a * 0.6));
 	}
 
-	// a chat message it yanked out, under the pet so it can pounce on it
+	// a chat message it yanked out, and its ball: under the pet so it can pounce on them
 	draw_yank(*this);
+	draw_ball(*this);
 
 	// the pet: a held pose, or the animation's frame
 	Cell cell;

@@ -142,7 +142,7 @@ const char *chat_kind_str(ChatKind k)
 
 bool good_test(const std::string &t)
 {
-	static const std::regex re("^(follow|sub|pet|gift:[0-9]{1,3}|bits:[0-9]{1,6}|raid:[0-9]{1,5}|mood:[a-z_]{1,20})$");
+	static const std::regex re("^(follow|sub|pet|toy|gift:[0-9]{1,3}|bits:[0-9]{1,6}|raid:[0-9]{1,5}|mood:[a-z_]{1,20})$");
 	return std::regex_match(t, re);
 }
 
@@ -318,11 +318,18 @@ std::string account_json(const HubStatus &st)
 	o += ",\"kick_missing\":" + jstr(st.kick_missing);
 	o += ",\"moods_server_on\":" + std::string(st.moods_server_on ? "true" : "false");
 	o += ",\"mood_note\":" + jstr(st.mood_note);
-	o += ",\"reward_title\":" + jstr(st.reward_title);
-	o += ",\"reward\":" + jstr(reward_str(st.reward));
-	o += ",\"reward_msg\":" + jstr(st.reward_msg);
-	o += ",\"kick_reward\":" + jstr(reward_str(st.kick_reward));
-	o += ",\"kick_reward_msg\":" + jstr(st.kick_reward_msg);
+	// the channel-point rewards by kind ("pet", "toy"): each one's title and state on each platform
+	o += ",\"rewards\":{";
+	bool first = true;
+	for (const char *kind : REWARD_KINDS) {
+		auto it = st.rewards.find(kind);
+		RewardStatus r = it != st.rewards.end() ? it->second : RewardStatus();
+		o += (first ? "" : ",") + jstr(kind) + ":{\"title\":" + jstr(r.title) + ",\"twitch\":" + jstr(reward_str(r.twitch)) +
+		     ",\"twitch_msg\":" + jstr(r.twitch_msg) + ",\"kick\":" + jstr(reward_str(r.kick)) +
+		     ",\"kick_msg\":" + jstr(r.kick_msg) + "}";
+		first = false;
+	}
+	o += "}";
 	o += std::string(",\"automod_on\":") + (st.automod_on ? "true" : "false");
 	o += ",\"automod\":[";
 	for (size_t i = 0; i < st.automod.size(); i++)
@@ -348,7 +355,7 @@ HttpResp handle_state(const HttpReq &r)
 
 	std::string sources_json = "[";
 	std::string pics_json = "[";
-	std::string first_reward;
+	std::map<std::string, std::string> first_reward;   // by kind: the first pet's titles (the ones looked for)
 
 	bool ok = run_on_ui([&] {
 		struct Pic {
@@ -365,7 +372,7 @@ HttpResp handle_state(const HttpReq &r)
 		struct Ctx {
 			std::vector<Pic> *pics;
 			std::vector<SrcInfo> *srcs;
-			std::string *first_reward;
+			std::map<std::string, std::string> *first_reward;
 		} ctx{&pics, &srcs, &first_reward};
 
 		obs_enum_sources(
@@ -401,8 +408,10 @@ HttpResp handle_state(const HttpReq &r)
 					ChatKind ck = pet_chat_kind(pet, cfg.get(), chat_name);
 					std::string eff_name = pet_name_now(pet, cfg.get());
 					std::string rew = pet_reward_now(pet, cfg.get());
-					if (c->first_reward->empty() && !rew.empty())
-						*c->first_reward = rew;
+					std::string toy_rew = pet_reward_now(pet, cfg.get(), "toy");
+					for (auto &[kind, title] : {std::pair<const char *, std::string>{"pet", rew}, {"toy", toy_rew}})
+						if (!c->first_reward->count(kind) && !title.empty())
+							(*c->first_reward)[kind] = title;
 
 					auto avoids = read_avoid_items(cfg.get());
 					std::string avoid_arr = "[";
@@ -425,6 +434,7 @@ HttpResp handle_state(const HttpReq &r)
 					meta += ",\"chat_name\":" + jstr(chat_name);
 					meta += ",\"effective_name\":" + jstr(eff_name);
 					meta += ",\"reward_now\":" + jstr(rew);
+					meta += ",\"toy_reward_now\":" + jstr(toy_rew);
 					meta += ",\"avoid_items\":" + avoid_arr;
 					meta += "}";
 					c->srcs->push_back({"pet", name, sj ? sj : "{}", meta, obs_source_active(s)});
@@ -468,8 +478,9 @@ HttpResp handle_state(const HttpReq &r)
 	if (!ok)
 		return fail(503, "OBS is busy or closing");
 
-	if (do_check && st.signed_in && !st.linking && !first_reward.empty())
-		Hub::get().check_reward(first_reward);
+	if (do_check && st.signed_in && !st.linking)
+		for (auto &[kind, title] : first_reward)
+			Hub::get().check_reward(kind, title);
 
 	auto packs = list_packs();
 	std::string packs_json = "[";
@@ -519,7 +530,7 @@ HttpResp handle_update(const HttpReq &r)
 	if (!patch)
 		return fail(400, "invalid json");
 
-	std::string err, renamed, check_rew;
+	std::string err, renamed, check_rew, check_toy_rew;
 	bool ok = run_on_ui([&] {
 		SourceRef src(obs_get_source_by_name(name.c_str()));
 		if (!src) {
@@ -578,12 +589,16 @@ HttpResp handle_update(const HttpReq &r)
 				}
 			}
 
-			bool check = obs_data_has_user_value(patch.get(), "reward") || obs_data_has_user_value(patch.get(), "name") ||
-				     !renamed.empty();
+			bool named = obs_data_has_user_value(patch.get(), "name") || !renamed.empty();
+			bool check = named || obs_data_has_user_value(patch.get(), "reward");
+			bool check_toy = named || obs_data_has_user_value(patch.get(), "toy_reward");
 			obs_source_update(src.get(), patch.get());
-			if (check) {
+			if (check || check_toy) {
 				Data cur(obs_source_get_settings(src.get()));
-				check_rew = pet_reward_now(pet, cur.get());
+				if (check)
+					check_rew = pet_reward_now(pet, cur.get());
+				if (check_toy)
+					check_toy_rew = pet_reward_now(pet, cur.get(), "toy");
 			}
 		} else {
 			obs_source_update(src.get(), patch.get());
@@ -595,7 +610,9 @@ HttpResp handle_update(const HttpReq &r)
 	if (!err.empty())
 		return fail(404, err);
 	if (!check_rew.empty())
-		Hub::get().check_reward(check_rew);
+		Hub::get().check_reward("pet", check_rew);
+	if (!check_toy_rew.empty())
+		Hub::get().check_reward("toy", check_toy_rew);
 
 	std::string o = "{\"ok\":true";
 	if (!renamed.empty())
@@ -749,6 +766,8 @@ HttpResp handle_action(const HttpReq &r)
 		return json_resp("{\"ok\":true}");
 	}
 	if (act == "check_reward" || act == "make_reward") {
+		// {source, kind}: kind is "pet" (the default) or "toy"
+		std::string kind = str(d.get(), "kind") == "toy" ? "toy" : "pet";
 		std::string rew, err;
 		if (!run_on_ui([&] {
 			    SourceRef src(obs_get_source_by_name(source.c_str()));
@@ -758,15 +777,15 @@ HttpResp handle_action(const HttpReq &r)
 				    return;
 			    }
 			    Data cfg(obs_source_get_settings(src.get()));
-			    rew = pet_reward_now(pet, cfg.get());
+			    rew = pet_reward_now(pet, cfg.get(), kind);
 		    }))
 			return fail(503, "OBS is busy or closing");
 		if (!err.empty())
 			return fail(404, err);
 		if (act == "make_reward")
-			Hub::get().ensure_reward(rew);
+			Hub::get().ensure_reward(kind, rew);
 		else
-			Hub::get().check_reward(rew, true);
+			Hub::get().check_reward(kind, rew, true);
 		return json_resp("{\"ok\":true}");
 	}
 	if (act == "fit_to_screen") {

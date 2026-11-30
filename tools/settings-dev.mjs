@@ -192,11 +192,10 @@ const state = {
 			unknown: { credit_micro: -1, credit_state: '', reactions_left: 0 },
 		})[process.env.CREDIT || 'ok'],
 		credit_page: 'https://sindruid.com/streamtools/obspets#credit',
-		reward_title: 'Pet Ginger',
-		reward: 'there',
-		reward_msg: 'Reward active on Twitch',
-		kick_reward: 'unknown',
-		kick_reward_msg: '',
+		rewards: {
+			pet: { title: 'Pet Ginger', twitch: 'there', twitch_msg: '', kick: 'unknown', kick_msg: '' },
+			toy: { title: 'Give Ginger a ball', twitch: 'missing', twitch_msg: '', kick: 'unknown', kick_msg: '' },
+		},
 	},
 	sources: [
 		{
@@ -226,6 +225,8 @@ const state = {
 				reactions: true,
 				twitch_alerts: true,
 				reward: 'Pet {name}',
+				toy_reward: 'Give {name} a ball',
+				toy_secs: 60,
 				moods: true,
 				chatty: 'sometimes',
 				automod_only: false,
@@ -255,6 +256,7 @@ const state = {
 				chat_name: 'OBSPETS Chat',
 				effective_name: PACKS[0]?.name || 'Ginger',
 				reward_now: `Pet ${PACKS[0]?.name || 'Ginger'}`,
+				toy_reward_now: `Give ${PACKS[0]?.name || 'Ginger'} a ball`,
 				avoid_items: ['Webcam'],
 			},
 		},

@@ -115,7 +115,7 @@ function parseLua(src) {
 const ANIMS = ['idle', 'look', 'clean', 'clean2', 'walk', 'run', 'sleep', 'paw', 'stretch', 'call', 'beg', 'scared', 'angry'];
 const FB = { look: 'idle', clean: 'idle', clean2: 'clean', walk: 'idle', run: 'walk', sleep: 'idle', paw: 'idle', scared: 'look' };
 const POSES = ['crouch', 'rise', 'fall', 'land'];
-const ROLES = ['pet', 'notice', 'cheer', 'question', 'plead', 'angry', 'swipe', 'land', 'pounce', 'fling', 'pop', 'party'];
+const ROLES = ['pet', 'notice', 'cheer', 'question', 'plead', 'angry', 'swipe', 'land', 'pounce', 'fling', 'pop', 'party', 'bounce'];
 const COLORS = { heart: '#c42a1f', glint: '#ece4de', bang: '#f8c934', anger: '#db3329', mark: '#ece4de', note: '#f8c934', note2: '#ece4de', spark: '#ece4de', z: '#ece4de' };
 
 function loadPack(dir) {
