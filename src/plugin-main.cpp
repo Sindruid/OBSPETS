@@ -1,5 +1,5 @@
 /*
-OBSPETS: a pet for OBS Studio that reacts to Twitch and Kick.
+OBSPETS: a pet for OBS Studio that reacts to Twitch, Kick and YouTube.
 Copyright (C) 2026 Sindruid
 
 This program is free software; you can redistribute it and/or modify it under the terms of the GNU
@@ -14,6 +14,7 @@ You should have received a copy of the GNU General Public License along with thi
 not, see <https://www.gnu.org/licenses/>
 */
 
+#include "dialog-tweaks.hpp"
 #include "chat-server.hpp"
 #include "chat-source.hpp"
 #include "credit-notice.hpp"
@@ -36,7 +37,7 @@ using namespace obspet;
 
 MODULE_EXPORT const char *obs_module_description(void)
 {
-	return "OBSPETS: a pet that lives in your scene and reacts to your Twitch and Kick chat and alerts.";
+	return "OBSPETS: a pet that lives in your scene and reacts to your Twitch, Kick and YouTube chat and alerts.";
 }
 
 // The plugin never adds sources by itself; the streamer adds them from Sources or the Tools menu.
@@ -90,6 +91,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 		settings_obs_phase(ObsPhase::Up);
 		updater_loaded();
 		credit_notice_start();
+		watch_properties_dialogs();   // (no Defaults button on OBSPETS sources' properties)
 		break;
 	// (the settings page says what OBS is doing while its sources are gone or not loaded yet)
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
@@ -123,6 +125,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 				       ev == OBS_FRONTEND_EVENT_REPLAY_BUFFER_STARTING);
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		unwatch_properties_dialogs();   // (on the UI thread, while Qt is still there)
 		settings_obs_phase(ObsPhase::Closing);
 		credit_notice_stop();
 		updater_stop();

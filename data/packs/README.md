@@ -117,7 +117,7 @@ Each animation is written in one of three ways:
 - `{ 4, 8, 10 }`: the same thing, shorter.
 - `{ cells = { {0, 4}, {1, 4}, {3, 2} }, fps = 10 }`: any cells, as `{column, row}`.
 
-**Poses** show during jumps. Each is one frame, `{ row = .., col = .. }`, or a short animation like those above (`{ row = 9, col = 0, frames = 3, fps = 10 }`, or `cells`). An animated pose plays once and holds its last frame; add `loop = true` to play it round and round. In a jump, crouch and land hold long enough to play through (up to 0.5 s and 0.6 s).
+**Poses** show during jumps, and one is the spin reward's 3D model. Each is one frame, `{ row = .., col = .. }`, or a short animation like those above (`{ row = 9, col = 0, frames = 3, fps = 10 }`, or `cells`). An animated pose plays once and holds its last frame; add `loop = true` to play it round and round. In a jump, crouch and land hold long enough to play through (up to 0.5 s and 0.6 s).
 
 | Pose | When it shows |
 |---|---|
@@ -125,8 +125,9 @@ Each animation is written in one of three ways:
 | `rise` | Going up |
 | `fall` | Coming down |
 | `land` | Touching down |
+| `spin` | Not a jump: the frame the spin reward turns into 3D (its first frame, if it has several). The pet spins around its middle, so a frame where it stands side on works best |
 
-Any pose you leave out falls back to another (land → crouch, fall → rise → crouch, crouch → the first idle frame).
+Any pose you leave out falls back to another (land → crouch, fall → rise → crouch, crouch and spin → the first idle frame).
 
 ### Body
 
@@ -189,9 +190,11 @@ Files are looked for in `sound_dir`, which is relative to the pack's folder. If 
 | `land` | foley | Landing a jump |
 | `pounce` | foley | A heavier landing |
 | `fling` | foley | A yanked chat message flying off |
-| `pop` | foley | ... and bursting |
+| `pop` | foley | ... and bursting. Also a hat going on, coming off or being swapped |
 | `party` | foley | A raid's confetti: a popper going off |
 | `bounce` | foley | A viewer's ball (the ball reward) bouncing, and being batted |
+| `scan` | foley | The spin reward: a scan line turns the pet into a 3D model of itself (0.7 s) |
+| `spin` | foley | The spin reward's chant, while the 3D pet spins. One file is one cycle of 10.24 s, played again for each cycle. The spin follows the default "OIIA" chant's rhythm (four bursts, fast on each "i", lazy on "o" and "a", freezing as its flat self after the first and second), whatever the file is |
 
 - **Format:** use `.wav` files, ideally stereo 48 kHz. 16-bit, 24-bit and 32-bit float all work, at any sample rate. The OBSPETS plugin plays only `.wav`; the Pet's properties list any other file as a problem.
 - **Loudness:** about −38 LUFS for voice and −41 LUFS for foley sits nicely under a stream. The OBSPETS source plays its sounds itself, so its fader in OBS's Audio Mixer sets the overall volume. By default you and your stream both hear every sound, like an alert sound; the settings page can change that for each reaction.

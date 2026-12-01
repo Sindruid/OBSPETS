@@ -10,12 +10,14 @@
 
 #include "audio.hpp"
 #include "hub.hpp"
+#include "model3d.hpp"
 #include "pack.hpp"
 #include "util.hpp"
 
 #include <graphics/graphics.h>
 
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -50,6 +52,7 @@ struct Part {
 	std::string c;              // color role
 	bool big = false, throb = false, side = false;
 	Rgb rgb;                    // Confetti: its own color (it flies and tumbles: x, y, vx, vy move; ph is its spin)
+	double u = 0;               // Confetti: its size and how fast it moves, in screen px (sized to the screen, not the pet)
 };
 
 struct YankMsg {
@@ -76,6 +79,38 @@ struct Ball {
 	double fade = 1;          // 1: there; going: fades to 0, then it's gone
 	bool going = false;       // played with long enough: on its way out
 	double bounce_t = 0;      // when it last made a sound bouncing (not a rattle of them)
+};
+
+// A channel-point stunt (the "spin" reward): waits until the pet is on its feet and any alert it's
+// acting out is done, then cuts in on whatever else it does.
+inline const char *const STUNTS[] = {"spin"};
+inline bool is_stunt(const std::string &k) { return k == "spin"; }
+struct StuntReq {
+	std::string kind, user, color;
+};
+// A stunt under way (pet.cpp, "stunts"). Alerts and chat reactions wait for it; it ends with the pet
+// on its feet on the floor (or where it stood).
+struct Stunt {
+	std::string kind;          // "": none
+	int phase = 0;             // where it is in its kind's steps
+	double t = 0;              // seconds since it started
+	double pt = 0;             // ... since this phase started
+	// the 3D estimate (model3d.hpp): drawn instead of the sprite while `solid`
+	bool solid = false;
+	double angle = 0, spin_v = 0;   // its turn (radians) and how fast it turns (radians/s)
+	double scan = -1;               // the scan line, as a fraction of the frame from its top (-1: none)
+	// the spin
+	double spin_end = 0;            // when the chant ends (another redeem pushes it on)
+	bool flat = false;              // frozen in a long pause: drawn as its flat sprite, legs and all, though `solid`
+	double thaw = 0;                // when it last came out of that (pt), to sink onto its belly again
+	int cycle = 0;                  // the chant cycles started so far
+	double disco = 0;               // the disco light over it while it spins in 3D (0: off, 1: full)
+	int syl = -1, beat = 0;         // the chant's syllable it's on, and how many it has sung (the light's color)
+	double target = 0;              // the angle it slows to at the end
+	double scale = 1;               // how big it's drawn (it grows to show off)
+	double drop = 0;                // its legs left off: how far it has sunk onto where they were (0 to 1)
+	double lift = 0;                // drawn this far up from where it stands (a hop)
+	std::string user, color;
 };
 
 struct Alert {
@@ -176,6 +211,8 @@ struct Pet {
 	gs_texrender_t *tr = nullptr, *ytr = nullptr;
 	uint32_t tw = 0, th = 0, yw = 0, yh = 0, hat_w = 0, hat_h = 0;
 	bool hat_on = true;   // wears its character's hat ("hat", "hat2", ...)
+	std::string hat_pack, hat_pic;          // the character and the hat picture it last wore ("": none; hat_sig)
+	std::atomic<bool> hat_pop_due{false};   // its hat came on, came off or changed: a pop (tick_motion)
 	obs_source_t *lname = nullptr, *lrest = nullptr, *yname = nullptr, *ytext = nullptr;
 	std::string font_key;
 
@@ -190,7 +227,9 @@ struct Pet {
 	bool automod_show = true;    // ... and a pet rips what it deletes out of the chat on stream
 	std::string reward;   // the channel-point reward that pets it ({name} filled in)
 	std::string toy_reward;   // ... and the one that gives it a ball
+	std::map<std::string, std::string> stunt_reward;   // ... and the stunts' (STUNTS), by kind
 	double toy_secs = 60;     // how long it plays with a ball it's given ("toy_secs")
+	bool hide_legs = true;    // its 3D estimate (the spin) leaves its legs off ("hide_legs")
 	std::string name, label_after;
 	uint32_t label_color = 0xFFDEE4EC;
 	Hear hear = Hear::Both;                  // who hears a sound with no "sfx_<id>" of its own
@@ -287,7 +326,10 @@ struct Pet {
 	double label_t = 0, label_life = 4.5;
 	int label_side = 1;
 	double label_k = 1;          // its text, this many times the label font's size (a raid's is bigger)
-	bool label_above = false;    // over its head, centred (a raid's), not beside it
+	bool label_above = false;    // a raid's: a banner over the party (label_x, label_y), not beside the pet
+	double label_x = 0, label_y = 0;   // ... its centre, and its bottom: over every head under it, rising as visitors come
+	double label_w = 0, label_h = 0;   // its size as last drawn
+	double party_until = 0;      // a raid: wide awake and lively until then (no naps while the raiders are new)
 	// yank
 	bool has_yank_msg = false, has_yank = false, pounce_yank = false;
 	YankMsg yank_msg;
@@ -295,8 +337,32 @@ struct Pet {
 
 	// a ball a viewer gave it: it plays with it, between everything else it does, until toy_until
 	bool has_ball = false, pounce_ball = false;
+	double ball_aim_tx = -1e9;   // where it's walking to line up a swat: that walk doesn't push the ball (tick_ball)
 	Ball ball;
 	double toy_until = 0;
+
+	// a channel-point stunt (the spin): the ones waiting, and the one under way
+	std::deque<StuntReq> stunts_due;
+	Stunt stunt;
+	bool in_stunt() const { return !stunt.kind.empty(); }
+	// the 3D estimate: the sheet and hat as drawn (their look applied), on the CPU, the model of the
+	// frame the stunt started on (built when needed, dropped when the character reloads), and the
+	// picture it's drawn into each frame
+	std::shared_ptr<const m3d::Image> sheet_cpu, hat_cpu;
+	std::shared_ptr<m3d::Model> model;
+	m3d::Image model_frame;           // that frame, hat and all
+	int model_ml = 0, model_mt = 0;   // how far the frame reaches past the cell's left and top (a hat)
+	double model_k = 1;               // one voxel is k x k of its pixels (a big frame: k > 1; a small one is modelled finer, k < 1)
+	m3d::Image model_out;
+	int model_shift = 0;
+	gs_texture_t *model_tex = nullptr;
+	struct {   // what model_tex shows: drawn again only when that changes (OBS can draw a source more than once a frame)
+		const m3d::Model *of = nullptr;
+		double angle = 0;
+		int row = -1, w = 0;
+		int light = 0;   // the disco light it was lit with (0: none)
+	} model_drawn;
+	uint32_t model_tw = 0, model_th = 0;
 
 	// pending
 	bool has_alert = false, has_pet = false, has_mood = false, has_toy = false;
@@ -369,6 +435,7 @@ struct PetSource : PetClient {
 	Pet *pick(const std::string &kind = "");             // one of them that does `kind`, by the rules
 	std::vector<Pet *> reactors(const std::string &kind);   // who reacts to an alert or channel points
 	void give_toy(const std::string &user, const std::string &color);   // a ball, to the pet whose it is
+	void give_stunt(const std::string &kind, const std::string &user, const std::string &color);   // "spin"
 	void alert(const Alert &a, bool test);                  // an alert (from the hub, or a test) to the pets that react
 
 	obs_source_t *source = nullptr;
@@ -417,6 +484,8 @@ struct PetSource : PetClient {
 	SheetPtr sheet_for(const std::string &dir);
 	void start_party(int n);
 	void tick_guests(double dt);
+	// the highest head (screen y) of every pet and visitor standing between x0 and x1 (floor level: none)
+	double crowd_top(double x0, double x1) const;
 
 	std::mutex mu_;
 	std::vector<std::function<void(PetSource &)>> inbox_;
@@ -443,9 +512,12 @@ private:
 extern const char *PET_SOURCE_ID;
 void register_pet_source();
 void with_pets(const std::function<void(PetSource &)> &f);   // any thread: holds the list's lock, so only the "any thread" methods and ui (under mu_) are safe
-void add_account_properties(obs_properties_t *p, const std::string &pet_name = "", const std::string &prefix = "");
+// kind and source: the source the properties are for, which its "Manage accounts" link opens the settings page on
+void add_account_properties(obs_properties_t *p, const std::string &pet_name = "", const std::string &prefix = "", const std::string &kind = "",
+			    const std::string &source = "");
 std::string pet_name_now(PetSource *pet, obs_data_t *s);
-std::string pet_reward_now(PetSource *pet, obs_data_t *s, const std::string &kind = "pet");   // "pet" or "toy"
+std::string pet_reward_now(PetSource *pet, obs_data_t *s, const std::string &kind = "pet");   // a kind in REWARD_KINDS ("" for one that isn't)
+long long pet_reward_cost(obs_data_t *s, const std::string &kind = "pet");   // its price in channel points
 std::string pet_pack_name(const std::string &id);
 ChatKind pet_chat_kind(PetSource *pet, obs_data_t *s, std::string &name);
 std::string add_chat_for_pet(PetSource *pet);   // UI thread: creates OBSPETS Chat in current scene (links to pet if non-null)
@@ -474,8 +546,14 @@ void tick_motion(Pet &d, double dt);
 bool run_mood(Pet &d, const std::string &kind);
 bool run_alert(Pet &d, const Alert &a);
 void guest_arrive(Pet &d, int dir, int i);   // a visitor jumps in from that side (i: how many came before it)
+void raid_label_tick(Pet &d, double dt);     // a raid's label stays over the heads under it
 void petted(Pet &d, const std::string &user, const std::string &color);
 void give_ball(Pet &d, const std::string &user, const std::string &color);   // a viewer gave it a ball
+// the stunts (the spin): start the next one due when it can, and run the one under way
+bool start_stunt(Pet &d);   // from react: true when one runs (it then does nothing else)
+void tick_stunt(Pet &d, double dt);
+void end_stunt(Pet &d);     // drops one under way (leaving the screen), with nothing left over
+bool more_spin(Pet &d, const std::string &user, const std::string &color);   // another spin redeem: more spinning (false: it isn't spinning)
 double ball_r(const Pet &d);                                                 // the ball's radius, on screen
 class ChatSource;
 bool with_chat(Pet &d, const std::function<void(ChatSource &)> &f);   // the OBSPETS Chat it uses, if it is one
@@ -490,6 +568,8 @@ obs_source_t *text_source(const char *name, obs_data_t *font);
 const char *text_id();
 void load_yank_img(Pet &d, const std::string &b64);
 void read_chat_pixels(Pet &d);   // graphics thread, in render
+bool build_model(Pet &d, const Cell &cell);   // the 3D estimate of that frame (with its hat), from the sheet's pixels
+Cell cell_now(const Pet &d);                  // the frame it shows right now
 void free_gfx(Pet &d);
 
 } // namespace obspet

@@ -1,14 +1,16 @@
 // The hub: what every Pet source shares. One Stream Tools account (sindruid.com/streamtools), signed in
-// with Twitch, Kick or both; one connection to each; and one chat-mood engine for the whole OBS.
-// Events from either platform go out to every Pet the same way; each Pet decides with its own settings
-// whether to react.
+// with Twitch, Kick, YouTube or more of them; one connection to each; and one chat-mood engine for the
+// whole OBS. Events from any platform go out to every Pet the same way; each Pet decides with its own
+// settings whether to react.
 //
 // Threads: a worker (sign-in, config, deletes, rewards, badges), a mood thread (asks sindruid.com
-// about chat, which can take seconds, so it never holds up the worker), a Twitch thread (EventSub)
-// and a Kick thread (Kick's chat socket, Pusher). Pets talk to the hub from OBS's threads; the hub
-// calls PetClient::hub_event from its own threads.
+// about chat, which can take seconds, so it never holds up the worker), a Twitch thread (EventSub),
+// a Kick thread (Kick's chat socket, Pusher) and a YouTube thread (finds the live broadcast, then
+// streams its chat). Pets talk to the hub from OBS's threads; the hub calls PetClient::hub_event from
+// its own threads.
 #pragma once
 
+#include "chat-server.hpp"
 #include "util.hpp"
 
 #include <atomic>
@@ -28,7 +30,7 @@ namespace obspet {
 struct HubEvent {
 	enum class T { Alert, Redeem, Chat, Mood } t = T::Alert;
 	std::string kind;    // Alert: follow / sub / gift / bits / raid. Mood: a mood from MOOD.
-	int n = 1;           // how many (gifts, bits or Kicks, raiders)
+	int n = 1;           // how many (gifts, bits or Kicks (a Super Chat in cents), raiders)
 	std::string user, color, text;
 	std::string title;   // Redeem: the reward's title
 	std::string msg_id;  // Mood "yank": the chat message
@@ -67,14 +69,47 @@ public:
 
 // A channel-point reward the pets answer to, on one platform, as far as this OBS knows.
 enum class Reward { Unknown, Checking, Missing, There, Made, NotAllowed, Failed };
-// The kinds of reward: "pet" pets it, "toy" gives it a ball to play with.
-inline const char *const REWARD_KINDS[] = {"pet", "toy"};
+// The kinds of reward, and how each is made: its settings keys (the title, with {name} for the pet's
+// name, and the price), its defaults, its color on Twitch, and its cooldown there (s). Kick has no
+// cooldown, so the pets cope with redeems that come quickly. settings.js has the same list.
+//   pet      pets it
+//   toy      gives it a ball to play with
+//   spin     it turns into a 3D estimate of itself and spins to a chant (the "OIIA" cat)
+struct RewardKind {
+	const char *kind, *key, *cost_key, *title;
+	long long cost;
+	const char *color;
+	int cooldown;
+};
+inline const RewardKind REWARD_KINDS[] = {
+	{"pet", "reward", "reward_cost", "Pet {name}", 100, "#C42A1F", 10},
+	{"toy", "toy_reward", "toy_reward_cost", "Give {name} a ball", 250, "#2E7FD0", 60},
+	{"spin", "spin_reward", "spin_reward_cost", "{name} goes OIIA", 300, "#7E3FD0", 5},   // (short: a redeem while it spins keeps it going)
+};
+// the kind's row (nullptr: no such kind)
+inline const RewardKind *reward_kind(const std::string &kind)
+{
+	for (const RewardKind &k : REWARD_KINDS)
+		if (kind == k.kind)
+			return &k;
+	return nullptr;
+}
+// A reward's price in channel points: anything Twitch takes (1 and up), and its default by kind.
+constexpr long long REWARD_COST_MIN = 1, REWARD_COST_MAX = 2147483647;
+inline long long reward_cost_default(const std::string &kind)
+{
+	const RewardKind *k = reward_kind(kind);
+	return k ? k->cost : 100;
+}
+inline long long clamp_reward_cost(long long c) { return c < REWARD_COST_MIN ? REWARD_COST_MIN : c > REWARD_COST_MAX ? REWARD_COST_MAX : c; }
 
 // What a reward looks like on a platform: its picture (the streamer's own, else the platform's
 // default) and its background color. Empty where not known.
 struct RewardLook {
 	std::string img, color;
 	bool custom = false;   // the picture is one the streamer uploaded
+	std::string id;        // the reward's id on its platform (to change its price)
+	long long cost = 0;    // what it costs there now (0: not known)
 };
 
 // One kind of reward on each platform (HubStatus::rewards).
@@ -83,6 +118,7 @@ struct RewardStatus {
 	Reward twitch = Reward::Unknown, kick = Reward::Unknown;
 	std::string twitch_msg, kick_msg;   // what went wrong, when it did
 	RewardLook twitch_look;   // its picture and color on Twitch, once found there (APIs can read the picture, not set it)
+	RewardLook kick_look;     // (its id and price on Kick)
 };
 
 // A message Auto mod deleted, or tried to (HubStatus::automod_log).
@@ -95,13 +131,20 @@ struct AutomodEntry {
 
 struct HubStatus {
 	bool signed_in = false, linking = false;
-	std::string link_platform;            // "twitch" or "kick", while signing in
+	bool link_direct = false;             // signing in with no code to compare: the browser comes back through this OBS
+	std::string link_platform;            // "twitch", "kick" or "youtube", while signing in
 	std::string login, kick_login;        // signed in with Twitch as / with Kick as ("" = not)
+	std::string yt_login, yt_name;        // signed in with YouTube as (the handle, else the channel id) / the channel's name
 	bool twitch_live = false, kick_live = false;
+	bool youtube_live = false;            // YouTube answers (the sign-in works), whether or not a stream is on
+	// YouTube's chat, which only exists while a broadcast is live: "" (not signed in), "idle" (OBS isn't
+	// streaming, so it doesn't look), "looking" (OBS streams, no live broadcast yet: it looks now and then), "on_air" (reading its chat),
+	// "quota" (the app's daily YouTube allowance is used up: it waits for the next day), "error"
+	std::string youtube_chat;
 	std::string code, link_url, message;   // link_url: the sign-in page's short address, to type in
 	// what a sign-in made before a feature needed it can't do yet ("" = all there): signing in with
 	// that platform again turns it on
-	std::string twitch_missing, kick_missing;
+	std::string twitch_missing, kick_missing, youtube_missing;
 	// Kick's chat socket, for OBSPETS Chat: the key and cluster Kick uses now, and the signed-in
 	// channel's ids (so the page needn't look them up on kick.com)
 	std::string kick_key, kick_cluster, kick_channel_id, kick_room;
@@ -157,7 +200,12 @@ public:
 	// credit has its config read every minute, so adding credit shows up there soon.
 	void settings_seen();
 	std::string api_token();   // this OBS's Stream Tools token ("" = signed out)
-	void sign_in(const std::string &platform);   // "twitch" or "kick": signs in, or adds it to the account
+	// "twitch", "kick" or "youtube": signs in, or adds it to the account. open: the browser opens at the
+	// sign-in page (false: a page of ours already open goes there itself, see sign_in_url)
+	void sign_in(const std::string &platform, bool open = true);
+	// the sign-in page's address for the sign-in started last, once sindruid.com has answered ("" until
+	// then); err: why it couldn't start, if it couldn't
+	std::string sign_in_url(std::string &err);
 	void sign_out();
 	void cancel_sign_in();
 	void open_sign_in_page();   // the browser again, at the page for the current code
@@ -171,11 +219,17 @@ public:
 	void set_reacting(bool on, int gap_s, int daily_cap);
 	// looks whether the channel-point reward of this kind (REWARD_KINDS) is there (again: even if known)
 	void check_reward(const std::string &kind, const std::string &title, bool again = false);
-	void ensure_reward(const std::string &kind, const std::string &title);   // makes it where it's missing
+	void ensure_reward(const std::string &kind, const std::string &title, long long cost);   // makes it where it's missing
+	// changes the price of the reward with this title, where it's there (a reward made elsewhere
+	// than OBSPETS can only be changed on Twitch's own site)
+	void set_reward_cost(const std::string &kind, const std::string &title, long long cost);
 	// The chat tester: how `pet` would take `text` from a viewer, asked right away (blocks up to
 	// ~5 s; not the UI thread). Nothing is deleted and the pet does nothing: the page shows the answer.
 	ChatTry try_chat(PetClient *pet, const std::string &user, const std::string &text);
 	std::string chat_badges(const std::string &channel);   // OBSPETS Chat's badge pictures (blocks; not the UI thread)
+	// The last YouTube chat lines, for an OBSPETS Chat that just loaded: {"lines":[...]} as the
+	// obspet_yt event sends them (oldest first).
+	std::string youtube_recent();
 
 	static std::string backend();   // https://sindruid.com, or OBSPET_BACKEND for testing
 
@@ -185,11 +239,12 @@ private:
 		std::string client_id, access, refresh, user_id, login;
 		double expires_at = 0;                 // wall clock (s since epoch)
 		std::string channel_id, chatroom_id;   // Kick: the ids its chat socket needs
+		std::string name;                      // YouTube: the channel's name (login is its handle)
 		bool on() const { return !access.empty(); }
 	};
 	struct Account {
 		std::string api_token;
-		Platform twitch, kick;
+		Platform twitch, kick, youtube;
 		bool valid() const { return !api_token.empty(); }
 	};
 	struct Line {
@@ -206,13 +261,15 @@ private:
 		RewardLook look;
 	};
 
-	Platform &plat(const std::string &pf) { return pf == "kick" ? acct_.kick : acct_.twitch; }   // (with m_ held)
-	std::vector<std::string> platforms_on();   // the platforms signed in
+	Platform &plat(const std::string &pf) { return pf == "kick" ? acct_.kick : pf == "youtube" ? acct_.youtube : acct_.twitch; }   // (with m_ held)
+	// the platforms signed in (rewards: only those with channel points, which YouTube hasn't)
+	std::vector<std::string> platforms_on(bool rewards = false);
 
 	void worker_loop();
 	void mood_loop();
 	void twitch_loop();
 	void kick_loop();
+	void youtube_loop();
 	void post_task(std::function<void()> f);
 	void notify();
 	void broadcast(const HubEvent &e);
@@ -221,8 +278,22 @@ private:
 	void save_account();
 	bool refresh(const std::string &pf, const std::string &stale);   // worker or a platform's thread
 	void drop(const std::string &pf, const std::string &why);        // forget one platform's sign-in
+	// a sign-out sindruid.com or Google didn't hear (offline): kept encrypted, tried again at each start
+	bool site_signout(const std::string &api_token, bool youtube);
+	void add_pending_signout(const std::string &api_token, bool youtube, const std::string &revoke);
+	void retry_pending_signouts();
+	std::vector<std::string> load_pending_signouts();                // (under pending_m_)
+	void save_pending_signouts(const std::vector<std::string> &list);
+	void forget_youtube(const std::string &refresh_token);           // revoke it with Google, delete YouTube data on this PC (worker)
 	long helix(const std::string &method, const std::string &path, const std::string &body, std::string *out);
 	long kick_api(const std::string &method, const std::string &path, const std::string &body, std::string *out);
+	long yt_api(const std::string &method, const std::string &path, const std::string &body, std::string *out);
+	// YouTube: the live broadcast's chat ("": none live), and one chat item (old: from before this OBS
+	// was listening, so it's only shown, never acted on)
+	std::string yt_find_chat(long *status, std::string *body);
+	void yt_item(obs_data_t *it, bool old);
+	void yt_new_subscribers(bool first);   // new subscribers since the last look -> follow alerts
+	void yt_chat_state(const std::string &st);
 	void poll_link();
 	void fetch_config();
 	void mood_tick();
@@ -238,11 +309,11 @@ private:
 	// A message (id), everything a chatter said (user), or all of chat (both empty) was deleted.
 	void mark_gone(const std::string &id, const std::string &user);
 	Reward look_reward(const std::string &pf, const std::string &title, RewardLook *look = nullptr);
-	void make_reward(const std::string &kind, const std::string &pf, const std::string &title);
+	void make_reward(const std::string &kind, const std::string &pf, const std::string &title, long long cost);
 
-	std::mutex m_, refresh_m_;
+	std::mutex m_, refresh_m_, pending_m_;
 	std::condition_variable cv_;
-	std::thread worker_, mood_, twitch_, kick_;
+	std::thread worker_, mood_, twitch_, kick_, youtube_;
 	std::atomic<bool> stop_{false}, running_{false};
 	std::deque<std::function<void()>> tasks_;
 	std::set<PetClient *> pets_;
@@ -250,14 +321,28 @@ private:
 
 	Account acct_;
 	// bump when that platform's sign-in changes, so its thread reconnects
-	std::atomic<int> twitch_gen_{0}, kick_gen_{0};
+	std::atomic<int> twitch_gen_{0}, kick_gen_{0}, youtube_gen_{0};
+	std::atomic<int> &gen_of(const std::string &pf) { return pf == "kick" ? kick_gen_ : pf == "youtube" ? youtube_gen_ : twitch_gen_; }
 	// device sign-in in progress
 	std::string link_device_, link_code_, link_url_, link_url_full_, link_platform_;
+	std::string link_error_;   // why the sign-in started last couldn't start (for sign_in_url)
+	// the secret only this OBS knows for the sign-in in progress (sindruid.com keeps a hash): the browser
+	// comes back here (signin_return) and this adds it, so a forwarded sign-in link can't finish elsewhere
+	std::string link_proof_;
+	bool link_direct_ = false;
+	friend HttpResp signin_return(const HttpReq &r);
 	double link_expires_ = 0, link_next_ = 0, link_every_ = 5;
 	std::string message_;
-	bool twitch_live_ = false, kick_live_ = false;
-	int twitch_fails_ = 0, kick_fails_ = 0;   // connections in a row that didn't work
-	std::string twitch_missing_, kick_missing_;   // see HubStatus
+	bool twitch_live_ = false, kick_live_ = false, youtube_live_ = false;
+	int twitch_fails_ = 0, kick_fails_ = 0, youtube_fails_ = 0;   // connections in a row that didn't work
+	std::string twitch_missing_, kick_missing_, youtube_missing_;   // see HubStatus
+	std::string &missing_of(const std::string &pf) { return pf == "kick" ? kick_missing_ : pf == "youtube" ? youtube_missing_ : twitch_missing_; }
+	int &fails_of(const std::string &pf) { return pf == "kick" ? kick_fails_ : pf == "youtube" ? youtube_fails_ : twitch_fails_; }
+	// YouTube (see HubStatus::youtube_chat)
+	std::string yt_chat_;
+	std::deque<std::string> yt_recent_;          // the last YouTube chat lines for OBSPETS Chat, as JSON objects
+	std::set<std::string> yt_seen_;              // chat item ids already handled (a reconnect can send some again)
+	std::set<std::string> yt_subs_;              // subscribers already seen (channel ids)
 	std::atomic<bool> scopes_due_{true};          // look at what the tokens may do (start, sign-in, refresh)
 	std::string kick_key_, kick_cluster_;         // Kick's chat socket, as kick.com last said
 	// the channel-point rewards, by kind (REWARD_KINDS): the title, and its state on each platform

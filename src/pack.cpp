@@ -62,11 +62,13 @@ std::string Pack::lacks(const std::string &reaction) const
 	}
 	return out;
 }
-const char *const POSES[4] = {"crouch", "rise", "fall", "land"};
+// the jump poses, then "spin": the frame the spin reward's 3D self is made from
+const char *const POSES[NPOSES] = {"crouch", "rise", "fall", "land", "spin"};
 static const std::map<std::string, std::string> POSE_FALLBACK = {
-	{"crouch", "idle"}, {"rise", "crouch"}, {"fall", "rise"}, {"land", "crouch"}};
+	{"crouch", "idle"}, {"rise", "crouch"}, {"fall", "rise"}, {"land", "crouch"}, {"spin", "idle"}};
 static const std::set<std::string> VOICE = {"pet", "notice", "cheer", "question", "plead", "angry"};
-static const std::set<std::string> FOLEY = {"swipe", "land", "pounce", "fling", "pop", "party", "bounce"};
+static const std::set<std::string> FOLEY = {"swipe", "land", "pounce", "fling", "pop", "party", "bounce",
+					   "scan", "spin"};
 
 static const std::map<std::string, std::string> DEFAULT_COLORS = {
 	{"heart", "#c42a1f"}, {"glint", "#ece4de"}, {"bang", "#f8c934"}, {"anger", "#db3329"}, {"mark", "#ece4de"},

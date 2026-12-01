@@ -25,6 +25,7 @@
 #include <memory>
 #include <mutex>
 #include <regex>
+#include <tuple>
 #include <set>
 #include <string>
 #include <thread>
@@ -142,7 +143,7 @@ const char *chat_kind_str(ChatKind k)
 
 bool good_test(const std::string &t)
 {
-	static const std::regex re("^(follow|sub|pet|toy|gift:[0-9]{1,3}|bits:[0-9]{1,6}|raid:[0-9]{1,5}|mood:[a-z_]{1,20})$");
+	static const std::regex re("^(follow|sub|pet|toy|spin|gift:[0-9]{1,3}|bits:[0-9]{1,6}|raid:[0-9]{1,5}|mood:[a-z_]{1,20})$");
 	return std::regex_match(t, re);
 }
 
@@ -307,10 +308,16 @@ std::string account_json(const HubStatus &st)
 	o += "\"signed_in\":" + std::string(st.signed_in ? "true" : "false");
 	o += ",\"linking\":" + std::string(st.linking ? "true" : "false");
 	o += ",\"link_platform\":" + jstr(st.link_platform);
+	o += ",\"link_direct\":" + std::string(st.link_direct ? "true" : "false");
 	o += ",\"login\":" + jstr(st.login);
 	o += ",\"kick_login\":" + jstr(st.kick_login);
 	o += ",\"twitch_live\":" + std::string(st.twitch_live ? "true" : "false");
 	o += ",\"kick_live\":" + std::string(st.kick_live ? "true" : "false");
+	o += ",\"yt_login\":" + jstr(st.yt_login);
+	o += ",\"yt_name\":" + jstr(st.yt_name);
+	o += ",\"youtube_live\":" + std::string(st.youtube_live ? "true" : "false");
+	o += ",\"youtube_chat\":" + jstr(st.youtube_chat);
+	o += ",\"youtube_missing\":" + jstr(st.youtube_missing);
 	o += ",\"code\":" + jstr(st.code);
 	o += ",\"link_url\":" + jstr(st.link_url);
 	o += ",\"message\":" + jstr(st.message);
@@ -318,17 +325,19 @@ std::string account_json(const HubStatus &st)
 	o += ",\"kick_missing\":" + jstr(st.kick_missing);
 	o += ",\"moods_server_on\":" + std::string(st.moods_server_on ? "true" : "false");
 	o += ",\"mood_note\":" + jstr(st.mood_note);
-	// the channel-point rewards by kind ("pet", "toy"): each one's title and state on each platform
+	// the channel-point rewards by kind (REWARD_KINDS): each one's title and state on each platform
 	o += ",\"rewards\":{";
 	bool first = true;
-	for (const char *kind : REWARD_KINDS) {
+	for (const RewardKind &rk : REWARD_KINDS) {
+		const char *kind = rk.kind;
 		auto it = st.rewards.find(kind);
 		RewardStatus r = it != st.rewards.end() ? it->second : RewardStatus();
 		o += (first ? "" : ",") + jstr(kind) + ":{\"title\":" + jstr(r.title) + ",\"twitch\":" + jstr(reward_str(r.twitch)) +
 		     ",\"twitch_msg\":" + jstr(r.twitch_msg) + ",\"kick\":" + jstr(reward_str(r.kick)) +
 		     ",\"kick_msg\":" + jstr(r.kick_msg) + ",\"twitch_img\":" + jstr(r.twitch_look.img) +
 		     ",\"twitch_custom\":" + (r.twitch_look.custom ? "true" : "false") +
-		     ",\"twitch_color\":" + jstr(r.twitch_look.color) + "}";
+		     ",\"twitch_color\":" + jstr(r.twitch_look.color) +
+		     ",\"twitch_cost\":" + std::to_string(r.twitch_look.cost) + ",\"kick_cost\":" + std::to_string(r.kick_look.cost) + "}";
 		first = false;
 	}
 	o += "}";
@@ -409,11 +418,14 @@ HttpResp handle_state(const HttpReq &r)
 					std::string chat_name;
 					ChatKind ck = pet_chat_kind(pet, cfg.get(), chat_name);
 					std::string eff_name = pet_name_now(pet, cfg.get());
-					std::string rew = pet_reward_now(pet, cfg.get());
-					std::string toy_rew = pet_reward_now(pet, cfg.get(), "toy");
-					for (auto &[kind, title] : {std::pair<const char *, std::string>{"pet", rew}, {"toy", toy_rew}})
-						if (!c->first_reward->count(kind) && !title.empty())
-							(*c->first_reward)[kind] = title;
+					// each reward's title now ("reward_now", "toy_reward_now", ...: its key + "_now")
+					std::string rew_meta;
+					for (const RewardKind &rk : REWARD_KINDS) {
+						std::string title = pet_reward_now(pet, cfg.get(), rk.kind);
+						if (!c->first_reward->count(rk.kind) && !title.empty())
+							(*c->first_reward)[rk.kind] = title;
+						rew_meta += ",\"" + std::string(rk.key) + "_now\":" + jstr(title);
+					}
 
 					auto avoids = read_avoid_items(cfg.get());
 					std::string avoid_arr = "[";
@@ -435,8 +447,7 @@ HttpResp handle_state(const HttpReq &r)
 					meta += ",\"chat_kind\":" + jstr(chat_kind_str(ck));
 					meta += ",\"chat_name\":" + jstr(chat_name);
 					meta += ",\"effective_name\":" + jstr(eff_name);
-					meta += ",\"reward_now\":" + jstr(rew);
-					meta += ",\"toy_reward_now\":" + jstr(toy_rew);
+					meta += rew_meta;
 					meta += ",\"avoid_items\":" + avoid_arr;
 					meta += "}";
 					c->srcs->push_back({"pet", name, sj ? sj : "{}", meta, obs_source_active(s)});
@@ -532,7 +543,9 @@ HttpResp handle_update(const HttpReq &r)
 	if (!patch)
 		return fail(400, "invalid json");
 
-	std::string err, renamed, check_rew, check_toy_rew;
+	std::string err, renamed;
+	std::vector<std::pair<std::string, std::string>> checks;   // {kind, title}: rewards to look for again
+	std::vector<std::tuple<std::string, std::string, long long>> new_costs;   // {kind, title, cost}: prices changed
 	bool ok = run_on_ui([&] {
 		SourceRef src(obs_get_source_by_name(name.c_str()));
 		if (!src) {
@@ -592,15 +605,29 @@ HttpResp handle_update(const HttpReq &r)
 			}
 
 			bool named = obs_data_has_user_value(patch.get(), "name") || !renamed.empty();
-			bool check = named || obs_data_has_user_value(patch.get(), "reward");
-			bool check_toy = named || obs_data_has_user_value(patch.get(), "toy_reward");
+			std::vector<std::string> check;   // the kinds whose title may have changed
+			for (const RewardKind &rk : REWARD_KINDS) {
+				if (named || obs_data_has_user_value(patch.get(), rk.key))
+					check.push_back(rk.kind);
+				if (obs_data_has_user_value(patch.get(), rk.cost_key)) {
+					long long c = pet_reward_cost(patch.get(), rk.kind);
+					obs_data_set_int(patch.get(), rk.cost_key, c);
+					new_costs.emplace_back(rk.kind, "", c);
+				}
+			}
 			obs_source_update(src.get(), patch.get());
-			if (check || check_toy) {
+			if (!new_costs.empty()) {
 				Data cur(obs_source_get_settings(src.get()));
-				if (check)
-					check_rew = pet_reward_now(pet, cur.get());
-				if (check_toy)
-					check_toy_rew = pet_reward_now(pet, cur.get(), "toy");
+				for (auto &[kind, title, c] : new_costs)
+					title = pet_reward_now(pet, cur.get(), kind);
+			}
+			if (!check.empty()) {
+				Data cur(obs_source_get_settings(src.get()));
+				for (auto &kind : check) {
+					std::string title = pet_reward_now(pet, cur.get(), kind);
+					if (!title.empty())
+						checks.emplace_back(kind, title);
+				}
 			}
 		} else {
 			obs_source_update(src.get(), patch.get());
@@ -611,10 +638,10 @@ HttpResp handle_update(const HttpReq &r)
 		return fail(503, "OBS is busy or closing");
 	if (!err.empty())
 		return fail(404, err);
-	if (!check_rew.empty())
-		Hub::get().check_reward("pet", check_rew);
-	if (!check_toy_rew.empty())
-		Hub::get().check_reward("toy", check_toy_rew);
+	for (auto &[kind, title, c] : new_costs)
+		Hub::get().set_reward_cost(kind, title, c);
+	for (auto &[kind, title] : checks)
+		Hub::get().check_reward(kind, title);
 
 	std::string o = "{\"ok\":true";
 	if (!renamed.empty())
@@ -632,7 +659,7 @@ HttpResp handle_action(const HttpReq &r)
 
 	if (act == "sign_in") {
 		std::string pf = str(d.get(), "platform");
-		if (pf != "twitch" && pf != "kick")
+		if (pf != "twitch" && pf != "kick" && pf != "youtube")
 			return fail(400, "bad platform");
 		Hub::get().sign_in(pf);
 		return json_resp("{\"ok\":true}");
@@ -768,9 +795,14 @@ HttpResp handle_action(const HttpReq &r)
 		return json_resp("{\"ok\":true}");
 	}
 	if (act == "check_reward" || act == "make_reward") {
-		// {source, kind}: kind is "pet" (the default) or "toy"
-		std::string kind = str(d.get(), "kind") == "toy" ? "toy" : "pet";
+		// {source, kind}: kind is one of REWARD_KINDS ("pet" when it's missing)
+		std::string kind = str(d.get(), "kind");
+		if (kind.empty())
+			kind = "pet";
+		if (!reward_kind(kind))
+			return fail(400, "unknown reward kind");
 		std::string rew, err;
+		long long cost = reward_cost_default(kind);
 		if (!run_on_ui([&] {
 			    SourceRef src(obs_get_source_by_name(source.c_str()));
 			    PetSource *pet = src ? PetSource::from(src.get()) : nullptr;
@@ -780,12 +812,13 @@ HttpResp handle_action(const HttpReq &r)
 			    }
 			    Data cfg(obs_source_get_settings(src.get()));
 			    rew = pet_reward_now(pet, cfg.get(), kind);
+			    cost = pet_reward_cost(cfg.get(), kind);
 		    }))
 			return fail(503, "OBS is busy or closing");
 		if (!err.empty())
 			return fail(404, err);
 		if (act == "make_reward")
-			Hub::get().ensure_reward(kind, rew);
+			Hub::get().ensure_reward(kind, rew, cost);
 		else
 			Hub::get().check_reward(kind, rew, true);
 		return json_resp("{\"ok\":true}");
@@ -854,6 +887,30 @@ ObsPhase settings_obs_phase()
 	return (ObsPhase)obs_phase.load();
 }
 
+// The page a Sign in link opens: it waits for sindruid.com's sign-in page, then goes there.
+static std::string sign_in_page(const std::string &pf)
+{
+	std::string name = pf == "kick" ? "Kick" : pf == "youtube" ? "YouTube" : "Twitch";
+	std::string note = pf == "youtube" ? "<p class=note>Google's delete permission sounds broad: OBSPETS only uses it to delete chat "
+					     "spam. Untick it and Auto mod just flags spam.</p>"
+					   : "";
+	return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+	       "<title>Sign in with " + name + " · OBSPETS</title><style>"
+	       "body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111;color:#ddd;"
+	       "font:15px/1.5 system-ui,sans-serif}main{max-width:420px;padding:24px;text-align:center}"
+	       ".note{color:#999;font-size:13px}.err{color:#f08a6c}</style></head><body><main>"
+	       "<p id=msg>Opening the " + name + " sign-inâ¦</p>" + note +
+	       "</main><script>"
+	       "const k=new URLSearchParams(location.search).get('k'),msg=document.getElementById('msg'),t0=Date.now();"
+	       "(async function poll(){"
+	       "try{const r=await(await fetch('/settings/api/sign-in-url?k='+encodeURIComponent(k),{cache:'no-store'})).json();"
+	       "if(r.url)return location.replace(r.url);"
+	       "if(r.error){msg.className='err';msg.textContent=r.error;return}}catch(e){}"
+	       "if(Date.now()-t0>20000){msg.className='err';msg.textContent=\"sindruid.com didn't answer. Close this tab and try again.\";return}"
+	       "setTimeout(poll,400)})();"
+	       "</script></body></html>";
+}
+
 HttpResp settings_api(const HttpReq &r)
 {
 	std::string what = r.path.substr(14);   // after /settings/api/
@@ -874,6 +931,22 @@ HttpResp settings_api(const HttpReq &r)
 			return handle_state(r);
 		if (what == "fonts")
 			return handle_fonts();
+		// A Sign in link in a source's properties (account_row in pet-source.cpp): starts signing in
+		// with that platform, and this page goes on to the sign-in page itself (one tab, not two)
+		if (what == "sign-in") {
+			std::string pf = r.q("pf");
+			if (pf != "twitch" && pf != "kick" && pf != "youtube")
+				return fail(400, "bad platform");
+			Hub::get().sign_in(pf, false);
+			HttpResp out;
+			out.type = "text/html; charset=utf-8";
+			out.body = sign_in_page(pf);
+			return out;
+		}
+		if (what == "sign-in-url") {   // (that page asks until sindruid.com has answered)
+			std::string err, url = Hub::get().sign_in_url(err);
+			return json_resp("{\"url\":" + jstr(url) + ",\"error\":" + jstr(err) + "}");
+		}
 		if (what == "automod") {   // (the Auto mod page asks every few seconds: the hub only, no sources)
 			HubStatus st = Hub::get().status();
 			return json_resp("{" + automod_fields(st) + ",\"ai_gap\":" + std::to_string((int)std::lround(st.ai_gap)) + "}");
@@ -888,6 +961,25 @@ HttpResp settings_api(const HttpReq &r)
 		return fail(404, "unknown");
 	}
 	return fail(405, "method");
+}
+
+std::string settings_url(const std::string &kind, const std::string &name, const std::string &section)
+{
+	if (!chat_server::start())
+		return "";
+	std::string url = chat_server::base_url() + "/settings/?k=" + chat_server::key();
+	if (!section.empty())
+		url += "&s=" + section;
+	if (!kind.empty() && !name.empty())
+		url += "#" + kind + ":" + url_encode(name);
+	return url;
+}
+
+std::string sign_in_link(const std::string &platform)
+{
+	if (!chat_server::start())
+		return "";
+	return chat_server::base_url() + "/settings/api/sign-in?k=" + chat_server::key() + "&pf=" + platform;
 }
 
 void open_settings(const std::string &kind, const std::string &name)

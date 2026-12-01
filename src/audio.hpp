@@ -35,6 +35,7 @@ public:
 	explicit Mixer(obs_source_t *source);
 	~Mixer();
 	void play(ClipPtr c);   // any thread
+	void stop(const Clip *c);   // any thread: that clip, wherever it's playing, fades out over FADE samples
 	void set_gain(float g) { gain_ = g; }   // any thread: everything it plays, times this
 	uint32_t rate() const { return rate_; }
 
@@ -43,7 +44,9 @@ private:
 	struct Voice {
 		ClipPtr c;
 		size_t pos = 0;
+		int fade = -1;   // stopped: samples left of its fade-out (-1: playing)
 	};
+	static constexpr int FADE = 960;   // 20 ms at 48 kHz: no click
 	obs_source_t *source_;
 	uint32_t rate_ = 48000;
 	std::mutex m_;

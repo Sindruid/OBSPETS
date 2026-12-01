@@ -18,6 +18,12 @@ target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::libobs)
 find_package(obs-frontend-api REQUIRED)
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::obs-frontend-api)
 
+# Qt (OBS's own, which OBS ships): only to take the Defaults button off OBSPETS sources' properties
+# dialogs (src/dialog-tweaks.cpp), where one click would wipe a pet's settings. Resetting is on the
+# settings page instead, behind typing the source's name.
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Widgets)
+
 # HTTP and WebSockets (Twitch EventSub, Kick, the OBSPETS backend). OBS ships libcurl.
 find_package(CURL REQUIRED)
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE CURL::libcurl)
@@ -54,6 +60,7 @@ target_sources(
     src/updater.cpp
     src/notice-card.cpp
     src/credit-notice.cpp
+    src/dialog-tweaks.cpp
 )
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
@@ -63,3 +70,9 @@ add_executable(notice-preview EXCLUDE_FROM_ALL tools/notice-preview.cpp src/noti
 target_compile_features(notice-preview PRIVATE cxx_std_17)
 target_compile_definitions(notice-preview PRIVATE NOMINMAX UNICODE _UNICODE)
 target_link_libraries(notice-preview PRIVATE gdi32 user32)
+
+# tools/model3d-preview.cpp: draws src/model3d.hpp's 3D estimate of a frame to pictures (not part of the plugin)
+add_executable(model3d-preview EXCLUDE_FROM_ALL tools/model3d-preview.cpp)
+target_compile_features(model3d-preview PRIVATE cxx_std_17)
+target_compile_definitions(model3d-preview PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+

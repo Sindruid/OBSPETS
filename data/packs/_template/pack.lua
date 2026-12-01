@@ -56,11 +56,13 @@ return {
 
 	-- Single frames held during jumps, as { row = .., col = .. }. Missing ones fall back:
 	-- crouch -> the first idle frame, rise -> crouch, fall -> rise, land -> crouch.
+	-- spin (not a jump) is the frame the spin reward turns into 3D; missing: the first idle frame.
 	poses = {
 		crouch = { row = 8, col = 4 },   -- crouched before a jump, and the wiggle before a pounce
 		rise = { row = 8, col = 1 },     -- going up
 		fall = { row = 8, col = 2 },     -- coming down
 		land = { row = 8, col = 5 },     -- touching down
+		-- spin = { row = 4, col = 0 },  -- side on spins best (a walk frame, say)
 	},
 
 	-- Where things sit on the body, in sprite pixels from the middle of the cell's bottom edge
@@ -99,7 +101,7 @@ return {
 		land = "land.wav",               -- landing a jump
 		pounce = "land",                 -- a heavier landing (here: the same files as land)
 		fling = "whoosh.wav",            -- a chat message it yanked, flying off
-		pop = "pop.wav",                 -- ... and bursting
+		pop = "pop.wav",                 -- ... and bursting; a hat going on or off
 		-- party = "party.wav",          -- a raid's confetti (left out, as here: OBSPETS's own popper)
 	},
 

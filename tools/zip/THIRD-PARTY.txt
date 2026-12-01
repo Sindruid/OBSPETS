@@ -25,7 +25,9 @@ THE SOFTWARE.
 ------------------------------------------------------------------------------
 
 OBSPETS's built-in pet sounds (data/sounds/) are not covered by OBSPETS's GPL. The
-default set's voice was synthesised for OBSPETS. The other sounds were edited from
+default set's voice was synthesised for OBSPETS. The spin reward's chant
+(default/spin/spin-chant.wav) is the "OIIA" cat meme sound, which is not
+OBSPETS's; its rights stay with whoever made it. The other sounds were edited from
 royalty-free sound libraries (the Sonniss #GameAudioGDC bundles and the Fab
 Standard License) and ship as part of OBSPETS under those licenses: use them with
 OBSPETS, but don't extract them to sell or share as a sound library.

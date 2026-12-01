@@ -166,6 +166,12 @@ const state = {
 		link_platform: '',
 		login: 'sindruid',
 		kick_login: '',
+		// YouTube: YT=1 signs it in too (YT_CHAT: looking (default), idle, on_air, quota, not_enabled, error)
+		yt_login: process.env.YT ? 'sindruid' : '',
+		yt_name: process.env.YT ? 'Sindruid' : '',
+		youtube_live: !!process.env.YT,
+		youtube_chat: process.env.YT ? process.env.YT_CHAT || 'looking' : '',
+		youtube_missing: '',
 		twitch_live: true,
 		kick_live: false,
 		code: '',
@@ -193,8 +199,9 @@ const state = {
 		})[process.env.CREDIT || 'ok'],
 		credit_page: 'https://sindruid.com/streamtools/obspets#credit',
 		rewards: {
-			pet: { title: 'Pet Ginger', twitch: 'there', twitch_msg: '', kick: 'unknown', kick_msg: '' },
+			pet: { title: 'Pet Ginger', twitch: 'there', twitch_msg: '', twitch_cost: 100, kick: 'unknown', kick_msg: '' },
 			toy: { title: 'Give Ginger a ball', twitch: 'missing', twitch_msg: '', kick: 'unknown', kick_msg: '' },
+			spin: { title: 'Ginger goes OIIA', twitch: 'missing', twitch_msg: '', kick: 'unknown', kick_msg: '' },
 		},
 	},
 	sources: [
@@ -227,6 +234,8 @@ const state = {
 				reward: 'Pet {name}',
 				toy_reward: 'Give {name} a ball',
 				toy_secs: 60,
+				hide_legs: true,
+				spin_reward: '{name} goes OIIA',
 				moods: true,
 				chatty: 'sometimes',
 				automod_only: false,
@@ -257,6 +266,7 @@ const state = {
 				effective_name: PACKS[0]?.name || 'Ginger',
 				reward_now: `Pet ${PACKS[0]?.name || 'Ginger'}`,
 				toy_reward_now: `Give ${PACKS[0]?.name || 'Ginger'} a ball`,
+				spin_reward_now: `${PACKS[0]?.name || 'Ginger'} goes OIIA`,
 				avoid_items: ['Webcam'],
 			},
 		},
@@ -312,6 +322,7 @@ const state = {
 				words: '',
 				words_mode: 'hide',
 				css: '',
+				automod_hold: false,
 			},
 			meta: {
 				status: 'Connected to Twitch (#sindruid)',
@@ -404,6 +415,7 @@ createServer(async (req, res) => {
 					state.account.signed_in = false;
 					state.account.login = '';
 					state.account.kick_login = '';
+					state.account.yt_login = state.account.yt_name = state.account.youtube_chat = '';
 				} else if (body.action === 'set_automod') {
 					state.account.automod_on = !!body.on;
 					state.account.automod = (body.cats || []).map((c) => c.value);

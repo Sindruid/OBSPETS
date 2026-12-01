@@ -56,13 +56,18 @@ static void refresh_props_of(const std::string &id)
 		w, false);
 }
 
-// The page's requests (server thread). /chat/api/config, /chat/api/report, /chat/api/badges.
+// The page's requests (server thread). /chat/api/config, /chat/api/report, /chat/api/badges,
+// /chat/api/youtube (the last YouTube lines, for a page that just loaded).
 HttpResp chat_api(const HttpReq &r)
 {
 	HttpResp out;
 	std::string what = r.path.substr(10);
 	if (what == "badges") {
 		out.body = Hub::get().chat_badges(lower(trim(r.q("channel"))));
+		return out;
+	}
+	if (what == "youtube") {
+		out.body = Hub::get().youtube_recent();
 		return out;
 	}
 	auto sh = shared_for(r.q("id"));
@@ -165,6 +170,13 @@ std::string ChatSource::make_config(obs_data_t *s)
 		obs_data_set_string(o, "kick_room", st.kick_room.c_str());
 	}
 	obs_data_set_bool(o, "signed_in", !st.login.empty());   // (Twitch's badge pictures need it)
+	// YouTube: only the signed-in channel's chat, which the plugin reads and sends (obspet_yt), while
+	// "Show YouTube chat" is on. yt_state: where that is (HubStatus::youtube_chat).
+	bool yt = obs_data_get_bool(s, "youtube") && !st.yt_login.empty();
+	obs_data_set_bool(o, "youtube", yt);
+	obs_data_set_string(o, "yt_name", yt ? st.yt_name.c_str() : "");
+	obs_data_set_string(o, "yt_login", yt ? st.yt_login.c_str() : "");
+	obs_data_set_string(o, "yt_state", yt ? st.youtube_chat.c_str() : "");
 	b("test");
 	b("history");
 	i("max");
@@ -215,6 +227,17 @@ std::string ChatSource::make_config(obs_data_t *s)
 	t("words");
 	t("words_mode");
 	t("css");
+	// "Wait for Auto mod": a new line waits for its check (obspet_checked) before it shows, on each
+	// platform where Auto mod really checks this chat's lines: it's running, the hub reads that
+	// platform's chat, and this is the signed-in channel (another channel's chat is never checked).
+	// Elsewhere, or when it stops, lines show at once. hold_max (s): the longest a line waits, a bit
+	// more than the account's time between checks; past it, it shows unchecked.
+	bool hold = obs_data_get_bool(s, "automod_hold") && st.automod_state == "running";
+	std::string twitch = str(o, "channel");
+	obs_data_set_bool(o, "hold_twitch", hold && st.twitch_live && !twitch.empty() && twitch == lower(st.login));
+	obs_data_set_bool(o, "hold_kick", hold && st.kick_live && !kick.empty() && kick == lower(st.kick_login));
+	obs_data_set_bool(o, "hold_youtube", hold && yt && st.youtube_chat == "on_air");
+	obs_data_set_int(o, "hold_max", std::clamp<long long>(std::llround(st.ai_gap) + 10, 15, 330));
 	return obs_data_get_json(o);
 }
 
@@ -222,6 +245,7 @@ void ChatSource::defaults(obs_data_t *s)
 {
 	obs_data_set_default_string(s, "channel", "");
 	obs_data_set_default_string(s, "kick", "");
+	obs_data_set_default_bool(s, "youtube", true);
 	obs_data_set_default_int(s, "width", 450);
 	obs_data_set_default_int(s, "height", 700);
 	obs_data_set_default_bool(s, "test", false);
@@ -272,6 +296,7 @@ void ChatSource::defaults(obs_data_t *s)
 	obs_data_set_default_string(s, "words", "");
 	obs_data_set_default_string(s, "words_mode", "hide");
 	obs_data_set_default_string(s, "css", "");
+	obs_data_set_default_bool(s, "automod_hold", false);   // "Wait for Auto mod": off, as it holds chat back a little
 }
 
 // ------------------------------------------------------------------ lifetime
@@ -386,9 +411,9 @@ void ChatSource::tick(float seconds)
 		since_check_ = 0;
 		HubStatus st = Hub::get().status();
 		std::string sig = (st.signed_in ? "1" : "0") + std::string("|") + (st.linking ? "1" : "0") + "|" +
-				  st.code + "|" + st.login + "|" + st.kick_login + "|" + (st.twitch_live ? "1" : "0") + "|" +
-				  (st.kick_live ? "1" : "0") + "|" + st.twitch_missing + "|" + st.kick_missing + "|" +
-				  st.message + "|" + st.mood_note + "|" + st.credit_state();
+				  st.code + "|" + st.login + "|" + st.kick_login + "|" + st.yt_login + "|" + (st.twitch_live ? "1" : "0") + "|" +
+				  (st.kick_live ? "1" : "0") + "|" + st.youtube_chat + "|" + st.twitch_missing + "|" + st.kick_missing + "|" +
+				  st.youtube_missing + "|" + st.message + "|" + st.mood_note + "|" + st.credit_state();
 		if (!last_hub_sig_.empty() && sig != last_hub_sig_)
 			refresh = true;
 		last_hub_sig_ = std::move(sig);
@@ -507,6 +532,41 @@ void ChatSource::strike_all(const std::string &msg_id, bool hide, bool keep)
 	}
 }
 
+void ChatSource::checked_all(const std::vector<std::string> &msg_ids)
+{
+	obs_data_array_t *arr = obs_data_array_create();
+	for (const std::string &id : msg_ids)
+		if (!id.empty()) {
+			Data o = data_new();
+			obs_data_set_string(o.get(), "id", id.c_str());
+			obs_data_array_push_back(arr, o.get());
+		}
+	bool any = obs_data_array_count(arr) > 0;
+	Data d = data_new();
+	obs_data_set_array(d.get(), "ids", arr);
+	obs_data_array_release(arr);
+	if (any)
+		send_all("obspet_checked", d.get());
+}
+
+void ChatSource::send_all(const char *event, obs_data_t *payload)
+{
+	std::vector<obs_source_t *> all;
+	{
+		std::lock_guard<std::mutex> g(g_reg_mu);
+		for (auto &[id, w] : g_weak)
+			if (obs_source_t *s = obs_weak_source_get_source(w))
+				all.push_back(s);
+	}
+	for (obs_source_t *s : all) {
+		if (ChatSource *c = from(s))
+			c->send(event, payload);
+		obs_source_release(s);
+	}
+}
+
+void ChatSource::youtube_all(const char *event, obs_data_t *payload) { send_all(event, payload); }
+
 std::string ChatSource::add_test_line(const std::string &user, const std::string &text, const std::string &color)
 {
 	static std::atomic<int> n{0};
@@ -534,7 +594,8 @@ obs_properties_t *ChatSource::properties()
 	else if (!status.empty())
 		prefix = "Chat overlay: " + status;
 
-	add_account_properties(p, "", prefix);
+	const char *self_name = obs_source_get_name(self_);
+	add_account_properties(p, "", prefix, "chat", self_name ? self_name : "");
 
 	obs_property_t *open_set = obs_properties_add_button(p, "open_settings", "Open settings", [](obs_properties_t *, obs_property_t *, void *d) {
 		auto *chat = static_cast<ChatSource *>(d);

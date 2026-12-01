@@ -122,7 +122,7 @@ void tick()
 	credit_notice::Now n;
 	n.state = st.credit_state();
 	n.known = st.signed_in && !n.state.empty();
-	n.account = !st.login.empty() ? "twitch:" + st.login : "kick:" + st.kick_login;
+	n.account = !st.login.empty() ? "twitch:" + st.login : !st.kick_login.empty() ? "kick:" + st.kick_login : "youtube:" + st.yt_login;
 	n.settings_open = st.settings_open;
 	n.settings_saw = st.settings_saw;
 	n.uses_credit = st.pets > 0 && (st.react_on || st.automod_on);

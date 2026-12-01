@@ -27,7 +27,11 @@ These sounds are not covered by OBSPETS's GPL (see `tools/zip/THIRD-PARTY.txt`).
 
 After rendering: a 120 Hz high-pass, then −38 LUFS.
 
-## `default/` foley: from the sound library (the ball's bounce is synthesised)
+## `default/spin/`: the "OIIA" cat
+
+`spin/spin-chant.wav` is the spin reward's chant: the "OIIAOIIA CAT" meme sound, from the YouTube video `ZHgyQGoeaB0` (12.5 s). It is not from the sound library and is not royalty-free library audio; its rights belong to whoever made it. Cut to its four chant bursts (1.465–11.705 s, 10.24 s), 100 Hz high-pass, 5 ms fade-in, 150 ms fade-out, −37 LUFS. The spin moves to a table timed from this file (`chant()` in `src/pet.cpp`): change both together.
+
+## `default/` foley: from the sound library
 
 | File | Library file | Processing |
 | --- | --- | --- |
@@ -39,9 +43,9 @@ After rendering: a 120 Hz high-pass, then −38 LUFS.
 | `pounce/pounce-2.wav` | PAT plus Shapeforms – Hit & Punch, `PUNCH_DESIGNED_LIGHT_78.wav` (0.06–0.18 s, 70 Hz–2.5 kHz, −10 dB) | Layered, −40 LUFS |
 | `pop/pop-1..3.wav` | Sonniss GDC 2024, Rogue Waves – Kawaii UI, `UIClick_Hand Pop UI Diminished 1_RogueWaves_KawaiiUI.wav` (its first three pops) | One pop each, 200 Hz–10 kHz, −41 LUFS |
 | `pop/pop-4.wav` | Sonniss GDC 2023, SmartSoundFX – Cartoon & Infotainment, `PLOP Mouth Drip Dry.wav` | 0.025–0.16 s, 200 Hz–9 kHz, −41 LUFS |
-
 | `party/party.wav` | A popper going off as the confetti flies (a raid). POP is Sonniss GDC 2018, Airborne Sound – Variety 2 Sound Effects, `Cork,Pop,Strong,Classic.wav` 0.012–0.30 s, 140 Hz–9 kHz, 80 ms fade-out. SPILL is Sonniss GDC 2026, Cinematic Sound Design – Hybrid Game & UI Elements, `Cofetti Whoosh Pluck Spill.wav` 0.33–1.86 s (the confetti coming down, after its whoosh and pluck), 300 Hz–14 kHz, 450 ms fade-out | POP, then SPILL 25 ms later at −7 dB, −39 LUFS |
-| `bounce/bounce-1..3.wav` | Synthesised: the sound library has no rubber-ball bounce. `tools/render-ball-audio.mjs` in the stream-tools repo makes each one: a low sine (about 190–240 Hz) whose pitch drops fast just after the hit, an inharmonic partial above it, a faint low thump and a tiny tick of filtered noise at the contact | Trimmed, 70 Hz–9 kHz, 30 ms fade-out, −41 LUFS |
+| `bounce/bounce-1..4.wav` | Sonniss GDC 2019, TheWorkRoom Audio Post – Ball bounces, `SB011.wav` (a soccer ball): its hits at 0.75, 2.64, 4.48 and 6.25 s | From 5 ms before the hit, pitched up 35% (asetrate 64.8 kHz, back to 48 kHz) so it sounds like a smaller ball, first 0.11 s (before a background click), 180 Hz–7 kHz, 40 ms fade-out, −41 LUFS, mono copied to both channels |
+| `scan/scan.wav` | Sonniss GDC 2020, David Dumais Audio – Sci-Fi Systems, `Scanning_DDM3.wav` | 0–0.75 s (the spin reward's 0.7 s scan), 150 Hz–10 kHz, 150 ms fade-out, −41 LUFS |
 
 PAT is one soft pat from Sonniss GDC 2026, InMotionAudio – Foley T-Shirt, `FOLYClth_SinglePats04_InMotionAudio_FoleyT-Shirt.wav`: 0.095–0.30 s, 140 Hz–7 kHz.
 

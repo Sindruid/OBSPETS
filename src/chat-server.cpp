@@ -189,6 +189,8 @@ HttpResp route(const HttpReq &r)
 		out.location = "/settings/?k=" + the_key + (ok ? "&s=" + sec : "");
 		return out;
 	}
+	if (r.method == "GET" && r.path == "/streamtools/signed-in")
+		return signin_return(r);
 	// (serve() checked the key of these before it read a body)
 	// The Update card on the settings page (updater.cpp). /editor/api/: an old editor page (from
 	// when the editor had its own) left open while OBSPETS updates; it reloads into the settings page.

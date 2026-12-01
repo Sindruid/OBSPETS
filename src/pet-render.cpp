@@ -202,7 +202,12 @@ void free_gfx(Pet &d)
 		gs_texrender_destroy(d.px_tr);
 	if (d.px_stage)
 		gs_stagesurface_destroy(d.px_stage);
+	if (d.model_tex)
+		gs_texture_destroy(d.model_tex);
 	obs_leave_graphics();
+	d.model_tex = nullptr;
+	d.model_tw = d.model_th = 0;
+	d.model_drawn.of = nullptr;
 	d.tex = d.yimg = d.hat_tex = nullptr;
 	d.effect = nullptr;
 	d.tr = d.ytr = d.px_tr = nullptr;
@@ -318,19 +323,22 @@ static void draw_glyph(Pet &d, const Glyph &g, double x, double y, double px, co
 
 // two text sources side by side (a name, then the rest) drawn into a texrender, so the pair,
 // outline and all, can be faded or turned as one
-static gs_texture_t *pair_texture(gs_texrender_t *&tr, obs_source_t *a, obs_source_t *b, bool solo, uint32_t &w, uint32_t &h)
+// `k`: the text's size, as a multiple of the label font's (its outline margins grow with it)
+static gs_texture_t *pair_texture(gs_texrender_t *&tr, obs_source_t *a, obs_source_t *b, bool solo, uint32_t &w, uint32_t &h,
+				  double k = 1)
 {
 	if (!a || !b)
 		return nullptr;
+	uint32_t join = (uint32_t)std::lround(LABEL_JOIN * k);
 	uint32_t w1 = obs_source_get_width(a), h1 = obs_source_get_height(a);
 	uint32_t w2 = obs_source_get_width(b), h2 = obs_source_get_height(b);
 	if (solo) {
-		w2 = LABEL_JOIN;
+		w2 = join;
 		h2 = 0;
 	}
-	if (w1 == 0 || w2 == 0)
+	if (w1 <= join || w2 == 0)
 		return nullptr;
-	w = w1 + w2 - LABEL_JOIN;
+	w = w1 + w2 - join;
 	h = std::max(h1, h2);
 	if (!tr)
 		tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
@@ -345,7 +353,7 @@ static gs_texture_t *pair_texture(gs_texrender_t *&tr, obs_source_t *a, obs_sour
 		obs_source_video_render(a);
 		if (!solo) {
 			gs_matrix_push();
-			gs_matrix_translate3f((float)(w1 - LABEL_JOIN), 0, 0);
+			gs_matrix_translate3f((float)(w1 - join), 0, 0);
 			obs_source_video_render(b);
 			gs_matrix_pop();
 		}
@@ -482,21 +490,99 @@ static void draw_ball(Pet &d)
 	}
 }
 
+// The disco light's colors, one a syllable of the chant (Stunt::beat)
+struct DiscoC {
+	float r, g, b;
+};
+static DiscoC disco_color(int i)
+{
+	const float *c = m3d::disco_color(i);   // (the same ones that light its 3D self)
+	return {c[0], c[1], c[2]};
+}
+
+// Where on screen its 3D estimate turns about (the middle of its body, not of its frame: a tail
+// pulls that off to one side). Without a model: its x.
+static double turn_axis_x(const Pet &d)
+{
+	double x = d.x + d.jx;
+	if (!d.model || !d.model->any || !d.pack)
+		return x;
+	const Pack &P = *d.pack;
+	double off = d.model->cx * d.model_k - d.model_ml - P.cw / 2.0;   // cell pixels from the frame's middle
+	bool flip = (d.face < 0) != P.faces_left;
+	return x + (flip ? -off : off) * d.px * (1 - d.sq * 0.6) * d.stunt.scale;
+}
+
+// The disco light over it while it spins in 3D (Stunt::disco): a spotlight coming down onto the pet
+// out of the dark over it, a pool of light at its feet, and specks of light going round it. All in
+// pixels as big as the spinning pet's; the color moves on with each syllable of the chant
+// (Stunt::beat).
+static void draw_disco(Pet &d)
+{
+	const Stunt &st = d.stunt;
+	double I = std::clamp(st.disco, 0.0, 1.0);
+	if (st.kind != "spin" || I <= 0.01 || !d.pack)
+		return;
+	using C = DiscoC;
+	auto pal = disco_color;
+	const C c = pal(st.beat);
+	auto mix = [](const C &a, float w) { return C{a.r + (1 - a.r) * w, a.g + (1 - a.g) * w, a.b + (1 - a.b) * w}; };
+
+	const double K = 2;   // sized and placed for the spin's size (SPIN_SCALE), so it stays put as the pet grows and shrinks
+	double u = std::max(1.0, std::floor(d.px * K + 0.5));   // one light pixel
+	double cx = std::floor(turn_axis_x(d) + 0.5);   // (the middle of its body, which it spins about)
+	double feet = d.y;
+	double head = feet - head_room(d) * d.px * K;   // the top of its head (or hat) at its biggest
+	double halfw = d.half * K;                                         // how wide it is, about
+	double top = std::max(0.0, head - 19 * u);                         // where the beam comes out of the dark, well over the pet
+
+	// the spotlight: a stepped cone onto its feet, brighter in the middle, fading in at the top
+	C beam = mix(c, 0.35f);
+	double h = feet - top, top_hw = 2 * u, bot_hw = halfw * 1.25 + 2 * u;
+	if (h > u)
+		for (double y = top; y < feet; y += u) {
+			double f = (y - top) / h;
+			double hw = std::floor((top_hw + (bot_hw - top_hw) * f) / u + 0.5) * u;
+			float a = (float)(I * (0.34 - 0.1 * f) * std::min(1.0, f / 0.3));
+			rect(d, cx - hw, y, 2 * hw, u, beam.r, beam.g, beam.b, a);
+			rect(d, cx - hw * 0.45, y, hw * 0.9, u, beam.r, beam.g, beam.b, a * 0.8f);
+		}
+	// the pool of light it stands in
+	for (int i = 0; i < 3; i++) {
+		double hw = std::floor((bot_hw * 1.15 - i * 2 * u) / u + 0.5) * u;
+		rect(d, cx - hw, feet - (2 - i) * u * 0.5 - u * 0.5, 2 * hw, u * 0.5, beam.r, beam.g, beam.b, (float)(I * (0.25 + 0.12 * i)));
+	}
+
+	// specks of light going round it, each its own color
+	double mid = (head + feet) / 2, rx = halfw * 1.5 + 4 * u, ry = (feet - head) * 0.75 + 4 * u;
+	for (int i = 0; i < 10; i++) {
+		double a = i * 2 * 3.14159265358979 / 10 + d.now * 1.4 * (i % 2 ? 1 : -1) * 0.6 + st.beat * 0.4;
+		double sx = cx + std::cos(a) * rx * (0.75 + 0.25 * ((i * 7) % 5) / 4.0), sy = mid + std::sin(a) * ry * 0.6;
+		C k = mix(pal(st.beat + i), 0.2f);
+		double tw = 0.6 + 0.4 * std::sin(d.now * 9 + i * 1.7);
+		sx = std::clamp(std::floor(sx / u) * u, 0.0, d.W - u);   // (on screen)
+		rect(d, sx, std::floor(sy / u) * u, u, u, k.r, k.g, k.b, (float)(I * tw));
+	}
+}
+
 static void draw_label(Pet &d)
 {
 	if (!d.label_on)
 		return;
 	uint32_t w = 0, h = 0;
-	gs_texture_t *tex = pair_texture(d.tr, d.lname, d.lrest, d.label_solo, w, h);
+	gs_texture_t *tex = pair_texture(d.tr, d.lname, d.lrest, d.label_solo, w, h, d.label_k);
 	if (!tex)
 		return;
 	double t = d.label_t;
 	double a = std::min({1.0, t / 0.25, (d.label_life - t) / 0.6});
 	double rise = std::pow(1 - std::min(1.0, t / 0.35), 2) * 8;
 	double x, y;
-	if (d.label_above) {   // (a raid's) over its head, centred on it
-		x = d.x - w / 2.0;
-		y = d.y - head_room(d) * d.px - 3 * d.px - h + rise;
+	if (d.label_above) {   // (a raid's) a banner over the party, clear of every head under it
+		d.label_w = w;
+		d.label_h = h;
+		double pop = std::pow(1 - std::min(1.0, t / 0.3), 2) * h * 0.6;   // (it springs up into place)
+		x = d.label_x - w / 2.0;
+		y = d.label_y - std::max(10.0, d.H / 90) - h + pop;
 	} else {   // beside it, level with its body, on the side it had more room on when the label came up
 		double gap = d.pack->half * d.px;
 		x = d.label_side > 0 ? d.x + gap : d.x - gap - w;
@@ -558,7 +644,7 @@ static void draw_parts(Pet &d)
 		}
 		case Part::K::Confetti: {
 			// a 2 x 1 piece in the pet's own pixels, narrowing as it turns over (pixel art: whole pixels)
-			double u = std::max(2.0, std::floor(S * 0.8 + 0.5));
+			double u = std::max(2.0, std::floor((p.u > 0 ? p.u : S) * 0.8 + 0.5));
 			double w = std::max(1.0, std::floor(2 * u * std::abs(std::cos(p.ph)) + 0.5)), hh = u;
 			double a = std::min({1.0, t / 0.08, (p.life - t) / 0.7});
 			rect(d, p.x - w / 2, p.y - hh, w, hh, p.rgb.r, p.rgb.g, p.rgb.b, (float)std::max(0.0, a));
@@ -604,6 +690,181 @@ static void draw_hat(Pet &d, const Cell &cell, double left, double top, double w
 	gs_matrix_pop();
 }
 
+Cell cell_now(const Pet &d)
+{
+	const Pack &P = *d.pack;
+	if (!d.fixed.empty()) {
+		auto it = P.poses.find(d.fixed);
+		return it != P.poses.end() && it->second.n() ? it->second.at(d.fixed == d.fixed_was ? d.fixed_at : 0) : P.anim("idle").cells[0];
+	}
+	const Anim &an = P.anim(d.anim);
+	return an.cells[(size_t)std::fmod(std::max(0.0, std::floor(d.at * an.fps)), (double)std::max(1, an.n()))];
+}
+
+// ------------------------------------------------------------------ the 3D estimate (a stunt)
+
+// The frame `cell` as it's drawn (its look applied) with the hat it wears on it, as one picture, and
+// the model of it (model3d.hpp). The frame grows past the cell where the hat sticks out (model_ml,
+// model_mt). A frame over 1024 px gets no model: the stunt turns it like a card instead.
+static const int MODEL_MAX = 96;   // the most pixels across a model is built at
+static const int MODEL_UP = 1;     // the most voxels a sprite pixel is made of (build_fine can do up to 3)
+
+bool build_model(Pet &d, const Cell &cell)
+{
+	d.model.reset();
+	if (!d.pack || !d.sheet_cpu || d.sheet_cpu->empty())
+		return false;
+	const Pack &P = *d.pack;
+	const m3d::Image &sh = *d.sheet_cpu;
+	int cw = P.cw, ch = P.ch, x0 = cell.col * cw, y0 = cell.row * ch;
+	if (x0 < 0 || y0 < 0 || x0 + cw > sh.w || y0 + ch > sh.h)
+		return false;
+
+	// the hat: where its picture's corners land in the cell
+	const HatAt *at = d.hat_on && d.hat_tex && d.hat_cpu && !d.hat_cpu->empty() ? P.hat.find(cell) : nullptr;
+	double hs = 1, ca = 1, sa = 0;
+	double minx = 0, miny = 0, maxx = cw;
+	if (at) {
+		hs = hat_px(d.px, P.hat.size) / d.px;   // sprite px per hat px, as draw_hat has it
+		double ang = at->tilt * 3.14159265358979 / 180;
+		ca = std::cos(ang), sa = std::sin(ang);
+		const m3d::Image &hp = *d.hat_cpu;
+		for (int k = 0; k < 4; k++) {
+			double hx = (k & 1) ? hp.w : 0, hy = (k & 2) ? hp.h : 0;
+			double lx = (hx - P.hat.ax) * hs, ly = (hy - P.hat.ay) * hs;
+			double X = at->x + lx * ca - ly * sa, Y = at->y + lx * sa + ly * ca;
+			minx = std::min(minx, X), miny = std::min(miny, Y);
+			maxx = std::max(maxx, X);
+		}
+	}
+	int ml = (int)std::ceil(-minx), mt = (int)std::ceil(-miny), mr = (int)std::ceil(maxx - cw);
+	int W = ml + cw + std::max(0, mr), H = mt + ch;
+	if (W > 1024 || H > 1024)
+		return false;
+	m3d::Image f;
+	f.reset(W, H);
+	for (int y = 0; y < ch; y++)
+		std::copy(sh.at(x0, y0 + y), sh.at(x0, y0 + y) + (size_t)cw * 4, f.at(ml, mt + y));
+	m3d::Image bare = f;   // (its legs are found on it without the hat)
+	if (at) {   // each pixel of the frame the hat covers: the hat's pixel there (the nearest)
+		const m3d::Image &hp = *d.hat_cpu;
+		for (int y = 0; y < H; y++)
+			for (int x = 0; x < W; x++) {
+				double qx = x - ml + 0.5 - at->x, qy = y - mt + 0.5 - at->y;
+				double lx = qx * ca + qy * sa, ly = -qx * sa + qy * ca;
+				int hx = (int)std::floor(lx / hs + P.hat.ax), hy = (int)std::floor(ly / hs + P.hat.ay);
+				if (hx < 0 || hy < 0 || hx >= hp.w || hy >= hp.h)
+					continue;
+				const uint8_t *c = hp.at(hx, hy);
+				if (c[3] >= 128)
+					std::copy(c, c + 4, f.at(x, y));
+			}
+	}
+	// It's drawn on the CPU every frame of a stunt, so a big frame is modelled at about 96 px (each
+	// voxel k x k of its pixels, the middle one's colour): under 2 ms a frame even for a fat blob.
+	int k = std::max(1, (int)std::ceil(std::max(W, H) / (double)MODEL_MAX));
+	auto shrink = [&](m3d::Image &img) {
+		m3d::Image small;
+		small.reset((W + k - 1) / k, (H + k - 1) / k);
+		for (int y = 0; y < small.h; y++)
+			for (int x = 0; x < small.w; x++) {
+				int sx = std::min(W - 1, x * k + k / 2), sy = std::min(H - 1, y * k + k / 2);
+				std::copy(img.at(sx, sy), img.at(sx, sy) + 4, small.at(x, y));
+			}
+		img = std::move(small);
+	};
+	if (k > 1) {
+		shrink(f);
+		shrink(bare);
+	}
+	// One voxel a sprite pixel (MODEL_UP: finer than that, the turning pet stops looking like the
+	// pixel art it is). Its outline, if it has one, is drawn round it instead of spinning round in it
+	// as black slabs (m3d::build_fine).
+	int up = k > 1 ? 1 : std::clamp(MODEL_MAX / std::max(W, H), 1, MODEL_UP);
+	d.model = std::make_shared<m3d::Model>(m3d::build_fine(f, up, !d.hide_legs, &bare, d.model_frame));
+	d.model_k = (double)k / up;
+	d.model_ml = ml;
+	d.model_mt = mt;
+	d.model_drawn.of = nullptr;
+	return d.model->any;
+}
+
+// Draws the stunt's 3D estimate: turned and half scanned. False: there's no
+// model (render draws the sprite turned like a card).
+static bool draw_model(Pet &d)
+{
+	if (!d.model || !d.model->any)
+		return false;
+	const Pack &P = *d.pack;
+	const m3d::Model &m = *d.model;
+	const Stunt &st = d.stunt;
+	int W, shift;
+	m3d::canvas(m, 1, W, shift);
+	if (d.model_out.w != W || d.model_out.h != m.h)
+		d.model_out.reset(W, m.h);
+	int row = st.scan < 0 ? m.h : (int)std::lround(std::clamp(st.scan, 0.0, 1.0) * m.h);
+	if (!d.model_tex || d.model_tw != (uint32_t)W || d.model_th != (uint32_t)m.h) {
+		if (d.model_tex)
+			gs_texture_destroy(d.model_tex);
+		d.model_tex = gs_texture_create((uint32_t)W, (uint32_t)m.h, GS_RGBA, 1, nullptr, GS_DYNAMIC);
+		d.model_tw = (uint32_t)W;
+		d.model_th = (uint32_t)m.h;
+		d.model_drawn.of = nullptr;
+	}
+	if (!d.model_tex)
+		return false;
+	// lit by the disco light while it's on: colored from above, a dark room, a rim and a shine
+	double I = st.kind == "spin" ? std::clamp(st.disco, 0.0, 1.0) : 0;
+	int lkey = 0;
+	if (I > 0.01) {
+		I = std::round(I * 16) / 16;   // (so a fade draws it again only now and then)
+		lkey = 1 + (int)(I * 16) + 32 * (((st.beat % 5) + 5) % 5);
+	}
+	m3d::Light L = m3d::disco_light(lkey ? I : 0, st.beat);
+	auto &dr = d.model_drawn;
+	if (dr.of != &m || dr.angle != st.angle || dr.row != row || dr.w != W || dr.light != lkey) {
+		m3d::render(m, st.angle, 1, d.model_out, shift, row, L);
+		if (row < m.h)
+			m3d::flat_rows(d.model_frame, d.model_out, shift, row, m.h);
+		gs_texture_set_image(d.model_tex, d.model_out.px.data(), (uint32_t)W * 4, false);
+		dr.of = &m, dr.angle = st.angle, dr.row = row, dr.w = W, dr.light = lkey;
+	}
+
+	// placed as the sprite is: its feet's middle on (x, y), each frame pixel px x px, times the stunt's
+	// scale (ux, uy: one cell pixel on screen; a voxel is model_k of them)
+	double ux = d.px * (1 - d.sq * 0.6) * st.scale, uy = d.px * (1 + d.sq) * st.scale;
+	double ax = d.x + d.jx, ay = d.y + P.feet * d.px * st.scale - st.lift;
+	bool flip = (d.face < 0) != P.faces_left;
+	double half = P.cw / 2.0, k = d.model_k;
+	double left = flip ? ax + (half + shift * k + d.model_ml - W * k) * ux : ax - (shift * k + d.model_ml + half) * ux;
+	double top = ay - (d.model_mt + P.ch) * uy + st.drop * m.legs_h * k * uy;   // (sunk onto where its legs were)
+	double bw = W * k * ux, bh = m.h * k * uy;
+
+	vec4 v;
+	vec4_set(&v, 0, 0, (float)W, (float)m.h);
+	gs_effect_set_vec4(d.p_frame, &v);
+	vec2 ts;
+	vec2_set(&ts, (float)W, (float)m.h);
+	gs_effect_set_vec2(d.p_texsize, &ts);
+	gs_effect_set_float(d.p_flip, flip ? 1.0f : 0.0f);
+	gs_effect_set_texture(d.p_image, d.model_tex);
+	gs_matrix_push();
+	gs_matrix_translate3f((float)std::floor(left + 0.5), (float)std::floor(top + 0.5), 0);
+	gs_matrix_scale3f((float)bw, (float)bh, 1);
+	while (gs_effect_loop(d.effect, "Sprite"))
+		gs_draw_sprite(nullptr, 0, 1, 1);
+	gs_matrix_pop();
+
+	// the scan line: a bright line across it with a glow, where flat turns into 3D
+	if (st.scan >= 0 && st.scan <= 1) {
+		double ly = top + row * k * uy, th = std::max(2.0, uy * 0.5);
+		double lx0 = left + bw * 0.08, lw = bw * 0.84;
+		rect(d, lx0 - uy, ly - th * 2.5, lw + 2 * uy, th * 5, 0.35f, 0.95f, 1.0f, 0.18f);
+		rect(d, lx0, ly - th / 2, lw, th, 0.75f, 1.0f, 1.0f, 0.95f);
+	}
+	return true;
+}
+
 void Pet::render()
 {
 	if (!tex || !effect || !pack || !started)
@@ -629,15 +890,17 @@ void Pet::render()
 	draw_yank(*this);
 	draw_ball(*this);
 
-	// the pet: a held pose, or the animation's frame
-	Cell cell;
-	if (!fixed.empty()) {
-		auto it = P.poses.find(fixed);
-		cell = it != P.poses.end() && it->second.n() ? it->second.at(fixed == fixed_was ? fixed_at : 0) : P.anim("idle").cells[0];
-	} else {
-		const Anim &an = P.anim(anim);
-		cell = an.cells[(size_t)std::fmod(std::max(0.0, std::floor(at * an.fps)), (double)std::max(1, an.n()))];
+	draw_disco(*this);
+
+	// the pet: a held pose, or the animation's frame, or (in a stunt) its 3D estimate
+	if (stunt.solid && !stunt.flat && draw_model(*this)) {
+		draw_parts(*this);
+		draw_label(*this);
+		gs_blend_state_pop();
+		gs_enable_framebuffer_srgb(fb);
+		return;
 	}
+	Cell cell = stunt.flat ? P.spin_cell() : cell_now(*this);   // (frozen: the frame its 3D self was built from)
 	vec4 v;
 	vec4_set(&v, (float)(cell.col * P.cw), (float)(cell.row * P.ch), (float)P.cw, (float)P.ch);
 	gs_effect_set_vec4(p_frame, &v);
@@ -647,16 +910,26 @@ void Pet::render()
 	bool flip = (face < 0) != P.faces_left;
 	gs_effect_set_float(p_flip, flip ? 1.0f : 0.0f);
 	gs_effect_set_texture(p_image, tex);
-	double w = P.cw * px * (1 - sq * 0.6), h = P.ch * px * (1 + sq);
+	double w = P.cw * px * (1 - sq * 0.6) * stunt.scale, h = P.ch * px * (1 + sq) * stunt.scale;
 	double bb = bobbing ? std::sin(bob / 0.24 * 3.14159265358979) * 1.5 * S : 0;
-	double left = std::floor(x - w / 2 + jx + 0.5), top = std::floor(y - h - bb + P.feet * px + 0.5);
+	double left = std::floor(x - w / 2 + jx + 0.5), top = std::floor(y - h - bb - stunt.lift + P.feet * px * stunt.scale + 0.5);
+	// a stunt with no 3D estimate (a frame too big for one): turned like a card instead
+	double card = stunt.solid && !stunt.flat ? std::cos(stunt.angle) : 1;
+	if (card < 0)
+		gs_effect_set_float(p_flip, flip ? 0.0f : 1.0f);
 	gs_matrix_push();
 	gs_matrix_translate3f((float)left, (float)top, 0);
-	gs_matrix_scale3f((float)w, (float)h, 1);
+	double sw = w;
+	if (card != 1) {
+		sw = std::max(1.0, w * std::abs(card));
+		gs_matrix_translate3f((float)((w - sw) / 2), 0, 0);
+	}
+	gs_matrix_scale3f((float)sw, (float)h, 1);
 	while (gs_effect_loop(effect, "Sprite"))
 		gs_draw_sprite(nullptr, 0, 1, 1);
 	gs_matrix_pop();
-	draw_hat(*this, cell, left, top, w, h, flip);
+	if (card == 1)
+		draw_hat(*this, cell, left, top, w, h, flip);
 
 	// z's, hearts, "!" and sparks, then the label
 	draw_parts(*this);

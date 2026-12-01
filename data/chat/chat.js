@@ -1,6 +1,7 @@
-// OBSPETS Chat's page: anonymous, read-only Twitch chat (IRC over WebSocket) and Kick chat (Kick's
-// public Pusher socket) in one list, styled by the source's properties. It reports where its
-// messages are so a Pet can sit on them and yank one out.
+// OBSPETS Chat's page: anonymous, read-only Twitch chat (IRC over WebSocket), Kick chat (Kick's
+// public Pusher socket) and the signed-in channel's YouTube live chat (which the plugin reads and
+// sends here) in one list, styled by the source's properties. It reports where its messages are so a
+// Pet can sit on them and yank one out.
 //
 // The plugin -> this page: window events (obs-browser's javascript_event), each with a JSON detail:
 //   obspet_config      the whole config (the same as GET /chat/api/config)
@@ -11,7 +12,12 @@
 //                      text turns into a bar (nobody can read it). keep false: no Pet comes for it, so
 //                      it goes at once. Else keep it, crossed out,
 //                      for the Pet to rip out (it's coming), instead of dropping it on the delete event
+//   obspet_checked     { ids: [{ id }] }: Auto mod is done with these messages and left them (or never
+//                      checks them): one held back for it ("Wait for Auto mod") shows now
 //   obspet_line        { id, user, text, color }: show this line (the Pet's "Try a reaction")
+//   obspet_yt          { lines: [{ id, uid, user, text, kind, owner, mod, member, verified, amount, tier, ts }] }:
+//                      YouTube chat (kind: chat, superchat, sticker, member, milestone, gifting, gift)
+//   obspet_yt_gone     { id, uid }: a YouTube message (id) or everything a chatter said (uid) was deleted
 // This page -> the plugin: POST /chat/api/report { kind: "layout" | "yank" | "status", ... }.
 "use strict";
 
@@ -120,13 +126,15 @@ function apply(next) {
   hideUsers = new Set((cfg.hide_users || "").toLowerCase().split(",").map(s => s.trim().replace(/^@/, "")).filter(Boolean));
   const words = (cfg.words || "").split(",").map(s => s.trim()).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   wordRe = words.length ? new RegExp(`(?<![\\p{L}\\p{N}_])(?:${words.join("|")})(?![\\p{L}\\p{N}_])`, "giu") : null;
-  const mine = [cfg.channel, cfg.kick].filter(Boolean).map(c => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const mine = [cfg.channel, cfg.kick, cfg.youtube && cfg.yt_login].filter(Boolean).map(c => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   mentionRe = mine.length ? new RegExp(`(?<![\\w])@?(?:${mine.join("|")})(?![\\w])`, "i") : null;
   nameCache.clear();
   while (list.childElementCount > cfg.max) list.firstElementChild.remove();
+  for (const [id, h] of held) if (!holds(h.platform)) release(id);
 
-  if (!prev || prev.channel !== cfg.channel || prev.kick !== cfg.kick || prev.test !== cfg.test ||
-      prev.kick_key !== cfg.kick_key || prev.kick_cluster !== cfg.kick_cluster || prev.kick_room !== cfg.kick_room) start();
+  if (!prev || prev.channel !== cfg.channel || prev.kick !== cfg.kick || prev.test !== cfg.test || prev.youtube !== cfg.youtube ||
+      prev.yt_login !== cfg.yt_login || prev.kick_key !== cfg.kick_key || prev.kick_cluster !== cfg.kick_cluster || prev.kick_room !== cfg.kick_room) start();
+  else if (prev.yt_state !== cfg.yt_state && cfg.youtube && !cfg.test) ytStatus();
   if (!prev || prev.channel !== cfg.channel || prev.signed_in !== cfg.signed_in || prev.badges !== cfg.badges) loadBadges();
   if (cfg.pronouns && !pronounNames) loadPronounNames();
   requestAnimationFrame(report);
@@ -241,19 +249,82 @@ function start() {
   for (const k of Object.keys(states)) delete states[k];
   clearInterval(testTimer);
   list.replaceChildren();
+  for (const h of held.values()) clearTimeout(h.timer);
+  held.clear();
   if (cfg.test) {
     status("Showing test messages. Turn \"Show test messages\" off to show your chat.");
     runTests();
     return;
   }
-  if (!cfg.channel && !cfg.kick) {
+  if (!cfg.channel && !cfg.kick && !cfg.youtube) {
     status("No channel yet: type your Twitch or Kick channel above, or sign in on an OBSPETS source.",
       "OBSPETS Chat: no channel yet. Type your channel in its properties.");
     return;
   }
   if (cfg.channel) connect(cfg.channel, wsGen);
   if (cfg.kick) kickConnect(cfg.kick, wsGen);
+  if (cfg.youtube) {
+    ytStatus();
+    if (cfg.history) ytHistory(wsGen);
+  }
 }
+
+// ------------------------------------------------------------------ YouTube chat (from the plugin)
+
+function ytStatus() {
+  const who = cfg.yt_name || cfg.yt_login;
+  state("youtube", {
+    on_air: `Showing ${who}'s YouTube live chat.`,
+    looking: `Waiting for ${who} to go live on YouTube.`,
+    idle: `${who}'s YouTube chat shows here once OBS is streaming.`,
+    quota: "YouTube chat is paused: today's YouTube allowance is used up. It comes back by itself.",
+    not_enabled: "Can't show YouTube chat: live streaming isn't turned on in YouTube Studio.",
+    error: "Can't reach YouTube chat right now. Trying again…",
+  }[cfg.yt_state] || "Connecting to YouTube…");
+}
+
+// One YouTube line as the rest of this page knows messages (Twitch's tags). Roles are badges with
+// no picture ("broadcaster/yt"), so they get their marks but never Twitch's badge art.
+function ytMessage(l) {
+  const user = String(l.user || "");
+  const login = user.replace(/^@/, "").toLowerCase();
+  const badges = [l.owner && "broadcaster/yt", l.mod && "moderator/yt", l.member && "subscriber/yt"].filter(Boolean).join(",");
+  const tags = { id: l.id || "", "user-id": l.uid ? "y" + l.uid : "", login, "display-name": user, color: "", badges, "tmi-sent-ts": String(Math.round(l.ts || Date.now())) };
+  const tag = {
+    superchat: l.amount, sticker: l.amount, milestone: l.amount, member: "member", gifting: "gift", gift: "jewels",
+  }[l.kind];
+  if (tag) tags["yt-tag"] = tag;
+  if (l.kind !== "chat") tags["msg-id"] = "highlighted-message";
+  // (Auto mod checks what people wrote: chat, and a Super Chat's or milestone's comment)
+  const checked = ["chat", "superchat", "milestone"].includes(l.kind) && !!String(l.text || "").trim();
+  return { platform: "youtube", cmd: "PRIVMSG", nick: login, chan: "", text: String(l.text || ""), tags, checked };
+}
+
+function ytShow(lines, old = false) {
+  if (!cfg || !cfg.youtube || cfg.test) return;
+  for (const l of lines || []) {
+    const m = ytMessage(l);
+    if (old && cfg.fade > 0 && Date.now() - +m.tags["tmi-sent-ts"] > cfg.fade * 1000) continue;
+    if (!m.text && !m.tags["yt-tag"]) continue;
+    show(m, old);
+  }
+}
+
+async function ytHistory(gen) {
+  try {
+    const r = await fetch(api("youtube"));
+    if (!r.ok || gen !== wsGen) return;
+    const j = await r.json();
+    ytShow((j.lines || []).slice(-cfg.max), true);
+  } catch {}
+}
+
+addEventListener("obspet_yt", e => ytShow(e.detail?.lines));
+addEventListener("obspet_yt_gone", e => {
+  const { id, uid } = e.detail || {};
+  if (id) onMessage({ cmd: "CLEARMSG", tags: { "target-msg-id": id } });
+  else if (uid) onMessage({ cmd: "CLEARCHAT", tags: { "target-user-id": "y" + uid } });
+});
 
 function connect(channel, gen, delay = 1000) {
   const status = text => state("twitch", text);
@@ -440,6 +511,7 @@ function onMessage(m, old = false) {
 }
 function removeWhere(pred) {
   for (const el of [...list.children]) if (pred(el)) el.remove();
+  for (const [id, h] of held) if (pred(h.el)) { clearTimeout(h.timer); held.delete(id); }
   requestAnimationFrame(report);
 }
 
@@ -481,7 +553,8 @@ function emoteImg(url, name) {
   return img;
 }
 
-function show(m, old) {
+// check false: never wait for Auto mod (a test line, a YouTube event with nothing written)
+function show(m, old, check = m.checked !== false) {
   const t = m.tags, login = (m.nick || "").toLowerCase();
   let text = m.text || "", action = false;
   if (text.startsWith("\x01ACTION ") && text.endsWith("\x01")) { text = text.slice(8, -1); action = true; }
@@ -535,7 +608,13 @@ function show(m, old) {
     head.append(tag);
     el.classList.add("first");
   }
-  if (cfg.pronouns) {
+  if (t["yt-tag"]) {
+    const tag = document.createElement("span");
+    tag.className = "tag yt";
+    tag.textContent = t["yt-tag"];
+    head.append(tag);
+  }
+  if (cfg.pronouns && m.platform !== "youtube") {   // (pronouns.alejo.io knows Twitch names only)
     const p = document.createElement("span");
     p.className = "pronouns"; p.hidden = true;
     head.append(p);
@@ -575,8 +654,45 @@ function show(m, old) {
   if (cfg.mentions && mentionRe && login !== cfg.channel && login !== cfg.kick && mentionRe.test(text)) el.classList.add("mention");
 
   el.append(head, body);
-  add(el, old);
+  if (check && !old && !cfg.test && el.dataset.id && !el.classList.contains("role") && holds(m.platform)) hold(el, m.platform);
+  else add(el, old);
 }
+
+// ------------------------------------------------------------------ waiting for Auto mod
+
+// "Wait for Auto mod" (cfg.hold_*, per platform: only where it really checks this chat): a new line
+// is held back, unseen, until Auto mod has checked it (obspet_checked), so what it deletes never shows.
+// You, your mods and your VIPs are never checked, so never held. If no answer comes in hold_max
+// seconds, the line shows anyway. Answers for lines this page hasn't had yet are kept (verdicts).
+const held = new Map();       // id -> { el, platform, timer }, in the order they came
+const verdicts = new Map();   // id -> true (left) | false (deleted), the last few hundred
+const holds = platform => !!cfg && !!cfg["hold_" + (platform || "twitch")];
+
+function verdict(id, ok) {
+  verdicts.delete(id);
+  verdicts.set(id, ok);
+  if (verdicts.size > 500) verdicts.delete(verdicts.keys().next().value);
+}
+
+function hold(el, platform) {
+  const id = el.dataset.id, v = verdicts.get(id);
+  if (v === false || held.has(id)) return;   // deleted already, or a second copy
+  if (v === true) return add(el, false);
+  held.set(id, { el, platform, timer: setTimeout(() => release(id), (cfg.hold_max || 15) * 1000) });
+}
+
+function release(id) {
+  const h = held.get(id);
+  if (!h) return;
+  clearTimeout(h.timer);
+  held.delete(id);
+  add(h.el, false);   // (slides in now, and fades from now)
+}
+
+addEventListener("obspet_checked", e => {
+  for (const { id } of e.detail?.ids || []) if (id) verdict(String(id), true);
+  for (const id of [...held.keys()]) if (verdicts.get(id) === true) release(id);   // (in the order they came)
+});
 
 // ------------------------------------------------------------------ the list
 
@@ -779,7 +895,18 @@ const STRIKE = "#e0483c";
 const STRUCK_FOR = 20000;
 addEventListener("obspet_strike", e => {
   const { id, hide, keep = true } = e.detail || {};
-  const el = id && [...list.children].find(x => x.dataset.id === id);
+  if (!id) return;
+  verdict(id, false);
+  let el;
+  const h = held.get(id);
+  if (h) {   // held back for Auto mod: never readable on stream, even while a Pet rips it out
+    clearTimeout(h.timer);
+    held.delete(id);
+    if (!keep) return;
+    el = h.el;
+    el.classList.add("struck", "redacted");
+    add(el, false);
+  } else el = [...list.children].find(x => x.dataset.id === id);
   if (!el) return;
   if (!keep) { el.remove(); report(); return; }   // (no Pet comes for it: gone now, not on the platform's event)
   el.classList.add("struck");
@@ -789,7 +916,7 @@ addEventListener("obspet_strike", e => {
 
 addEventListener("obspet_line", e => {
   const { id, user, text, color } = e.detail || {};
-  show({ nick: user, text, tags: { "display-name": user, color, id, badges: "" } }, false);
+  show({ nick: user, text, tags: { "display-name": user, color, id, badges: "" } }, false, false);
 });
 
 addEventListener("obspet_config", e => { if (e.detail) apply(e.detail); });

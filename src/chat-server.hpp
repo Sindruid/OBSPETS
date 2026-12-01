@@ -33,6 +33,9 @@ struct HttpResp {
 
 // chat-source.cpp: every /chat/api/... request with the right key (any thread)
 HttpResp chat_api(const HttpReq &r);
+// hub.cpp: GET /streamtools/signed-in, where sindruid.com sends the browser after Twitch, Kick or
+// YouTube. No key: what proves it is the sign-in this OBS started is the code, and the secret it adds.
+HttpResp signin_return(const HttpReq &r);
 
 namespace chat_server {
 bool start();   // once; later calls return whether it runs

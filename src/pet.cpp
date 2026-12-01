@@ -840,8 +840,15 @@ void decide(Pet &d)
 	d.chat_act.clear();
 	if (ball_turn(d))   // a viewer's ball: mostly play, between its usual doings
 		return;
-	bool playing = d.has_ball && !d.ball.going;
-	double z = playing ? 0 : sleepiness(d), e = d.energy;   // (too excited to nap)
+	bool playing = d.has_ball && !d.ball.going, party = d.now < d.party_until;
+	double z = playing || party ? 0 : sleepiness(d), e = d.energy * (party ? 1.5 : 1);   // (too excited to nap)
+	// its raid's visitors are still here: it keeps to the party rather than wandering off from it
+	if (party && !d.owner->guests.empty() && d.on == On::Floor && std::abs(d.x - d.alert_x) > d.W * 0.14 && rnd(0, 1) < 0.7) {
+		double a, b;
+		range(d, a, b);
+		walk_to(d, clampd(d.alert_x + rnd(-0.08, 0.08) * d.W, a, b), rnd(0, 1) < 0.5 ? "run" : "walk", idle_then_decide);
+		return;
+	}
 	struct Act {
 		double w;
 		int id;
@@ -1288,44 +1295,82 @@ static Step what_mark(double life)
 // Party colors: they fly for every character, whatever its own colors.
 static const Rgb CONFETTI[] = {{0.97f, 0.79f, 0.20f}, {0.91f, 0.31f, 0.36f}, {0.31f, 0.63f, 1.00f}, {0.22f, 0.84f, 0.48f},
 			       {0.78f, 0.49f, 1.00f}, {1.00f, 0.54f, 0.30f}, {0.93f, 0.89f, 0.87f}};
-static const int CONFETTI_MAX = 240;   // pieces on one pet at once
+static const int CONFETTI_MAX = 420;   // pieces on one pet at once
 
-// `rain`: falling from the top of the screen (less air drag, so it reaches the floor)
-static void confetti_piece(Pet &d, double x, double y, double vx, double vy, double life, double delay, bool rain = false)
+// Confetti is sized to the screen, not the pet, so a small pet's raid still reads as confetti: a
+// burst's unit is at least 1/240 of the screen's height, the rain's 1/180.
+static double burst_unit(const Pet &d) { return std::max(d.S, d.H / 240); }
+static double rain_unit(const Pet &d) { return std::max(d.S, d.H / 180); }
+
+static int confetti_count(const Pet &d)
+{
+	int have = 0;
+	for (auto &p : d.parts)
+		if (p.k == Part::K::Confetti)
+			have++;
+	return have;
+}
+
+// `u`: its unit (screen px): its size, and vx, vy are in it. `rain`: falling from the top of the
+// screen (less air drag, so it reaches the floor).
+static void confetti_piece(Pet &d, double u, double x, double y, double vx, double vy, double life, double delay, bool rain = false)
 {
 	Part p;
 	p.k = Part::K::Confetti;
 	p.big = rain;
+	p.u = u;
 	p.t = -delay;
 	p.life = life;
 	p.x = x;
 	p.y = y;
-	p.vx = vx;
-	p.vy = vy;
+	p.vx = vx * u;
+	p.vy = vy * u;
 	p.ph = rnd(0, 6.28);
 	p.f = rnd_int(5, 11) * (rnd(0, 1) < 0.5 ? -1 : 1);   // spin, radians a second
 	p.rgb = CONFETTI[rnd_int(0, (int)(sizeof CONFETTI / sizeof *CONFETTI) - 1)];
 	spawn(d, p);
 }
 
-// A burst over its head, bigger for a bigger raid; a huge raid also rains it down the whole screen.
-static void confetti(Pet &d, int tier)
+// Its hat came on, came off or was swapped: a little pop, and a puff of sparks and a few bits of
+// confetti round where the hat sits
+static void hat_pop(Pet &d)
 {
-	int have = 0;
-	for (auto &p : d.parts)
-		if (p.k == Part::K::Confetti)
-			have++;
-	int n = std::min(tier == 2 ? 70 : tier == 1 ? 46 : 26, CONFETTI_MAX - have);
+	sound(d, "pop", "idle");
+	double hx = d.x + d.face * d.pack->head * d.px, hy = d.y - (head_room(d) - 1.5) * d.px;
+	for (int i = 0; i < 7; i++) {
+		double a = i * 2 * 3.14159265358979 / 7 + rnd(-0.3, 0.3), v = rnd(24, 36) * d.S;
+		Part p;
+		p.k = Part::K::Spark;
+		p.life = rnd(0.4, 0.6);
+		p.x = hx;
+		p.y = hy;
+		p.vx = std::cos(a) * v;
+		p.vy = std::sin(a) * v * 0.75;
+		spawn(d, p);
+	}
+	for (int i = 0, m = std::min(8, CONFETTI_MAX - confetti_count(d)); i < m; i++) {
+		double a = rnd(-3.14159 * 0.85, -3.14159 * 0.15), v = rnd(30, 55);
+		confetti_piece(d, d.S, hx + rnd(-2, 2) * d.S, hy, std::cos(a) * v, std::sin(a) * v, rnd(1.0, 1.4), 0);
+	}
+}
+
+// A popper going off over its head, bigger for a bigger raid. `rain`: it also rains down the whole
+// screen (a huge raid).
+static void confetti(Pet &d, int tier, bool rain)
+{
+	int n = std::min(tier == 2 ? 80 : tier == 1 ? 56 : 34, CONFETTI_MAX - confetti_count(d));
+	double u = burst_unit(d);
 	double hx = d.x + d.face * d.pack->head * d.px, hy = d.y - head_room(d) * d.px;
 	for (int i = 0; i < n; i++) {
-		double a = rnd(-3.14159 * 0.88, -3.14159 * 0.12), v = rnd(40, 95) * d.S;
-		confetti_piece(d, hx + rnd(-3, 3) * d.S, hy, std::cos(a) * v, std::sin(a) * v, rnd(2.6, 3.8),
-			       tier == 2 && i % 2 ? 0.35 : 0);   // (a huge raid: a second burst right after)
+		double a = rnd(-3.14159 * 0.85, -3.14159 * 0.15), v = rnd(45, 100);
+		confetti_piece(d, u, hx + rnd(-3, 3) * u, hy, std::cos(a) * v, std::sin(a) * v, rnd(2.6, 3.8),
+			       tier == 2 && i % 2 ? 0.3 : 0);   // (a huge raid: a second pop right after)
 	}
-	if (tier == 2)
-		for (int i = 0, m = std::min(110, CONFETTI_MAX - have - n); i < m; i++)
-			confetti_piece(d, rnd(0, d.W), -rnd(4, 40) * d.S, rnd(-10, 10) * d.S, rnd(10, 30) * d.S, rnd(5.5, 7),
-				       rnd(0.2, 1.6), true);
+	if (rain) {
+		double r = rain_unit(d);
+		for (int i = 0, m = std::min(200, CONFETTI_MAX - confetti_count(d)); i < m; i++)
+			confetti_piece(d, r, rnd(0, d.W), -rnd(4, 60) * r, rnd(-10, 10), rnd(10, 30), rnd(6, 7.5), rnd(0, 2.4), true);
+	}
 }
 
 // {n} -> 42, {viewers} -> "42 viewers" (or "1 viewer")
@@ -1360,8 +1405,10 @@ void label_size(Pet &d, double k)
 }
 
 // The label: "<raider> is raiding with 42 viewers!", the name in their color when the text starts
-// with it (else all of it in the label's color). Up longer than a channel-point label, bigger,
-// and over the pet's head.
+// with it (else all of it in the label's color). Bigger than a channel-point label, up for most of
+// the welcome, and a banner over where the party is (where the pets gather), not riding along on
+// a pet doing laps. It stays over every head under it (raid_label_tick).
+static const double RAID_LABEL_LIFE = 10;
 static void raid_label(Pet &d, const Alert &a)
 {
 	const RaidRules &R = d.owner->raid;
@@ -1371,14 +1418,29 @@ static void raid_label(Pet &d, const Alert &a)
 	static const std::string RAIDER = "{raider}";
 	if (R.text.rfind(RAIDER, 0) == 0) {
 		std::string rest = raid_fill(R.text.substr(RAIDER.size()), a.n, raider);
-		set_label(d, raider, a.color, &rest, 7.5);
+		set_label(d, raider, a.color, &rest, RAID_LABEL_LIFE);
 	} else {
 		static const std::string none;
-		set_label(d, raid_fill(R.text, a.n, raider), "", &none, 7.5);
+		set_label(d, raid_fill(R.text, a.n, raider), "", &none, RAID_LABEL_LIFE);
 		set_text(d.lname, raid_fill(R.text, a.n, raider), d.label_color);
 	}
-	label_size(d, 1.75);
+	label_size(d, 1.9);
 	d.label_above = true;
+	d.label_x = d.alert_x;
+	d.label_w = d.label_h = 0;   // (its size comes with its first frame)
+	d.label_y = d.owner->crowd_top(d.label_x - d.W * 0.12, d.label_x + d.W * 0.12);
+}
+
+// Keeps a raid's label over every head under it (visitors coming in under it lift it). It only
+// rises, and quickly, so it doesn't bob about as they come and go.
+void raid_label_tick(Pet &d, double dt)
+{
+	if (!d.label_on || !d.label_above)
+		return;
+	double half = d.label_w > 0 ? d.label_w / 2 : d.W * 0.12;
+	double want = d.owner->crowd_top(d.label_x - half, d.label_x + half);
+	if (want < d.label_y)
+		d.label_y += (want - d.label_y) * (1 - std::exp(-dt * 10));
 }
 
 // to the alert source, each pet that reacts a little apart (order 0 in the middle, then either side)
@@ -1403,44 +1465,55 @@ static void long_lap(Pet &d, Next n)
 	walk_to(d, clampd(far, d.x - d.W * 0.45, d.x + d.W * 0.45), "run", n);
 }
 
-// A raid: how big it is (tier 0, 1 big, 2 huge) and the style picked. The pet with order 0 names
-// the raider and throws the confetti, once it has stopped (a label rides along with it).
+// A raid: how big it is (tier 0, 1 big, 2 huge) and the style picked. Whatever the style, the raid
+// is named at once: the pet notices, and a moment later the pet with order 0 puts up the label and
+// pops the confetti (as the visitors start coming in); then its welcome plays out, and a big raid
+// gets one more pop at its biggest hop. Every pet that reacts stays wide awake through the party
+// and a while after it (party_until).
 static void run_raid(Pet &d, const Alert &a)
 {
 	const RaidRules &R = d.owner->raid;
 	int tier = R.tier(a.n);
 	bool lead = a.order == 0;
-	Step welcome = fx([a, tier, lead](Pet &dd) {
+	d.party_until = d.now + R.stay + 120;
+	Step announce = fx([a, tier, lead](Pet &dd) {
 		if (!lead)
 			return;
 		raid_label(dd, a);
 		if (dd.owner->raid.confetti) {
-			confetti(dd, tier);
+			confetti(dd, tier, tier == 2);
 			sound(dd, "party");
 		}
+	});
+	Step encore = fx([tier, lead](Pet &dd) {   // (no sound: the pop was the announcement's)
+		if (lead && tier >= 1 && dd.owner->raid.confetti)
+			confetti(dd, 0, false);
 	});
 	std::vector<Step> s;
 	if (R.style == "chill") {
 		// looks over, pleased, and sends hearts their way
 		face_alert(d);
 		mark(d, "bang", "bang", 1.0);
-		s = {wake, call("notice"), hold("look", 1.3), welcome, say("cheer"), fx([tier](Pet &dd) { hearts(dd, 4 + 3 * tier); })};
+		s = {wake, call("notice"), hold("look", 0.5), announce, hold("look", 0.8), say("cheer"),
+		     fx([tier](Pet &dd) { hearts(dd, 4 + 3 * tier); })};
 		if (tier >= 1)
 			s.push_back(hop(9, 3));
-		if (tier >= 2)
+		if (tier >= 2) {
+			s.push_back(encore);
 			s.push_back(hop(12, 5));
+		}
 		s.push_back(loops("clean", 2));
 	} else if (R.style == "zoomies") {
 		// tears up and down the floor, more for a bigger raid
 		bang(d, true);
 		face_alert(d);
 		d.sq = 0.3;
-		s = {wake, call("notice"), get_down};
+		s = {wake, call("notice"), hold("look", 0.4), announce, get_down};
 		for (int i = 0; i < 2 + 2 * tier; i++)
 			s.push_back(long_lap);
 		s.push_back(to_alert(a.order));
-		s.push_back(welcome);
 		s.push_back(say("cheer"));
+		s.push_back(encore);
 		s.push_back(hop(16, 3 + 2 * tier));
 		if (tier >= 1)
 			s.push_back(hop(12, 0));
@@ -1449,10 +1522,12 @@ static void run_raid(Pet &d, const Alert &a)
 		// startled at first ("?"), then it sees they're friends
 		face_alert(d);
 		mark(d, "what", "mark", 1.8, true);
-		s = {wake, hold(d.pack->has("scared") ? "scared" : "look", 1.4), hold("look", 0.8), fx([](Pet &dd) { bang(dd, true); }),
-		     call("notice"), get_down, to_alert(a.order), welcome, say("cheer"), hop(14, 4)};
-		if (tier >= 1)
+		s = {wake, hold(d.pack->has("scared") ? "scared" : "look", 1.4), hold("look", 0.6), fx([](Pet &dd) { bang(dd, true); }),
+		     call("notice"), announce, get_down, to_alert(a.order), say("cheer"), hop(14, 4)};
+		if (tier >= 1) {
 			s.push_back(paw(1, true));
+			s.push_back(encore);
+		}
 		if (tier >= 2)
 			s.push_back(hop(18, 6));
 		s.push_back(loops("clean", 1));
@@ -1461,15 +1536,14 @@ static void run_raid(Pet &d, const Alert &a)
 		bang(d, true);
 		face_alert(d);
 		d.sq = 0.3;
-		s = {wake, call("notice"), get_down};
+		s = {wake, call("notice"), hold("look", 0.4), announce, get_down};
 		for (int i = 0; i <= tier; i++)
 			s.push_back(lap);
 		s.push_back(to_alert(a.order));
-		s.push_back(hold("look", tier ? 0.9 : 1.4));
-		s.push_back(welcome);
 		s.push_back(say("cheer"));
 		s.push_back(hop(14, 4));
 		if (tier >= 1) {
+			s.push_back(encore);
 			s.push_back(hop(17, 6));
 			s.push_back(paw(1, true));
 		}
@@ -1494,28 +1568,43 @@ static void guest_idle(Pet &d)
 	after(d, rnd(0.4, 1.5), decide);
 }
 
+// which way to go about the party: back towards it when it has strayed, else either way
+static double toward_party(const Pet &d)
+{
+	double off = d.x - d.alert_x;
+	if (std::abs(off) > d.W * 0.2)
+		return off > 0 ? -1 : 1;
+	return rnd(0, 1) < 0.5 ? -1 : 1;
+}
+
 static void guest_decide(Pet &d)
 {
 	d.busy = false;
 	d.act = "raid";
-	if (d.now >= d.guest_until) {
-		leave_stage(d, d.x < d.W / 2 ? -1 : 1);
-		return;
-	}
 	double a, b;
 	range(d, a, b);
+	if (d.now >= d.guest_until) {   // a goodbye hop with a heart, then off the nearer side
+		int dir = d.x < d.W / 2 ? -1 : 1;
+		d.guest_until = 1e18;   // (once)
+		face_alert(d);
+		leap(d, d.x, d.y, d.on, rnd(10, 14) * d.S, [dir](Pet &dd) {
+			hearts(dd, 1);
+			leave_stage(dd, dir);
+		});
+		return;
+	}
 	double r = rnd(0, 1);
 	if (r < 0.28) {
 		leap(d, clampd(d.x + rnd(-8, 8) * d.S, a, b), d.y, d.on, rnd(9, 19) * d.S, [](Pet &dd) {
-			if (rnd(0, 1) < 0.6)
-				hearts(dd, rnd_int(1, 3));
+			if (rnd(0, 1) < 0.35)
+				hearts(dd, rnd_int(1, 2));
 			guest_idle(dd);
 		});
 	} else if (r < 0.48) {
-		double dist = rnd(0.03, 0.12) * d.W * (rnd(0, 1) < 0.5 ? -1 : 1);
+		double dist = rnd(0.03, 0.1) * d.W * toward_party(d);
 		walk_to(d, clampd(d.x + dist, a, b), "walk", guest_idle);
 	} else if (r < 0.62) {
-		double dist = rnd(0.1, 0.25) * d.W * (rnd(0, 1) < 0.5 ? -1 : 1);
+		double dist = rnd(0.08, 0.2) * d.W * toward_party(d);
 		walk_to(d, clampd(d.x + dist, a, b), "run", guest_idle);
 	} else if (r < 0.76) {
 		face_alert(d);
@@ -1536,9 +1625,11 @@ void guest_arrive(Pet &d, int dir, int i)
 {
 	enter_stage(d, dir);
 	d.act = "raid";
-	// spread over the floor, the first ones furthest in
-	double to = clampd(rnd(0.08, 0.5) + (i < 3 ? 0.12 : 0), 0.06, 0.62);
-	leap(d, nearest_floor_x(d, d.W * (dir < 0 ? to : 1 - to)), d.floorY, On::Floor, rnd(24, 40) * d.S, [](Pet &dd) {
+	// round the party (where the pets gather), each a little further out, on the side it came from
+	// or just past the middle
+	double spread = (0.04 + 0.035 * std::min(i, 8)) * d.W * rnd(0.7, 1.15);
+	double to = clampd(d.alert_x + (rnd(0, 1) < 0.75 ? dir : -dir) * spread, d.W * 0.05, d.W * 0.95);
+	leap(d, nearest_floor_x(d, to), d.floorY, On::Floor, rnd(24, 40) * d.S, [](Pet &dd) {
 		hearts(dd, rnd_int(1, 2));
 		sound(dd, "cheer");
 		guest_idle(dd);
@@ -2106,9 +2197,12 @@ static Step to_ball(double gap)
 		range(d, a, b);
 		double x = clampd(ball_rest(d) - d.ball.dir * (reach(d) + gap * d.S), a, b);
 		walk_to(d, x, std::abs(x - d.x) > 30 * d.S ? "run" : "walk", [n](Pet &dd) {
+			dd.ball_aim_tx = -1e9;
 			face_ball(dd);
 			n(dd);
 		});
+		if (d.mode == Mode::Move)
+			d.ball_aim_tx = d.tx;   // (lining up: it doesn't shove the ball off as it gets there)
 	};
 }
 
@@ -2117,13 +2211,36 @@ static bool pawable(Pet &d)
 {
 	const Ball &b = d.ball;
 	double off = (b.x - d.x) * d.face;   // ahead of it (+)
-	return d.has_ball && !b.going && off > -ball_r(d) && off < reach(d) + 10 * d.S && b.y > d.floorY - 24 * d.S;
+	return d.has_ball && !b.going && off > -1.5 * ball_r(d) && off < reach(d) + 14 * d.S && b.y > d.floorY - 24 * d.S;
+}
+
+// before a paw goes out: if the ball drifted out of reach meanwhile (still rolling, or nudged), a
+// quick step up to it again, so the swipe connects
+static void reaim(Pet &d, Next n)
+{
+	if (pawable(d) || !ball_here(d)) {
+		n(d);
+		return;
+	}
+	double a, b;
+	range(d, a, b);
+	double side = d.ball.x >= d.x ? 1 : -1;
+	double x = clampd(d.ball.x - side * reach(d) * 0.85, a, b);
+	walk_to(d, x, std::abs(x - d.x) > 30 * d.S ? "run" : "walk", [n](Pet &dd) {
+		dd.ball_aim_tx = -1e9;
+		face_ball(dd);
+		n(dd);
+	});
+	if (d.mode == Mode::Move)
+		d.ball_aim_tx = d.tx;
 }
 
 // a swat: sends it rolling (and a little up) the way it faces, if it's in reach
 static Step bat(double lo, double hi, bool bye = false)
 {
 	return [lo, hi, bye](Pet &d, Next n) {
+		reaim(d, [lo, hi, bye, n](Pet &d) {
+		face_ball(d);
 		play(d, "paw");
 		double half = anim_len(d, "paw", 1) / 2;
 		after(d, half, [lo, hi, bye, half, n](Pet &dd) {
@@ -2137,12 +2254,14 @@ static Step bat(double lo, double hi, bool bye = false)
 			}
 			after(dd, half, n);
 		});
+		});
 	};
 }
 
 // a flick straight up, to watch it come down
-static void toss(Pet &d, Next n)
+static void toss_now(Pet &d, Next n)
 {
+	face_ball(d);
 	play(d, "paw");
 	double half = anim_len(d, "paw", 1) / 2;
 	after(d, half, [half, n](Pet &dd) {
@@ -2153,6 +2272,7 @@ static void toss(Pet &d, Next n)
 		after(dd, half, n);
 	});
 }
+static void toss(Pet &d, Next n) { reaim(d, [n](Pet &dd) { toss_now(dd, n); }); }
 
 // eyes on it until it settles (or a few seconds)
 static void watch_ball(Pet &d, Next n)
@@ -2346,7 +2466,7 @@ static void tick_ball(Pet &d, double dt)
 	b.x = clampd(b.x, b.lo, b.hi);
 
 	// the pet walks into it: pushed ahead, a bit faster than it walks
-	if (!b.going && d.on == On::Floor && d.mode == Mode::Move && b.y > floor - 2 * r) {
+	if (!b.going && d.on == On::Floor && d.mode == Mode::Move && d.tx != d.ball_aim_tx && b.y > floor - 2 * r) {
 		double off = (b.x - d.x) * d.face;
 		int heading = d.tx > d.x ? 1 : -1;
 		if (heading == d.face && off > 0 && off < reach(d) && b.vx * d.face < d.speed * 1.2) {
@@ -2375,6 +2495,341 @@ static void tick_ball(Pet &d, double dt)
 		if (b.fade <= 0)
 			d.has_ball = false;
 	}
+}
+
+// ------------------------------------------------------------------ stunts (channel points)
+
+// A channel-point reward that takes the pet over for a while. It waits until the pet is on its feet
+// and any alert it's acting out is done (start_stunt, from react), then cuts in. Alerts and chat
+// reactions wait for it in turn, and it ends with the pet on its feet.
+//   spin     a scan line turns it into a 3D estimate of itself (model3d.hpp), which spins to the
+//            "OIIA" chant, fast on each "i" and lazy on the "o" and "a", then it scans back to flat, dizzy
+
+static const double PI = 3.14159265358979;
+
+// The spin's chant: the "OIIA" cat's chant (data/sounds/default/spin), four bursts of
+// "o-i-a-i-o-i-i-i-a" with pauses between. The motion follows this table, not the sound file (a
+// character's own "spin" sound can be anything): it spins fast on each "i", lazily on the "o" and
+// "a", and in a long pause it freezes: a cut to its flat self, legs and all, held on one frame,
+// staring, until the next burst cuts back to 3D. Timed from the sound: change both together.
+struct Syl {
+	char v;         // the vowel: 'o', 'i' or 'a', or ' ' for a pause
+	double len;     // seconds
+};
+static const std::vector<Syl> &chant()
+{
+	static const std::vector<Syl> all = [] {
+		// the short burst (first and last) and the long one (second and third)
+		const Syl short_b[] = {{'o', 0.300}, {'i', 0.110}, {'a', 0.205}, {'i', 0.100}, {'o', 0.210},
+		                       {'i', 0.105}, {'i', 0.105}, {'i', 0.105}, {'a', 0.300}};
+		const Syl long_b[] = {{'o', 0.520}, {'i', 0.125}, {'a', 0.290}, {'i', 0.135}, {'o', 0.270},
+		                      {'i', 0.145}, {'i', 0.140}, {'i', 0.140}, {'a', 0.390}};
+		std::vector<Syl> v;
+		auto burst = [&](const Syl *b, size_t n, double pause) {
+			v.insert(v.end(), b, b + n);
+			v.push_back({' ', pause});
+		};
+		burst(short_b, std::size(short_b), 1.180);
+		burst(long_b, std::size(long_b), 1.180);
+		burst(long_b, std::size(long_b), 0.305);
+		burst(short_b, std::size(short_b), 0.185);
+		return v;
+	}();
+	return all;
+}
+static const double TURNS_I = 4.0, TURNS_LAZY = 0.8;   // how fast it spins on an "i", and otherwise (turns a second)
+static const double LONG_PAUSE = 0.5;                  // a pause this long: it freezes, flat
+static const int SPIN_CYCLES_MAX = 3;   // redeems while it spins add cycles, up to this many in all
+static const double SCAN_IN = 0.7, SCAN_OUT = 0.5, DIZZY = 1.6;
+static const double PLOP = 0.16, RISE = 0.22;   // its legs left off: how long it takes to sink onto where they were, and to stand up again
+static const double SPIN_SCALE = 2;   // how big it spins (2: twice its size, so its pixels stay whole)
+
+static double cycle_len()
+{
+	static const double len = [] {
+		double t = 0;
+		for (const Syl &s : chant())
+			t += s.len;
+		return t;
+	}();
+	return len;
+}
+
+// stops a sound role's files wherever they're playing (a stunt cut short)
+static void hush(Pet &d, const char *role)
+{
+	if (!d.pack)
+		return;
+	auto it = d.pack->sounds.find(role);
+	if (it == d.pack->sounds.end())
+		return;
+	for (auto &f : it->second.files) {
+		auto c = d.clips.find(f);
+		if (c == d.clips.end() || !c->second)
+			continue;
+		if (d.mixer)
+			d.mixer->stop(c->second.get());
+		if (d.ears)
+			d.ears->stop(c->second.get());
+	}
+}
+
+static void stunt_phase(Pet &d, int ph)
+{
+	d.stunt.phase = ph;
+	d.stunt.pt = 0;
+}
+
+// an alert (or a rip out of the chat) it's acting out isn't cut short by a stunt
+static bool keeps_going(const std::string &act)
+{
+	return act == "follow" || act == "sub" || act == "gift" || act == "bits" || act == "raid" || act == "automod" ||
+	       act == "yank";
+}
+
+// from now on it's drawn as the 3D estimate of itself (its "spin" pose, else its first idle frame,
+// hat and all)
+static void go_solid(Pet &d)
+{
+	play(d, "idle");
+	d.fixed.clear();
+	build_model(d, d.pack->spin_cell());   // (none for a huge frame: it turns like a card)
+	d.stunt.solid = true;
+}
+
+// its legs are left off (Pet::hide_legs): it sinks onto where they were
+static bool legless(const Pet &d) { return d.stunt.solid && d.model && d.model->legs_h > 0; }
+
+// sinking onto where its legs were, `t` seconds in: it drops, and plops. Returns the squash to add
+// to its own (a squash that wobbles out).
+static double plop(Pet &d, double t)
+{
+	if (!legless(d))
+		return 0;
+	d.stunt.drop = std::min(1.0, (t / PLOP) * (t / PLOP));
+	return t > PLOP ? -0.2 * std::exp(-(t - PLOP) * 9) * std::cos((t - PLOP) * 28) : 0;
+}
+
+// stars round its head
+static void dizzy_stars(Pet &d)
+{
+	double hy = d.y - (head_room(d) + 1) * d.px;
+	for (int i = 0; i < 5; i++) {
+		double a = i * 2 * PI / 5 + rnd(-0.3, 0.3);
+		Part p;
+		p.k = Part::K::Spark;
+		p.t = -i * 0.08;
+		p.life = rnd(0.7, 1.0);
+		p.x = d.x + std::cos(a) * 5 * d.S;
+		p.y = hy + std::sin(a) * 2 * d.S;
+		p.vx = std::cos(a + PI / 2) * 22 * d.S;
+		p.vy = std::sin(a + PI / 2) * 8 * d.S;
+		spawn(d, p);
+	}
+}
+
+bool start_stunt(Pet &d)
+{
+	if (d.in_stunt())
+		return true;
+	if (d.stunts_due.empty() || !d.pack || d.mode == Mode::Air || d.has_alert || d.leaving)
+		return false;
+	if (d.busy && keeps_going(d.act))
+		return false;
+	StuntReq r = d.stunts_due.front();
+	d.stunts_due.pop_front();
+	interrupt(d);
+	d.busy = true;
+	d.bobbing = false;
+	d.sq = 0;
+	d.stunt = Stunt();
+	Stunt &st = d.stunt;
+	st.kind = r.kind;
+	st.user = r.user;
+	st.color = r.color;
+	d.act = r.kind;
+	std::string who = r.user.empty() ? "someone" : r.user, rest;
+	if (r.kind == "spin") {
+		rest = " made " + d.name + " 3D";
+		go_solid(d);
+		st.scan = 0;
+		st.spin_end = cycle_len();
+		sound(d, "scan");
+	}
+	set_label(d, who, r.color, &rest, 5);
+	info("pet: stunt %s from %s", r.kind.c_str(), who.c_str());
+	return true;
+}
+
+bool more_spin(Pet &d, const std::string &user, const std::string &color)
+{
+	Stunt &st = d.stunt;
+	if (st.kind != "spin" || st.phase > 1 || st.spin_end >= SPIN_CYCLES_MAX * cycle_len() - 0.01)
+		return false;   // (winding down, or spun as long as it does: it waits its turn)
+	st.spin_end += cycle_len();
+	static const std::string more = " keeps it spinning";
+	set_label(d, user.empty() ? "someone" : user, color, &more, 4);
+	return true;
+}
+
+// back to its usual doings, on its feet (walking back onto the floor if it landed off it)
+static void finish_stunt(Pet &d)
+{
+	d.stunt = Stunt();
+	d.model.reset();
+	d.busy = false;
+	d.fixed.clear();
+	d.jx = 0;
+	d.mode = Mode::Ground;
+	if (d.on == On::Floor && !d.segs.empty() && !seg_at(d, d.x))
+		walk_to(d, nearest_floor_x(d, d.x), "walk", idle_then_decide);
+	else
+		idle_then_decide(d);
+}
+
+void end_stunt(Pet &d)
+{
+	for (const char *role : {"spin", "scan"})
+		hush(d, role);
+	d.stunt = Stunt();
+	d.stunts_due.clear();
+	d.model.reset();
+	d.jx = 0;
+}
+
+static void tick_spin(Pet &d, double dt)
+{
+	Stunt &st = d.stunt;
+	switch (st.phase) {
+	case 0:   // the scan line comes down, leaving it 3D
+		st.scan = std::min(1.0, st.pt / SCAN_IN);
+		if (st.pt >= SCAN_IN) {
+			st.scan = -1;
+			stunt_phase(d, 1);
+		}
+		break;
+	case 1: {   // the chant: each cycle starts the sound again
+		double C = cycle_len();
+		if (st.pt >= st.cycle * C && st.pt < st.spin_end) {
+			sound(d, "spin");
+			st.cycle++;
+		}
+		double ph = std::fmod(st.pt, C), s0 = 0;
+		const Syl *sy = &chant()[0];
+		for (const Syl &s : chant()) {
+			sy = &s;
+			if (ph < s0 + s.len)
+				break;
+			s0 += s.len;
+		}
+		double frac = std::clamp((ph - s0) / sy->len, 0.0, 1.0);
+		int si = (int)(sy - &chant()[0]);
+		if (si != st.syl) {   // a new syllable: the disco light changes color
+			st.syl = si;
+			if (sy->v != ' ')
+				st.beat++;
+		}
+		if (sy->v == ' ' && sy->len >= LONG_PAUSE) {
+			// the freeze: flat again, legs and all, facing the way it stood, dead still
+			if (!st.flat) {
+				st.flat = true;
+				st.angle = std::round(st.angle / (2 * PI)) * 2 * PI;
+				st.spin_v = 0;
+			}
+			st.lift = 0;
+			d.sq = 0;
+			st.disco = 0;   // (the lights cut with it)
+		} else {
+			if (st.flat) {   // the cut back to 3D: it sinks onto its belly again
+				st.flat = false;
+				st.thaw = st.pt;
+			}
+			double want = (sy->v == 'i' ? TURNS_I : TURNS_LAZY) * 2 * PI * (d.face >= 0 ? 1 : -1);
+			st.spin_v += (want - st.spin_v) * (1 - std::exp(-dt / 0.05));
+			st.angle += st.spin_v * dt;
+			bool fast = sy->v == 'i';
+			st.lift = fast ? std::sin(PI * frac) * 2.5 * d.S : 0;   // a little hop on each "i"
+			d.sq = (fast ? 0.06 : sy->v == ' ' ? 0 : -0.04) * std::sin(PI * frac) + plop(d, st.pt - st.thaw);
+			st.disco += (1 - st.disco) * (1 - std::exp(-dt / 0.06));   // (and slam back on)
+		}
+		st.scale += (SPIN_SCALE - st.scale) * (1 - std::exp(-dt * 6));   // it grows to show off
+		if (st.pt >= st.spin_end) {
+			// it slows steadily to face the way it did: the next whole turn a little way past where
+			// it's headed, slowing just enough to stop there
+			double way = st.spin_v >= 0 ? 1 : -1;
+			if (std::abs(st.spin_v) < 6)
+				st.spin_v = 6 * way;
+			double ahead = st.angle + st.spin_v * 0.3;
+			st.target = way > 0 ? std::ceil(ahead / (2 * PI)) * 2 * PI : std::floor(ahead / (2 * PI)) * 2 * PI;
+			st.lift = 0;
+			st.flat = false;
+			stunt_phase(d, 2);
+		}
+		break;
+	}
+	case 2: {
+		double left = st.target - st.angle;   // (same sign as spin_v until it gets there)
+		double slow = st.spin_v * st.spin_v / (2 * std::max(1e-3, std::abs(left)));
+		double v = st.spin_v - (st.spin_v > 0 ? 1 : -1) * slow * dt;
+		st.scale += (1 - st.scale) * (1 - std::exp(-dt * 6));
+		if (v * st.spin_v <= 0 || std::abs(left) <= std::abs(v * dt) || st.pt > 2) {
+			st.angle = 0;
+			st.spin_v = 0;
+			st.scale = 1;
+			st.scan = 1;
+			stunt_phase(d, 3);
+		} else {
+			st.spin_v = v;
+			st.angle += v * dt;
+		}
+		break;
+	}
+	case 3: {   // it stands up again (its legs left off), then the scan line goes back up, leaving it flat
+		st.disco = std::max(0.0, st.disco - dt / 0.35);
+		double rise = legless(d) ? RISE : 0;
+		if (st.pt < rise) {
+			double u = st.pt / rise;
+			st.drop = 1 - u * u * (3 - 2 * u);
+			break;
+		}
+		st.drop = 0;
+		st.scan = std::max(0.0, 1 - (st.pt - rise) / SCAN_OUT);
+		if (st.pt >= rise + SCAN_OUT) {
+			st.scan = -1;
+			st.solid = false;
+			d.model.reset();
+			dizzy_stars(d);
+			mark(d, "what", "mark", 1.4);
+			stunt_phase(d, 4);
+		}
+		break;
+	}
+	default:   // dizzy: it sways, then shakes it off
+		d.jx = std::sin(st.pt * 10) * 2.5 * d.S * std::max(0.0, 1 - st.pt / DIZZY);
+		if (st.pt >= DIZZY) {
+			sound(d, "question");
+			finish_stunt(d);
+		}
+		break;
+	}
+}
+
+void tick_stunt(Pet &d, double dt)
+{
+	Stunt &st = d.stunt;
+	if (!d.pack) {
+		end_stunt(d);
+		return;
+	}
+	// the character reloaded (the editor saved it): the 3D estimate again, from the new sheet
+	if (st.solid && !d.model)
+		build_model(d, d.pack->spin_cell());
+	st.t += dt;
+	st.pt += dt;
+	if (st.kind == "spin")
+		tick_spin(d, dt);
+	else
+		end_stunt(d);
 }
 
 const char *const MOOD_NAMES[] = {"angry", "swat_chat", "hop_on", "hop_off", "love",  "happy",    "greet",
@@ -2473,6 +2928,8 @@ void react(Pet &d)
 		d.has_toy = false;
 		give_ball(d, d.next_toy_user, d.next_toy_color);
 	}
+	if (start_stunt(d))
+		return;   // a stunt runs to its end: alerts and chat reactions wait (tick_stunt moves it)
 	if (d.mode == Mode::Air)
 		return;
 	if (d.on == On::Perch) {
@@ -2584,6 +3041,8 @@ void react(Pet &d)
 
 void tick_motion(Pet &d, double dt)
 {
+	if (d.hat_pop_due.exchange(false) && d.pack)
+		hat_pop(d);
 	// things that happen on one frame of an animation
 	if (!d.on_frame.empty() && d.fixed.empty()) {
 		const Anim &an = d.pack->anim(d.anim);
@@ -2599,7 +3058,9 @@ void tick_motion(Pet &d, double dt)
 		d.of_col = -1;
 	}
 
-	if (d.mode == Mode::Move) {
+	if (d.in_stunt()) {
+		// (tick_stunt, below, moves it)
+	} else if (d.mode == Mode::Move) {
 		double step = d.speed * dt;
 		if (std::abs(d.tx - d.x) <= step) {
 			d.x = d.tx;
@@ -2651,6 +3112,8 @@ void tick_motion(Pet &d, double dt)
 	} else {
 		d.jx = 0;
 	}
+	if (d.in_stunt())
+		tick_stunt(d, dt);
 
 	if (d.anim == "sleep" && d.mode == Mode::Ground && d.fixed.empty()) {
 		d.z_t -= dt;
@@ -2669,11 +3132,12 @@ void tick_motion(Pet &d, double dt)
 		p.t += dt;
 		// confetti tumbles down: thrown up, slowed by the air, swaying, and it comes to rest on the floor
 		if (p.k == Part::K::Confetti && p.t >= 0) {
-			double drag = std::exp(-dt * (p.big ? 0.9 : 1.9));   // (rain: about 64 S a second at most, a burst 30 S)
-			p.vy = p.vy * drag + 58 * d.S * dt;
+			double u = p.u > 0 ? p.u : d.S;
+			double drag = std::exp(-dt * (p.big ? 0.9 : 1.9));   // (rain: about 64 u a second at most, a burst 30 u)
+			p.vy = p.vy * drag + 58 * u * dt;
 			p.vx *= drag;
 			p.ph += p.f * dt;
-			p.x += (p.vx + std::sin(p.t * 4.2 + p.ph * 0.3) * 9 * d.S) * dt;
+			p.x += (p.vx + std::sin(p.t * 4.2 + p.ph * 0.3) * 9 * u) * dt;
 			p.y += p.vy * dt;
 			if (p.y > d.floorY) {
 				p.y = d.floorY;
@@ -2738,6 +3202,7 @@ void tick_motion(Pet &d, double dt)
 
 void leave_stage(Pet &d, int dir)
 {
+	end_stunt(d);
 	interrupt(d);
 	d.has_alert = d.has_mood = d.has_pet = d.has_toy = d.has_yank_msg = false;
 	d.label_on = false;
@@ -2762,6 +3227,7 @@ void leave_stage(Pet &d, int dir)
 
 void enter_stage(Pet &d, int dir)
 {
+	end_stunt(d);
 	scan(d);
 	d.started = true;
 	d.leaving = d.busy = false;

@@ -8,6 +8,7 @@
 #include <util/platform.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <ctime>
 #include <future>
@@ -18,6 +19,7 @@ namespace obspet {
 static const char *HELIX = "https://api.twitch.tv/helix";
 static const char *EVENTSUB = "wss://eventsub.wss.twitch.tv/ws";
 static const char *KICK_API = "https://api.kick.com/public/v1";
+static const char *YT_API = "https://www.googleapis.com/youtube/v3";
 // Kick's chat socket (Pusher). Kick changes the key now and then: kick_loop asks kick.com for the
 // current one, and uses this one if it can't.
 static const char *KICK_PUSHER_KEY = "34bf7a0ff419a2a775b9";
@@ -52,13 +54,40 @@ static bool twitch_wss(const std::string &url)
 }
 // A count from an event (bits, gifts, raiders): never negative, never absurd.
 static int count_of(long long n) { return (int)std::clamp<long long>(n, 0, 1000000); }
-static std::string pname(const std::string &pf) { return pf == "kick" ? "Kick" : "Twitch"; }
+static std::string pname(const std::string &pf) { return pf == "kick" ? "Kick" : pf == "youtube" ? "YouTube" : "Twitch"; }
+static const char *PLATFORM_IDS[] = {"twitch", "kick", "youtube"};
+// A YouTube chat message's id ("LCC.Cg8KDQoLa..."): letters, digits and - _ . = only (it goes into an address)
+static bool yt_id(const std::string &s)
+{
+	if (s.empty() || s.size() > 256)
+		return false;
+	for (unsigned char c : s)
+		if (!isalnum(c) && c != '-' && c != '_' && c != '.' && c != '=')
+			return false;
+	return true;
+}
+static std::string url_escape(const std::string &s)
+{
+	static const char *hex = "0123456789ABCDEF";
+	std::string out;
+	for (unsigned char c : s) {
+		if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+			out += (char)c;
+		} else {
+			out += '%';
+			out += hex[c >> 4];
+			out += hex[c & 15];
+		}
+	}
+	return out;
+}
 
 static const char *CANT_LISTEN = "Can't connect to your Twitch channel right now.";
 static const char *CANT_LISTEN_KICK = "Can't connect to your Kick channel right now.";
+static const char *CANT_LISTEN_YT = "Can't connect to your YouTube channel right now.";
 static const char *UNLINKED = "You were signed out: this OBS was removed from your account on sindruid.com. To sign in again, "
-			     "click Sign in with Twitch or Sign in with Kick.";
-static const char *TOO_LONG = "Sign-in took too long, so it stopped. Click Sign in with Twitch or Sign in with Kick to start again.";
+			     "click Sign in with Twitch, Kick or YouTube.";
+static const char *TOO_LONG = "Sign-in took too long, so it stopped. Click Sign in with Twitch, Kick or YouTube to start again.";
 
 static void nap(double s, const std::atomic<bool> &stop, std::function<bool()> go_on = nullptr)
 {
@@ -86,6 +115,7 @@ void Hub::start()
 	net_init();
 	load_account();
 	load_automod_log();
+	post_task([this] { retry_pending_signouts(); });
 	scopes_due_ = true;
 	{
 		std::lock_guard<std::mutex> g(m_);
@@ -96,6 +126,7 @@ void Hub::start()
 	mood_ = std::thread([this] { mood_loop(); });
 	twitch_ = std::thread([this] { twitch_loop(); });
 	kick_ = std::thread([this] { kick_loop(); });
+	youtube_ = std::thread([this] { youtube_loop(); });
 }
 
 void Hub::stop()
@@ -105,7 +136,7 @@ void Hub::stop()
 	stop_ = true;
 	net_abort();   // (a request in flight ends now, so OBS never waits on the network to close)
 	cv_.notify_all();
-	for (auto *t : {&worker_, &mood_, &twitch_, &kick_})
+	for (auto *t : {&worker_, &mood_, &twitch_, &kick_, &youtube_})
 		if (t->joinable())
 			t->join();
 	// The character editor closes with OBS: tell the website, so its "Edit characters" says OBS isn't
@@ -170,10 +201,15 @@ HubStatus Hub::status()
 	s.signed_in = acct_.valid();
 	s.login = acct_.twitch.on() ? acct_.twitch.login : "";
 	s.kick_login = acct_.kick.on() ? acct_.kick.login : "";
+	s.yt_login = acct_.youtube.on() ? acct_.youtube.login : "";
+	s.yt_name = acct_.youtube.on() ? (acct_.youtube.name.empty() ? acct_.youtube.login : acct_.youtube.name) : "";
+	s.youtube_live = acct_.youtube.on() && youtube_live_;
+	s.youtube_chat = acct_.youtube.on() ? yt_chat_ : "";
 	s.linking = !link_device_.empty();
 	s.link_platform = link_platform_;
 	s.code = link_code_;
 	s.link_url = link_url_;
+	s.link_direct = link_direct_;
 	s.message = message_;
 	s.twitch_live = twitch_live_;
 	s.kick_live = kick_live_;
@@ -205,10 +241,11 @@ HubStatus Hub::status()
 		if (tw != sl.on.end())
 			r.twitch = tw->second.r, r.twitch_msg = tw->second.msg, r.twitch_look = tw->second.look;
 		if (kk != sl.on.end())
-			r.kick = kk->second.r, r.kick_msg = kk->second.msg;
+			r.kick = kk->second.r, r.kick_msg = kk->second.msg, r.kick_look = kk->second.look;
 	}
 	s.twitch_missing = acct_.twitch.on() ? twitch_missing_ : "";
 	s.kick_missing = acct_.kick.on() ? kick_missing_ : "";
+	s.youtube_missing = acct_.youtube.on() ? youtube_missing_ : "";
 	s.kick_key = kick_key_;
 	s.kick_cluster = kick_cluster_;
 	if (acct_.kick.on()) {
@@ -218,7 +255,7 @@ HubStatus Hub::status()
 	return s;
 }
 
-std::vector<std::string> Hub::platforms_on()
+std::vector<std::string> Hub::platforms_on(bool rewards)
 {
 	std::lock_guard<std::mutex> g(m_);
 	std::vector<std::string> out;
@@ -226,6 +263,8 @@ std::vector<std::string> Hub::platforms_on()
 		out.push_back("twitch");
 	if (acct_.valid() && acct_.kick.on())
 		out.push_back("kick");
+	if (acct_.valid() && acct_.youtube.on() && !rewards)   // (YouTube has no channel points)
+		out.push_back("youtube");
 	return out;
 }
 
@@ -309,6 +348,15 @@ void Hub::load_account_from(obs_data_t *src)
 		acct_.kick.channel_id = str(k.get(), "channel_id");
 		acct_.kick.chatroom_id = str(k.get(), "chatroom_id");
 	}
+	Data y(obs_data_get_obj(d.get(), "youtube"));
+	if (y) {
+		acct_.youtube.access = str(y.get(), "access_token");
+		acct_.youtube.refresh = str(y.get(), "refresh_token");
+		acct_.youtube.user_id = str(y.get(), "user_id");
+		acct_.youtube.login = str(y.get(), "login");
+		acct_.youtube.name = str(y.get(), "name");
+		acct_.youtube.expires_at = obs_data_get_double(y.get(), "expires_at");
+	}
 }
 
 // The account file sits in OBS's per-user plugin config, outside scene collections (so it never
@@ -347,6 +395,16 @@ void Hub::save_account()
 		obs_data_set_string(k.get(), "chatroom_id", a.kick.chatroom_id.c_str());
 		obs_data_set_obj(d.get(), "kick", k.get());
 	}
+	if (a.youtube.on()) {
+		Data y = data_new();
+		obs_data_set_string(y.get(), "access_token", a.youtube.access.c_str());
+		obs_data_set_string(y.get(), "refresh_token", a.youtube.refresh.c_str());
+		obs_data_set_string(y.get(), "user_id", a.youtube.user_id.c_str());
+		obs_data_set_string(y.get(), "login", a.youtube.login.c_str());
+		obs_data_set_string(y.get(), "name", a.youtube.name.c_str());
+		obs_data_set_double(y.get(), "expires_at", a.youtube.expires_at);
+		obs_data_set_obj(d.get(), "youtube", y.get());
+	}
 	std::string sealed = protect(obs_data_get_json(d.get()));
 	if (sealed.empty()) {
 		warn("account: Windows couldn't encrypt the sign-in, so it isn't saved (signing in again is needed after OBS restarts)");
@@ -360,10 +418,15 @@ void Hub::save_account()
 
 // Signs in with a platform, or, already signed in, adds it to the account: the same device sign-in
 // with this install's API token, so the platform joins the account this OBS is in.
-void Hub::sign_in(const std::string &platform)
+void Hub::sign_in(const std::string &platform, bool open)
 {
-	std::string pf = platform == "kick" ? "kick" : "twitch";
-	post_task([this, pf] {
+	std::string pf = platform == "kick" || platform == "youtube" ? platform : "twitch";
+	{
+		std::lock_guard<std::mutex> g(m_);   // (so sign_in_url doesn't hand out the last one's page)
+		link_url_full_.clear();
+		link_error_.clear();
+	}
+	post_task([this, pf, open] {
 		std::string tok;
 		{
 			std::lock_guard<std::mutex> g(m_);
@@ -374,6 +437,18 @@ void Hub::sign_in(const std::string &platform)
 		obs_data_set_string(body.get(), "product", "obspet");   // (a Stream Tools account serves several products)
 		obs_data_set_string(body.get(), "platform", pf.c_str());
 		obs_data_set_string(body.get(), "device_name", name.c_str());
+		// Where the browser can find this OBS on 127.0.0.1, and a secret for this sign-in: then the page
+		// skips the code to compare, and the browser comes back here to finish (signin_return).
+		std::string proof;
+		if (chat_server::start()) {
+			std::random_device rd;   // (the OS's CSPRNG on MSVC)
+			char hex[65];
+			for (int i = 0; i < 32; i++)
+				snprintf(hex + i * 2, 3, "%02x", (unsigned)(rd() & 0xFF));
+			proof = hex;
+			obs_data_set_int(body.get(), "port", chat_server::port());
+			obs_data_set_string(body.get(), "proof", proof.c_str());
+		}
 		std::vector<std::string> hs = {"Content-Type: application/json"};
 		if (!tok.empty())
 			hs.push_back("Authorization: Bearer " + tok);
@@ -381,6 +456,8 @@ void Hub::sign_in(const std::string &platform)
 		Data d = data_json(r.body);
 		if (r.status == 401) {
 			signed_out(UNLINKED);
+			std::lock_guard<std::mutex> g(m_);
+			link_error_ = message_.empty() ? "Signed out. Try signing in again." : message_;
 			return;
 		}
 		if (!r.ok() || !d) {
@@ -388,6 +465,7 @@ void Hub::sign_in(const std::string &platform)
 			std::string why = d ? str(d.get(), "message") : "";
 			std::lock_guard<std::mutex> g(m_);
 			message_ = !why.empty() && r.status ? why : "Couldn't reach sindruid.com. Check that this PC is online, then try again.";
+			link_error_ = message_;
 		} else {
 			std::string url = str(d.get(), "verification_uri_complete");
 			{
@@ -397,12 +475,14 @@ void Hub::sign_in(const std::string &platform)
 				link_url_ = str(d.get(), "verification_uri");
 				link_url_full_ = url;
 				link_platform_ = pf;
+				link_direct_ = !proof.empty() && obs_data_get_bool(d.get(), "loopback");   // (an older site: the code to compare)
+				link_proof_ = link_direct_ ? proof : "";
 				link_every_ = std::max(2.0, (double)obs_data_get_int(d.get(), "interval"));
 				link_expires_ = now_s() + (double)obs_data_get_int(d.get(), "expires_in");
 				link_next_ = now_s() + link_every_;
 				message_.clear();
 			}
-			if (!getenv("OBSPET_NO_BROWSER"))   // (tests)
+			if (open && !getenv("OBSPET_NO_BROWSER"))   // (tests)
 				open_url(url);
 		}
 		notify();
@@ -412,23 +492,153 @@ void Hub::sign_in(const std::string &platform)
 void Hub::sign_out()
 {
 	post_task([this] {
-		std::string tok;
+		std::string tok, yt;
 		{
 			std::lock_guard<std::mutex> g(m_);
 			tok = acct_.api_token;
+			yt = acct_.youtube.refresh;
 			acct_ = Account();
 			link_device_.clear();
 			link_code_.clear();
 			message_ = "Signed out. The pet still walks about, but won't react to your channel until you sign in again.";
 			rewards_.clear();
 		}
-		if (!tok.empty())
-			http("POST", backend() + "/streamtools/api/device/signout", {"Authorization: Bearer " + tok});
+		// (with YouTube, the site forgets the channel now: YouTube's policies, within 7 days of a sign-out)
+		if (!tok.empty() && !site_signout(tok, !yt.empty()))
+			add_pending_signout(tok, !yt.empty(), "");
 		twitch_gen_++;
 		kick_gen_++;
+		youtube_gen_++;
 		save_account();
+		forget_youtube(yt);
 		notify();
 	});
+}
+
+// Tells sindruid.com this OBS signed out (and whether it had YouTube). -> it got there (or the
+// sign-in was already gone there)
+bool Hub::site_signout(const std::string &api_token, bool youtube)
+{
+	HttpResult r = http("POST", backend() + "/streamtools/api/device/signout",
+			    {"Authorization: Bearer " + api_token, "Content-Type: application/json"}, youtube ? "{\"youtube\":true}" : "{}");
+	return r.ok() || r.status == 401;
+}
+
+// Revokes a YouTube refresh token with Google. -> done (or Google had already ended it)
+static bool revoke_youtube(const std::string &refresh_token)
+{
+	HttpResult r = http("POST", "https://oauth2.googleapis.com/revoke", {"Content-Type: application/x-www-form-urlencoded"},
+			    "token=" + url_escape(refresh_token));
+	return r.ok() || r.status == 400;   // (400: invalid_token, already ended)
+}
+
+// A sign-out that couldn't reach sindruid.com or Google (this PC was offline) is kept, encrypted like
+// the sign-in, and tried again each time OBS starts, until both have heard it. Entries: "api_token" +
+// "youtube" (tell the site), "revoke" (a YouTube refresh token to revoke with Google).
+void Hub::add_pending_signout(const std::string &api_token, bool youtube, const std::string &revoke)
+{
+	std::lock_guard<std::mutex> g(pending_m_);
+	Data o = data_new();
+	obs_data_set_string(o.get(), "api_token", api_token.c_str());
+	obs_data_set_bool(o.get(), "youtube", youtube);
+	obs_data_set_string(o.get(), "revoke", revoke.c_str());
+	std::vector<std::string> list = load_pending_signouts();
+	list.push_back(obs_data_get_json(o.get()));
+	save_pending_signouts(list);
+	warn("sign-out: couldn't reach %s; trying again when OBS next starts", api_token.empty() ? "Google" : "sindruid.com");
+}
+
+void Hub::retry_pending_signouts()
+{
+	std::lock_guard<std::mutex> g(pending_m_);
+	std::vector<std::string> list = load_pending_signouts(), left;
+	for (auto &json : list) {
+		Data o = data_json(json);
+		if (!o)
+			continue;
+		std::string tok = str(o.get(), "api_token"), rv = str(o.get(), "revoke");
+		bool yt = obs_data_get_bool(o.get(), "youtube");
+		if (!tok.empty() && site_signout(tok, yt))
+			tok.clear();
+		if (!rv.empty() && revoke_youtube(rv)) {
+			info("YouTube: access revoked with Google (a sign-out from before)");
+			rv.clear();
+		}
+		if (tok.empty() && rv.empty())
+			continue;
+		obs_data_set_string(o.get(), "api_token", tok.c_str());
+		obs_data_set_string(o.get(), "revoke", rv.c_str());
+		left.push_back(obs_data_get_json(o.get()));
+	}
+	if (left.size() != list.size())
+		save_pending_signouts(left);
+}
+
+std::vector<std::string> Hub::load_pending_signouts()
+{
+	std::vector<std::string> out;
+	Data f(obs_data_create_from_json_file(config_path("signout-pending.json").c_str()));
+	std::string json;
+	if (!f || !unprotect(str(f.get(), "protected"), json))
+		return out;
+	Data d(obs_data_create_from_json(json.c_str()));
+	obs_data_array_t *arr = d ? obs_data_get_array(d.get(), "list") : nullptr;
+	for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
+		Data o(obs_data_array_item(arr, i));
+		out.push_back(obs_data_get_json(o.get()));
+	}
+	obs_data_array_release(arr);
+	return out;
+}
+
+void Hub::save_pending_signouts(const std::vector<std::string> &list)
+{
+	std::string path = config_path("signout-pending.json");
+	if (list.empty()) {
+		os_unlink(path.c_str());
+		return;
+	}
+	Data d = data_new();
+	obs_data_array_t *arr = obs_data_array_create();
+	for (auto &json : list) {
+		Data o = data_json(json);
+		if (o)
+			obs_data_array_push_back(arr, o.get());
+	}
+	obs_data_set_array(d.get(), "list", arr);
+	obs_data_array_release(arr);
+	std::string sealed = protect(obs_data_get_json(d.get()));
+	if (sealed.empty())
+		return;
+	os_mkdirs(config_path("").c_str());
+	d = data_new();
+	obs_data_set_string(d.get(), "protected", sealed.c_str());
+	obs_data_save_json_safe(d.get(), path.c_str(), "tmp", "bak");
+}
+
+// YouTube's sign-in is over here (signed out, or the account or the platform ended it): Google is told
+// to end the grant (YouTube's policies: revoke at once when the streamer signs out; that ends it for
+// every OBS signed in with this channel), and the YouTube data kept on this PC goes: the chat lines
+// for OBSPETS Chat and what Auto mod caught on YouTube. `refresh_token`: the one to revoke ("" = none).
+void Hub::forget_youtube(const std::string &refresh_token)
+{
+	if (!refresh_token.empty()) {
+		if (revoke_youtube(refresh_token))
+			info("YouTube: access revoked with Google");
+		else
+			add_pending_signout("", false, refresh_token);
+	}
+	bool had;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		yt_recent_.clear();
+		size_t n = automod_log_.size();
+		automod_log_.erase(std::remove_if(automod_log_.begin(), automod_log_.end(), [](const AutomodEntry &e) { return e.platform == "youtube"; }),
+				   automod_log_.end());
+		had = automod_log_.size() != n;
+	}
+	if (had)
+		save_automod_log();
 }
 
 void Hub::cancel_sign_in()
@@ -442,6 +652,13 @@ void Hub::cancel_sign_in()
 		}
 		notify();
 	});
+}
+
+std::string Hub::sign_in_url(std::string &err)
+{
+	std::lock_guard<std::mutex> g(m_);
+	err = link_error_;
+	return link_device_.empty() ? std::string() : link_url_full_;
 }
 
 void Hub::open_sign_in_page()
@@ -458,8 +675,10 @@ void Hub::open_sign_in_page()
 // The account is gone (unlinked on the website): forget it and say why.
 void Hub::signed_out(const std::string &why)
 {
+	std::string yt;
 	{
 		std::lock_guard<std::mutex> g(m_);
+		yt = acct_.youtube.refresh;
 		acct_ = Account();
 		message_ = why;
 		rewards_.clear();
@@ -471,25 +690,33 @@ void Hub::signed_out(const std::string &why)
 	}
 	twitch_gen_++;
 	kick_gen_++;
+	youtube_gen_++;
 	save_account();
 	save_automod_log();
 	notify();
+	if (!yt.empty())
+		post_task([this, yt] { forget_youtube(yt); });
 }
 
 // One platform's sign-in is over (disconnected on the website, or the platform ended it): forget
 // just that one, say why.
 void Hub::drop(const std::string &pf, const std::string &why)
 {
+	std::string yt;
 	{
 		std::lock_guard<std::mutex> g(m_);
+		if (pf == "youtube")
+			yt = acct_.youtube.refresh;
 		plat(pf) = Platform();
 		for (auto &kv : rewards_)
 			kv.second.on.erase(pf);
 		message_ = why;
 	}
-	(pf == "kick" ? kick_gen_ : twitch_gen_)++;
+	gen_of(pf)++;
 	save_account();
 	notify();
+	if (pf == "youtube")
+		post_task([this, yt] { forget_youtube(yt); });
 }
 
 void Hub::poll_link()
@@ -541,7 +768,7 @@ void Hub::poll_link()
 			std::string why = str(d.get(), "message");   // (e.g. "not_owned": the account hasn't bought OBSPETS)
 			message_ = err == "expired_token" ? TOO_LONG
 				   : !why.empty()         ? why
-							  : "Sign-in didn't finish. Click Sign in with Twitch or Sign in with Kick to try again.";
+							  : "Sign-in didn't finish. Click Sign in with Twitch, Kick or YouTube to try again.";
 		} else {
 			if (!api.empty() && api != acct_.api_token) {
 				acct_ = Account();   // a new install's sign-in: start clean
@@ -556,22 +783,23 @@ void Hub::poll_link()
 			P.user_id = str(o.get(), "user_id");
 			P.login = str(o.get(), "login");
 			P.expires_at = wall() + (double)obs_data_get_int(o.get(), "expires_in");
+			if (got == "youtube")
+				P.name = str(o.get(), "display_name");
 			message_.clear();
 			cfg_at_ = -1e9;   // fetch the page's settings now
 			for (auto &kv : rewards_) {   // look for the rewards on this channel
 				kv.second.on.erase(got);
 				kv.second.checked = -1e9;
 			}
-			(got == "kick" ? kick_fails_ : twitch_fails_) = 0;
-			(got == "kick" ? kick_missing_ : twitch_missing_).clear();
+			fails_of(got) = 0;
+			missing_of(got).clear();
 			scopes_due_ = true;
 			info("signed in to sindruid.com with %s as %s", pname(got).c_str(), P.login.c_str());
 		}
 	}
-	if (fresh || got == "twitch")
-		twitch_gen_++;
-	if (fresh || got == "kick")
-		kick_gen_++;
+	for (const char *pf : PLATFORM_IDS)
+		if (fresh || got == pf)
+			gen_of(pf)++;
 	save_account();
 	notify();
 }
@@ -681,7 +909,7 @@ void Hub::fetch_config()
 		}
 		// a platform disconnected on the website (or swapped for another account): stop using it here
 		Data pl(obs_data_get_obj(d.get(), "platforms"));
-		for (const char *pf : {"twitch", "kick"}) {
+		for (const char *pf : PLATFORM_IDS) {
 			Data one(pl ? obs_data_get_obj(pl.get(), pf) : nullptr);
 			if (pl && plat(pf).on() && (!one || str(one.get(), "user_id") != plat(pf).user_id))
 				gone.push_back(pf);
@@ -818,14 +1046,15 @@ void Hub::delete_message(const std::string &msg_id)
 			ours_.insert(msg_id);   // (its delete event comes back: that's us, not a mod)
 			uid = acct_.twitch.user_id;
 		}
-		if (!safe_id(msg_id) || (pf != "kick" && !safe_id(uid))) {
+		if (pf == "youtube" ? !yt_id(msg_id) : !safe_id(msg_id) || (pf != "kick" && !safe_id(uid))) {
 			warn("not deleting a chat message with an unexpected id");
 			automod_done(msg_id, 2, "Its id looked wrong, so it was left.");
 			return;
 		}
-		long st = pf == "kick" ? kick_api("DELETE", "/chat/" + msg_id, "", nullptr)
-				       : helix("DELETE", "/moderation/chat?broadcaster_id=" + uid + "&moderator_id=" + uid + "&message_id=" + msg_id,
-					       "", nullptr);
+		long st = pf == "kick"	  ? kick_api("DELETE", "/chat/" + msg_id, "", nullptr)
+			  : pf == "youtube" ? yt_api("DELETE", "/liveChat/messages?id=" + url_escape(msg_id), "", nullptr)
+					    : helix("DELETE", "/moderation/chat?broadcaster_id=" + uid + "&moderator_id=" + uid + "&message_id=" + msg_id,
+						    "", nullptr);
 		if (st == 204 || st == 200 || st == 404) {   // (404: it was gone already)
 			info("deleted a spam message from %s chat", pname(pf).c_str());
 			automod_done(msg_id, 1, "");
@@ -865,7 +1094,8 @@ void Hub::automod_state(HubStatus &s)
 	bool any = std::any_of(profiles_.begin(), profiles_.end(), [](const auto &kv) { return kv.second.on && kv.second.allow_delete; });
 	// every platform it's signed in with lacks the permission to delete
 	auto lacks = [](const std::string &missing) { return missing.find("Auto mod") != std::string::npos; };
-	bool may = (acct_.twitch.on() && !lacks(twitch_missing_)) || (acct_.kick.on() && !lacks(kick_missing_));
+	bool may = (acct_.twitch.on() && !lacks(twitch_missing_)) || (acct_.kick.on() && !lacks(kick_missing_)) ||
+		   (acct_.youtube.on() && !lacks(youtube_missing_));
 	// a message no check has answered for a while (the AI or sindruid.com keeps failing)
 	double t = now_s();
 	bool stalled = std::any_of(lines_.begin(), lines_.end(), [&](const Line &l) { return l.is_new && t - l.at > 30; });
@@ -875,7 +1105,7 @@ void Hub::automod_state(HubStatus &s)
 		: cfg_automod_.empty() ? "no_categories"
 		: credit_micro_ == 0 ? "credit_out"
 		: !mood_note_.empty() ? "paused"
-		: !twitch_live_ && !kick_live_ ? "not_connected"
+		: !twitch_live_ && !kick_live_ && yt_chat_ != "on_air" ? "not_connected"
 		: !may ? "no_permission"
 		: stalled ? "stalled"
 		: "running";
@@ -883,8 +1113,9 @@ void Hub::automod_state(HubStatus &s)
 	s.automod_detail = st == "paused" ? mood_note_ : "";
 }
 
-// The record of what Auto mod deleted, kept across restarts for the streamer to look back at. It
-// holds what people wrote, so it's encrypted for this Windows user, like the sign-in.
+// The record of what Auto mod deleted, kept across restarts for the streamer to look back at, for 30
+// days at most. It holds what people wrote, so it's encrypted for this Windows user, like the sign-in.
+static const double AUTOMOD_KEEP_DAYS = 30;
 void Hub::load_automod_log()
 {
 	Data f(obs_data_create_from_json_file(config_path("automod-log.json").c_str()));
@@ -909,6 +1140,8 @@ void Hub::load_automod_log()
 			e.state = 2;
 			e.error = "OBS closed before " + pname(e.platform) + " answered.";
 		}
+		if (e.at < wall() - AUTOMOD_KEEP_DAYS * 86400)
+			continue;   // (kept for 30 days: what people wrote, YouTube's included, doesn't stay longer)
 		automod_log_.push_back(e);
 	}
 	obs_data_array_release(arr);
@@ -922,6 +1155,9 @@ void Hub::save_automod_log()
 	size_t n;
 	{
 		std::lock_guard<std::mutex> g(m_);
+		automod_log_.erase(std::remove_if(automod_log_.begin(), automod_log_.end(),
+						  [](const AutomodEntry &e) { return e.at < wall() - AUTOMOD_KEEP_DAYS * 86400; }),
+				   automod_log_.end());
 		n = automod_log_.size();
 		for (auto &e : automod_log_) {
 			Data o = data_new();
@@ -1035,6 +1271,8 @@ static bool has_title(const std::string &json, const std::string &title, RewardL
 				if (look->img.empty())
 					look->img = biggest_url(it, "default_image");
 				look->color = str(it, "background_color");
+				look->id = str(it, "id");
+				look->cost = obs_data_get_int(it, "cost");
 			}
 		}
 		obs_data_release(it);
@@ -1141,7 +1379,7 @@ void Hub::set_reacting(bool on, int gap_s, int daily_cap)
 
 void Hub::check_reward(const std::string &kind, const std::string &title, bool again)
 {
-	std::vector<std::string> pfs = platforms_on();
+	std::vector<std::string> pfs = platforms_on(true);
 	{
 		std::lock_guard<std::mutex> g(m_);
 		if (pfs.empty() || title.empty())
@@ -1179,7 +1417,7 @@ void Hub::check_reward(const std::string &kind, const std::string &title, bool a
 	});
 }
 
-void Hub::make_reward(const std::string &kind, const std::string &pf, const std::string &title)
+void Hub::make_reward(const std::string &kind, const std::string &pf, const std::string &title, long long cost)
 {
 	RewardLook lk;
 	Reward now = look_reward(pf, title, &lk);
@@ -1202,18 +1440,20 @@ void Hub::make_reward(const std::string &kind, const std::string &pf, const std:
 	}
 	Data b = data_new();
 	obs_data_set_string(b.get(), "title", title.c_str());
-	// a ball is a bigger treat than a pet, and the pet plays with it for a while
-	bool toy = kind == "toy";
-	obs_data_set_int(b.get(), "cost", toy ? 500 : 100);
+	// the streamer's price, and the kind's color and cooldown (REWARD_KINDS)
+	const RewardKind *rk = reward_kind(kind);
+	if (!rk)
+		rk = &REWARD_KINDS[0];
+	obs_data_set_int(b.get(), "cost", clamp_reward_cost(cost));
 	obs_data_set_bool(b.get(), "should_redemptions_skip_request_queue", true);
-	obs_data_set_string(b.get(), "background_color", toy ? "#2E7FD0" : "#C42A1F");
+	obs_data_set_string(b.get(), "background_color", rk->color);
 	long c;
 	if (pf == "kick") {
 		obs_data_set_bool(b.get(), "is_enabled", true);
 		c = kick_api("POST", "/channels/rewards", obs_data_get_json(b.get()), &out);
 	} else {
 		obs_data_set_bool(b.get(), "is_global_cooldown_enabled", true);
-		obs_data_set_int(b.get(), "global_cooldown_seconds", toy ? 60 : 10);
+		obs_data_set_int(b.get(), "global_cooldown_seconds", rk->cooldown);
 		c = helix("POST", "/channel_points/custom_rewards?broadcaster_id=" + uid, obs_data_get_json(b.get()), &out);
 	}
 	if (c == 200 || c == 201) {
@@ -1233,9 +1473,9 @@ void Hub::make_reward(const std::string &kind, const std::string &pf, const std:
 	}
 }
 
-void Hub::ensure_reward(const std::string &kind, const std::string &title)
+void Hub::ensure_reward(const std::string &kind, const std::string &title, long long cost)
 {
-	std::vector<std::string> pfs = platforms_on();
+	std::vector<std::string> pfs = platforms_on(true);
 	{
 		std::lock_guard<std::mutex> g(m_);
 		RewardSlot &sl = rewards_[kind];
@@ -1247,7 +1487,7 @@ void Hub::ensure_reward(const std::string &kind, const std::string &title)
 				sl.on[pf] = {Reward::Checking, ""};
 	}
 	notify();
-	post_task([this, kind, title, pfs] {
+	post_task([this, kind, title, pfs, cost] {
 		for (auto &pf : pfs) {
 			bool make;
 			{
@@ -1255,7 +1495,56 @@ void Hub::ensure_reward(const std::string &kind, const std::string &title)
 				make = rewards_[kind].on[pf].r == Reward::Checking;
 			}
 			if (make)
-				make_reward(kind, pf, title);
+				make_reward(kind, pf, title, cost);
+		}
+	});
+}
+
+void Hub::set_reward_cost(const std::string &kind, const std::string &title, long long cost)
+{
+	std::vector<std::string> pfs = platforms_on(true);
+	if (pfs.empty() || title.empty())
+		return;
+	cost = clamp_reward_cost(cost);
+	post_task([this, kind, title, pfs, cost] {
+		for (auto &pf : pfs) {
+			RewardLook lk;
+			Reward now = look_reward(pf, title, &lk);
+			if (now != Reward::There || lk.id.empty() || lk.cost == cost) {
+				if (now == Reward::There || now == Reward::Missing || now == Reward::NotAllowed)
+					set_reward(kind, pf, title, now, "", lk);
+				continue;
+			}
+			std::string uid, out;
+			{
+				std::lock_guard<std::mutex> g(m_);
+				uid = plat(pf).user_id;
+			}
+			Data b = data_new();
+			obs_data_set_int(b.get(), "cost", cost);
+			long c;
+			if (pf == "kick") {
+				if (!safe_id(lk.id))
+					continue;
+				c = kick_api("PATCH", "/channels/rewards/" + lk.id, obs_data_get_json(b.get()), &out);
+			} else {
+				if (!safe_id(uid) || !safe_id(lk.id))
+					continue;
+				c = helix("PATCH", "/channel_points/custom_rewards?broadcaster_id=" + uid + "&id=" + lk.id,
+					  obs_data_get_json(b.get()), &out);
+			}
+			if (c == 200 || c == 204) {
+				info("set the %s channel-point reward \"%s\" to %lld points", pname(pf).c_str(), title.c_str(), cost);
+				lk.cost = cost;
+				set_reward(kind, pf, title, Reward::There, "", lk);
+			} else {
+				warn("setting the price of the %s channel-point reward: HTTP %ld %.200s", pname(pf).c_str(), c, out.c_str());
+				// Twitch lets an app change only the rewards it made
+				std::string why = c == 403 ? "This reward wasn't made by OBSPETS, so " + pname(pf) +
+								     " only lets you change its price on " + pname(pf) + "'s own site."
+							   : pname(pf) + " didn't take the new price. Try again in a moment.";
+				set_reward(kind, pf, title, Reward::Failed, why, lk);
+			}
 		}
 	});
 }
@@ -1277,7 +1566,7 @@ ChatTry Hub::try_chat(PetClient *pet, const std::string &user, const std::string
 			out.prof = profiles_[mp];
 		out.prof.allow_delete = out.prof.allow_delete && cfg_allow_delete_;   // (Auto mod: off here or on the site)
 		tok = acct_.api_token;
-		login = acct_.twitch.on() ? acct_.twitch.login : acct_.kick.login;
+		login = acct_.twitch.on() ? acct_.twitch.login : acct_.kick.on() ? acct_.kick.login : acct_.youtube.login;
 	}
 	const MoodProfile &prof = out.prof;
 	Data body = data_new();
@@ -1482,32 +1771,45 @@ void Hub::hear(const std::string &pf, const std::string &user, const std::string
 	       const std::string &id, bool trusted)
 {
 	std::string t = trim(text);
-	if (t.empty())
+	if (t.empty()) {
+		ChatSource::checked_all({id});
 		return;
+	}
 	HubEvent e;
 	e.t = HubEvent::T::Chat;
 	e.user = user;
 	e.text = t;
 	broadcast(e);   // (busy chat keeps the pets awake, even without moods)
-	std::lock_guard<std::mutex> g(m_);
-	if (!id.empty()) {
-		recent_.push_back({id, lower(user)});
-		while (recent_.size() > 300)
-			recent_.pop_front();
+	// Lines no check will look at: a command for a bot, an ignored chatter, one pushed out before a
+	// check got to it. An OBSPETS Chat waiting for Auto mod shows them now (told without m_ held).
+	std::vector<std::string> unchecked;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		if (!id.empty()) {
+			recent_.push_back({id, lower(user)});
+			while (recent_.size() > 300)
+				recent_.pop_front();
+		}
+		bool skip = t[0] == '!';   // a command for a bot
+		if (PetClient *mp = mood_pet(); mp && !skip) {
+			auto &ig = profiles_[mp].ignore;
+			skip = std::find(ig.begin(), ig.end(), lower(user)) != ig.end();
+		}
+		if (skip) {
+			unchecked.push_back(id);
+		} else {
+			lines_.push_back({user, t.substr(0, 300), color, id, pf, trusted, true, false, now_s(), ++line_seq_});
+			while (lines_.size() > CHAT_LINES) {
+				if (lines_.front().is_new) {
+					if (now_s() - am_answered_at_ < 120)
+						am_missed_++;   // (more than CHAT_LINES between two checks: Auto mod never saw it)
+					unchecked.push_back(lines_.front().id);
+				}
+				lines_.pop_front();
+			}
+		}
 	}
-	if (t[0] == '!')
-		return;   // a command for a bot
-	if (PetClient *mp = mood_pet()) {
-		auto &ig = profiles_[mp].ignore;
-		if (std::find(ig.begin(), ig.end(), lower(user)) != ig.end())
-			return;
-	}
-	lines_.push_back({user, t.substr(0, 300), color, id, pf, trusted, true, false, now_s(), ++line_seq_});
-	while (lines_.size() > CHAT_LINES) {
-		if (lines_.front().is_new && now_s() - am_answered_at_ < 120)
-			am_missed_++;   // (more than CHAT_LINES between two checks: Auto mod never saw it)
-		lines_.pop_front();
-	}
+	ChatSource::checked_all(unchecked);
 }
 
 // A check: one question for everything new, as soon as the account's pace allows (at once when
@@ -1528,6 +1830,13 @@ void Hub::mood_tick()
 	long long first = 0;             // lines no check had seen (what Auto mod checked, once it's answered)
 	long long told_checked = 0, told_deleted = 0;   // the counts this one tells sindruid.com
 	double asked = 0;                // when (a reaction counts from then, so the next ask isn't held back by the answer's delay)
+	// The lines Auto mod is done with and left, or will never ask about: every OBSPETS Chat waiting
+	// for it hears of them when this returns, by whichever way (so after m_ is let go).
+	std::vector<std::string> passed;
+	struct Tell {
+		std::vector<std::string> &ids;
+		~Tell() { ChatSource::checked_all(ids); }
+	} tell{passed};
 	{
 		std::lock_guard<std::mutex> g(m_);
 		PetClient *mp = mood_pet();
@@ -1558,12 +1867,15 @@ void Hub::mood_tick()
 		full = !prof.automod_only && only.empty();
 		mod = can_delete;
 		if (nothing) {   // (what's new now is context for the next question)
-			for (auto &l : lines_)
+			for (auto &l : lines_) {
+				if (l.is_new)
+					passed.push_back(l.id);
 				l.is_new = false;
+			}
 			return;
 		}
 		tok = acct_.api_token;
-		login = acct_.twitch.on() ? acct_.twitch.login : acct_.kick.login;
+		login = acct_.twitch.on() ? acct_.twitch.login : acct_.kick.on() ? acct_.kick.login : acct_.youtube.login;
 		personality = prof.personality;   // the character's own (set in the character editor)
 		// New: what no check has seen. A check that could react also gets the last few seconds that
 		// only Auto mod has seen (while the pet waited), so a line just before it isn't missed.
@@ -1629,6 +1941,8 @@ void Hub::mood_tick()
 	Data d = data_json(r.body);
 	std::string err = d ? str(d.get(), "error") : "";
 	if (r.status == 401) {
+		for (auto &b : batch)
+			passed.push_back(b.id);
 		signed_out(UNLINKED);
 		return;
 	}
@@ -1673,6 +1987,10 @@ void Hub::mood_tick()
 						l.is_new = true;
 						l.judged = false;
 					}
+			// (the rest are never asked about again)
+			for (auto &b : batch)
+				if (std::none_of(lines_.begin(), lines_.end(), [&](const Line &l) { return l.seq == b.seq && l.is_new; }))
+					passed.push_back(b.id);
 			paused_until_ = now_s() + pause;
 			changed = note != mood_note_;
 			mood_note_ = note;
@@ -1712,6 +2030,9 @@ void Hub::mood_tick()
 				break;
 			}
 	bool remove = del && viewer && !viewer->id.empty() && !viewer->platform.empty() && !viewer->trusted && prof.allow_delete;
+	for (auto &b : batch)
+		if (!remove || b.id != viewer->id)
+			passed.push_back(b.id);
 	if (remove)
 		kind = "yank";
 	if (kind == "none" || kind.empty()) {
@@ -2128,6 +2449,10 @@ static const std::pair<const char *, const char *> KICK_SCOPES[] = {
 	{"channel:rewards:write", "making the channel-point reward"},
 	{"moderation:chat_message:manage", "Auto mod"},
 };
+static const std::pair<const char *, const char *> YT_SCOPES[] = {
+	{"https://www.googleapis.com/auth/youtube.readonly", "alerts and chat reactions"},
+	{"https://www.googleapis.com/auth/youtube.force-ssl", "Auto mod"},
+};
 
 // A sign-in made before OBSPETS needed a permission doesn't have it, and what needs it fails
 // quietly. This asks the platform what the token may do, and the properties say what signing in
@@ -2153,6 +2478,20 @@ void Hub::check_scopes(const std::string &pf)
 		if (!r.ok() || r.body.find("\"scopes\"") == std::string::npos)
 			return;
 		granted = r.body;   // {"scopes":["bits:read",...], ...}
+	} else if (pf == "youtube") {
+		// (Google's tokeninfo: {"scope": "https://... https://...", ...}; an expired token is a 400)
+		HttpResult r = http("GET", "https://oauth2.googleapis.com/tokeninfo?access_token=" + url_escape(access));
+		if (r.status == 400 && refresh("youtube", access)) {
+			{
+				std::lock_guard<std::mutex> g(m_);
+				access = acct_.youtube.access;
+			}
+			r = http("GET", "https://oauth2.googleapis.com/tokeninfo?access_token=" + url_escape(access));
+		}
+		Data d = data_json(r.body);
+		if (!r.ok() || !d || !obs_data_has_user_value(d.get(), "scope"))
+			return;
+		granted = " " + str(d.get(), "scope") + " ";
 	} else {
 		std::string out;
 		if (kick_api("POST", "/token/introspect", "", &out) != 200)
@@ -2172,6 +2511,9 @@ void Hub::check_scopes(const std::string &pf)
 	if (pf == "twitch")
 		for (auto &sc : TWITCH_SCOPES)
 			look(sc);
+	else if (pf == "youtube")
+		for (auto &sc : YT_SCOPES)
+			look(sc);
 	else
 		for (auto &sc : KICK_SCOPES)
 			look(sc);
@@ -2180,7 +2522,7 @@ void Hub::check_scopes(const std::string &pf)
 	bool changed;
 	{
 		std::lock_guard<std::mutex> g(m_);
-		std::string &m = pf == "kick" ? kick_missing_ : twitch_missing_;
+		std::string &m = missing_of(pf);
 		changed = m != missing;
 		m = missing;
 	}
@@ -2424,6 +2766,660 @@ void Hub::kick_loop()
 			failed("couldn't listen to the channel");
 		}
 	}
+}
+
+// ------------------------------------------------------------------ YouTube
+
+// YouTube's chat and events only exist while a broadcast is live, and come from the YouTube Data API
+// with the streamer's token: the live broadcast (liveBroadcasts), then its chat streamed over one
+// long HTTP request (liveChatMessages.streamList), which also carries Super Chats, Super Stickers,
+// memberships, gifted memberships, Jewels and deletions. New subscribers (follows) come from
+// subscriptions?myRecentSubscribers, looked at once a minute while live. YouTube has no raids in its
+// API and no channel points.
+//
+// Every call counts against the Google app's daily YouTube allowance (shared by every OBSPETS), so
+// it looks for a broadcast once when it starts (that checks the sign-in, and finds a stream that's
+// already live), then only while OBS streams: often at first, then less and less. It keeps one chat
+// stream open instead of polling, and closes it a while after OBS stops streaming.
+
+static const double YT_LOOK_START = 15;      // s after OBS starts streaming: the first look (YouTube takes a while to show it live)
+static const double YT_LOOK_MIN = 20;        // s between looks while OBS streams and nothing is live yet: at first,
+static const double YT_LOOK_MAX = 300;       // ... growing to this (a quarter of the time streamed so far: OBS may stream elsewhere)
+static const double YT_AFTER_STREAM = 600;   // s after OBS stops streaming that the chat closes (a broadcast can outlive the stream)
+static const double YT_SUBS_EVERY = 60;      // s between looks for new subscribers while live
+static const size_t YT_RECENT = 50;          // chat lines kept for an OBSPETS Chat that loads
+
+// A YouTube call with the streamer's token; refreshes it once on a 401. -> HTTP status
+long Hub::yt_api(const std::string &method, const std::string &path, const std::string &body, std::string *out)
+{
+	for (int attempt = 0; attempt < 2; attempt++) {
+		std::string access;
+		{
+			std::lock_guard<std::mutex> g(m_);
+			access = acct_.youtube.access;
+		}
+		if (access.empty())
+			return 401;
+		std::vector<std::string> hs = {"Authorization: Bearer " + access, "Accept: application/json"};
+		if (!body.empty())
+			hs.push_back("Content-Type: application/json");
+		HttpResult r = http(method, YT_API + path, hs, body);
+		if (r.status == 401 && attempt == 0 && refresh("youtube", access))
+			continue;
+		if (out)
+			*out = r.body;
+		return r.status;
+	}
+	return 401;
+}
+
+// "2026-12-01T18:04:05.123+00:00" (or ...Z) -> Unix time (s); 0 if it isn't one
+static double iso_time(const std::string &s)
+{
+	int Y, M, D, h, m;
+	double sec;
+	if (sscanf(s.c_str(), "%d-%d-%dT%d:%d:%lf", &Y, &M, &D, &h, &m, &sec) != 6)
+		return 0;
+	tm t = {};
+	t.tm_year = Y - 1900;
+	t.tm_mon = M - 1;
+	t.tm_mday = D;
+	t.tm_hour = h;
+	t.tm_min = m;
+	t.tm_sec = (int)sec;
+	double out = (double)_mkgmtime(&t) + (sec - (int)sec);
+	size_t z = s.find_first_of("Z+-", 19);
+	if (z != std::string::npos && s[z] != 'Z') {
+		int oh = 0, om = 0;
+		if (sscanf(s.c_str() + z + 1, "%d:%d", &oh, &om) >= 1)
+			out -= (s[z] == '-' ? -1 : 1) * (oh * 3600.0 + om * 60.0);
+	}
+	return out;
+}
+
+// A Super Chat's or Sticker's worth in US cents, roughly (the pet's "bits": how big a fuss it makes).
+// Rates are rough on purpose; a currency not listed counts as dollars.
+static int yt_cents(long long micros, const std::string &cur)
+{
+	static const std::pair<const char *, double> USD_PER[] = {
+		{"USD", 1},	{"EUR", 1.08},	  {"GBP", 1.27},   {"CAD", 0.73},  {"AUD", 0.66},  {"NZD", 0.6},	 {"CHF", 1.12},
+		{"JPY", 0.0066}, {"KRW", 0.00073}, {"INR", 0.012},  {"IDR", 0.000063}, {"PHP", 0.017}, {"THB", 0.028}, {"VND", 0.00004},
+		{"TWD", 0.031},	{"HKD", 0.128},	  {"SGD", 0.74},   {"MYR", 0.21},  {"BRL", 0.18},  {"MXN", 0.055},	 {"ARS", 0.001},
+		{"CLP", 0.0011}, {"COP", 0.00025}, {"PEN", 0.27},   {"PLN", 0.25},  {"SEK", 0.095}, {"NOK", 0.093},	 {"DKK", 0.145},
+		{"CZK", 0.043},	{"HUF", 0.0027},  {"TRY", 0.03},   {"RUB", 0.011}, {"UAH", 0.024}, {"ZAR", 0.054},	 {"SAR", 0.27},
+		{"AED", 0.27},	{"ILS", 0.27},	  {"EGP", 0.02},   {"NGN", 0.00065},
+	};
+	double rate = 1;
+	for (auto &[c, r] : USD_PER)
+		if (cur == c)
+			rate = r;
+	return count_of((long long)(micros / 10000.0 * rate + 0.5));
+}
+
+// "@someone" -> "someone": YouTube shows handles with an @, the pet shows names without one
+static std::string yt_name(const std::string &display)
+{
+	return !display.empty() && display[0] == '@' ? display.substr(1) : display;
+}
+
+// Hands each whole JSON object in a stream to `f`: YouTube's stream is an array of them sent bit by
+// bit ([{...},\n{...}...]); what's between objects (brackets, commas) is skipped.
+struct JsonObjects {
+	std::string buf;
+	size_t i = 0, start = std::string::npos;
+	int depth = 0;
+	bool in_str = false, esc = false;
+	bool feed(const char *p, size_t n, const std::function<bool(const std::string &)> &f)
+	{
+		buf.append(p, n);
+		for (; i < buf.size(); i++) {
+			char c = buf[i];
+			if (in_str) {
+				if (esc)
+					esc = false;
+				else if (c == '\\')
+					esc = true;
+				else if (c == '"')
+					in_str = false;
+				continue;
+			}
+			if (c == '"' && depth > 0) {
+				in_str = true;
+			} else if (c == '{') {
+				if (depth++ == 0)
+					start = i;
+			} else if (c == '}' && depth > 0 && --depth == 0) {
+				std::string obj = buf.substr(start, i + 1 - start);
+				buf.erase(0, i + 1);
+				i = (size_t)-1;   // (++ in the loop: 0)
+				start = std::string::npos;
+				if (!f(obj))
+					return false;
+			}
+		}
+		if (depth == 0) {   // (nothing open: what's left is only brackets and commas)
+			buf.clear();
+			i = 0;
+		}
+		return buf.size() < (8u << 20);   // (one item is never this big)
+	}
+};
+
+void Hub::yt_chat_state(const std::string &st)
+{
+	bool changed;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		changed = yt_chat_ != st;
+		yt_chat_ = st;
+	}
+	if (changed) {
+		info("YouTube: chat %s", st.empty() ? "off" : st.c_str());
+		notify();
+	}
+}
+
+std::string Hub::youtube_recent()
+{
+	std::lock_guard<std::mutex> g(m_);
+	std::string o = "{\"lines\":[";
+	bool first = true;
+	for (auto &l : yt_recent_) {
+		o += (first ? "" : ",") + l;
+		first = false;
+	}
+	return o + "]}";
+}
+
+// The live broadcast's chat id: "" with *status 200 when nothing is live. Upcoming broadcasts have a
+// chat too, but nobody reacts there: only a live one counts.
+std::string Hub::yt_find_chat(long *status, std::string *body)
+{
+	std::string &out = *body;
+	*status = yt_api("GET", "/liveBroadcasts?part=snippet&broadcastStatus=active&broadcastType=all&maxResults=5", "", &out);
+	if (*status != 200) {
+		if (*status)
+			warn("YouTube: looking for a live broadcast: HTTP %ld %.300s", *status, out.c_str());
+		return "";
+	}
+	Data d = data_json(out);
+	obs_data_array_t *items = d ? obs_data_get_array(d.get(), "items") : nullptr;
+	std::string chat;
+	for (size_t i = 0; items && i < obs_data_array_count(items) && chat.empty(); i++) {
+		Data it(obs_data_array_item(items, i));
+		Data sn(obs_data_get_obj(it.get(), "snippet"));
+		std::string id = sn ? str(sn.get(), "liveChatId") : "";
+		if (yt_id(id))
+			chat = id;
+	}
+	obs_data_array_release(items);
+	return chat;
+}
+
+// New subscribers since the last look (only those who show their subscriptions: YouTube hides the
+// rest). The first look only learns who's there already.
+void Hub::yt_new_subscribers(bool first)
+{
+	std::string out;
+	long st = yt_api("GET", "/subscriptions?part=subscriberSnippet&myRecentSubscribers=true&maxResults=50", "", &out);
+	if (st != 200) {
+		if (st)
+			warn("YouTube: looking for new subscribers: HTTP %ld %.200s", st, out.c_str());
+		return;
+	}
+	Data d = data_json(out);
+	obs_data_array_t *items = d ? obs_data_get_array(d.get(), "items") : nullptr;
+	std::vector<std::string> fresh;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		bool learning = first || yt_subs_.empty();
+		for (size_t i = 0; items && i < obs_data_array_count(items); i++) {
+			Data it(obs_data_array_item(items, i));
+			Data sn(obs_data_get_obj(it.get(), "subscriberSnippet"));
+			std::string cid = sn ? str(sn.get(), "channelId") : "";
+			if (cid.empty() || !yt_subs_.insert(cid).second || learning)
+				continue;
+			fresh.push_back(str(sn.get(), "title"));
+		}
+		if (yt_subs_.size() > 5000)
+			yt_subs_.clear();
+	}
+	obs_data_array_release(items);
+	// (newest first in YouTube's list: the oldest new one first here)
+	for (auto it = fresh.rbegin(); it != fresh.rend(); ++it) {
+		HubEvent e;
+		e.kind = "follow";
+		e.user = *it;
+		info("YouTube: follow (subscriber) from %s", it->c_str());
+		broadcast(e);
+	}
+}
+
+// One chat item from the stream. `old`: it came before this OBS was listening (the stream starts with
+// the last messages): it goes to OBSPETS Chat, but nothing reacts to it.
+void Hub::yt_item(obs_data_t *it, bool old)
+{
+	std::string id = str(it, "id");
+	Data sn(obs_data_get_obj(it, "snippet"));
+	Data au(obs_data_get_obj(it, "authorDetails"));
+	if (!sn)
+		return;
+	std::string type = str(sn.get(), "type");
+	if (type != "tombstone") {   // (a tombstone has the id of the message it replaces)
+		std::lock_guard<std::mutex> g(m_);
+		if (!id.empty() && !yt_seen_.insert(id).second)
+			return;   // (a reconnect sent it again, or a Jewels combo counted up: once is enough)
+		if (yt_seen_.size() > 20000)
+			yt_seen_.clear();
+	}
+	std::string who = au ? str(au.get(), "displayName") : "", uid = au ? str(au.get(), "channelId") : "";
+	bool owner = au && obs_data_get_bool(au.get(), "isChatOwner"), mod = au && obs_data_get_bool(au.get(), "isChatModerator");
+	bool member = au && obs_data_get_bool(au.get(), "isChatSponsor"), verified = au && obs_data_get_bool(au.get(), "isVerified");
+
+	// to every OBSPETS Chat, as one line (and to the ones that load later)
+	auto line = [&](const std::string &kind, const std::string &text, const std::string &amount = "", int tier = 0) {
+		Data l = data_new();
+		obs_data_set_string(l.get(), "id", id.c_str());
+		obs_data_set_string(l.get(), "uid", uid.c_str());
+		obs_data_set_string(l.get(), "user", who.c_str());
+		obs_data_set_string(l.get(), "text", text.c_str());
+		obs_data_set_string(l.get(), "kind", kind.c_str());
+		obs_data_set_bool(l.get(), "owner", owner);
+		obs_data_set_bool(l.get(), "mod", mod);
+		obs_data_set_bool(l.get(), "member", member);
+		obs_data_set_bool(l.get(), "verified", verified);
+		if (!amount.empty())
+			obs_data_set_string(l.get(), "amount", amount.c_str());
+		if (tier)
+			obs_data_set_int(l.get(), "tier", tier);
+		double at = iso_time(str(sn.get(), "publishedAt"));
+		obs_data_set_double(l.get(), "ts", (at > 0 ? at : wall()) * 1000);
+		std::string json = obs_data_get_json(l.get());
+		{
+			std::lock_guard<std::mutex> g(m_);
+			yt_recent_.push_back(json);
+			while (yt_recent_.size() > YT_RECENT)
+				yt_recent_.pop_front();
+		}
+		Data ev = data_json("{\"lines\":[" + json + "]}");
+		ChatSource::youtube_all("obspet_yt", ev.get());
+	};
+	// gone from chat: from every OBSPETS Chat, and the pet never acts it out
+	auto gone = [&](const std::string &mid, const std::string &user, const std::string &user_id) {
+		if (!mid.empty() || !user.empty())
+			mark_gone(mid, user);
+		{
+			std::lock_guard<std::mutex> g(m_);
+			yt_recent_.erase(std::remove_if(yt_recent_.begin(), yt_recent_.end(),
+							[&](const std::string &l) {
+								return (!mid.empty() && l.find("\"id\":\"" + mid + "\"") != std::string::npos) ||
+								       (!user_id.empty() && l.find("\"uid\":\"" + user_id + "\"") != std::string::npos);
+							}),
+					 yt_recent_.end());
+		}
+		Data ev = data_new();
+		obs_data_set_string(ev.get(), "id", mid.c_str());
+		obs_data_set_string(ev.get(), "uid", user_id.c_str());
+		ChatSource::youtube_all("obspet_yt_gone", ev.get());
+	};
+
+	HubEvent e;
+	if (type == "textMessageEvent") {
+		Data td(obs_data_get_obj(sn.get(), "textMessageDetails"));
+		std::string text = td ? str(td.get(), "messageText") : str(sn.get(), "displayMessage");
+		line("chat", text);
+		if (!old)
+			hear("youtube", yt_name(who), text, "", id, owner || mod);
+		return;
+	}
+	if (type == "superChatEvent" || type == "superStickerEvent") {
+		bool sticker = type == "superStickerEvent";
+		Data dd(obs_data_get_obj(sn.get(), sticker ? "superStickerDetails" : "superChatDetails"));
+		if (!dd)
+			return;
+		std::string text;
+		if (sticker) {
+			Data md(obs_data_get_obj(dd.get(), "superStickerMetadata"));
+			text = md ? str(md.get(), "altText") : "";
+		} else {
+			text = str(dd.get(), "userComment");
+		}
+		line(sticker ? "sticker" : "superchat", text, str(dd.get(), "amountDisplayString"), (int)obs_data_get_int(dd.get(), "tier"));
+		if (old)
+			return;
+		if (!sticker && !trim(text).empty())
+			hear("youtube", yt_name(who), text, "", id, owner || mod);
+		e.kind = "bits";   // (a Super Chat is YouTube's bits: its worth in cents)
+		e.n = std::max(1, yt_cents(obs_data_get_int(dd.get(), "amountMicros"), str(dd.get(), "currency")));
+	} else if (type == "giftEvent") {   // Jewels gifts
+		Data dd(obs_data_get_obj(sn.get(), "giftDetails"));
+		std::string name = dd ? str(dd.get(), "altText") : "";
+		if (name.empty() && dd)
+			name = str(dd.get(), "giftName");
+		line("gift", name.empty() ? str(sn.get(), "displayMessage") : "sent " + name);
+		if (old || !dd)
+			return;
+		e.kind = "bits";   // (a Jewel is about a cent)
+		e.n = std::max(1, count_of(obs_data_get_int(dd.get(), "jewelsAmount") * std::max<long long>(1, obs_data_get_int(dd.get(), "comboCount"))));
+	} else if (type == "newSponsorEvent") {
+		Data dd(obs_data_get_obj(sn.get(), "newSponsorDetails"));
+		std::string level = dd ? str(dd.get(), "memberLevelName") : "";
+		bool upgrade = dd && obs_data_get_bool(dd.get(), "isUpgrade");
+		line("member", upgrade ? "upgraded to " + (level.empty() ? std::string("a new level") : level)
+				       : "became a member" + (level.empty() ? std::string() : " (" + level + ")"));
+		if (old)
+			return;
+		e.kind = "sub";
+	} else if (type == "memberMilestoneChatEvent") {
+		Data dd(obs_data_get_obj(sn.get(), "memberMilestoneChatDetails"));
+		long long months = dd ? obs_data_get_int(dd.get(), "memberMonth") : 0;
+		std::string text = dd ? str(dd.get(), "userComment") : "";
+		line("milestone", text, months > 0 ? "Member for " + std::to_string(months) + (months == 1 ? " month" : " months") : "");
+		if (old)
+			return;
+		if (!trim(text).empty())
+			hear("youtube", yt_name(who), text, "", id, owner || mod);
+		e.kind = "sub";
+	} else if (type == "membershipGiftingEvent") {
+		Data dd(obs_data_get_obj(sn.get(), "membershipGiftingDetails"));
+		long long n = dd ? obs_data_get_int(dd.get(), "giftMembershipsCount") : 1;
+		line("gifting", "gifted " + std::to_string(std::max(1LL, n)) + (n == 1 ? " membership" : " memberships"));
+		if (old)
+			return;
+		e.kind = "gift";
+		e.n = std::max(1, count_of(n));
+	} else if (type == "tombstone") {   // a message that was deleted (the item has the deleted one's id)
+		gone(id, "", "");
+		return;
+	} else if (type == "messageDeletedEvent") {
+		Data dd(obs_data_get_obj(sn.get(), "messageDeletedDetails"));
+		std::string mid = dd ? str(dd.get(), "deletedMessageId") : "";
+		if (!mid.empty())
+			gone(mid, "", "");
+		return;
+	} else if (type == "userBannedEvent") {   // bans and timeouts
+		Data dd(obs_data_get_obj(sn.get(), "userBannedDetails"));
+		Data bu(dd ? obs_data_get_obj(dd.get(), "bannedUserDetails") : nullptr);
+		if (bu)
+			gone("", yt_name(str(bu.get(), "displayName")), str(bu.get(), "channelId"));
+		return;
+	} else {
+		return;   // (giftMembershipReceivedEvent: the gifting event counts it; polls; members-only mode)
+	}
+	e.user = yt_name(who);
+	info("YouTube: %s from %s", e.kind.c_str(), e.user.c_str());
+	broadcast(e);
+}
+
+void Hub::youtube_loop()
+{
+	double retry = 5;
+	bool streaming_was = obs_frontend_streaming_active();
+	double stream_since = now_s();   // when OBS last started streaming
+	int looked_gen = -1;             // a look has been answered since this sign-in (youtube_gen_)
+	bool flagged = false;            // ... and YouTube refused it (quota, not_enabled, error): that state stays shown
+	while (!stop_) {
+		int gen = youtube_gen_;
+		bool have;
+		{
+			std::lock_guard<std::mutex> g(m_);
+			have = acct_.valid() && acct_.youtube.on();
+			if (!have) {
+				youtube_live_ = false;
+				yt_chat_.clear();
+			}
+		}
+		if (!have) {
+			nap(1, stop_);
+			continue;
+		}
+		auto same = [&] { return gen == youtube_gen_ && !stop_; };
+		// whether OBS streams, noting when it starts
+		auto streaming = [&] {
+			bool on = obs_frontend_streaming_active();
+			if (on && !streaming_was)
+				stream_since = now_s();
+			streaming_was = on;
+			return on;
+		};
+		// waits `s`, or less once OBS starts streaming (the broadcast is about to go live)
+		auto wait = [&](double s) {
+			double until = now_s() + s;
+			while (same() && now_s() < until) {
+				bool was = streaming_was;
+				if (streaming() && !was)
+					until = std::min(until, now_s() + YT_LOOK_START);
+				nap(1, stop_);
+			}
+		};
+
+		// 0. looked once already and OBS isn't streaming: no calls until it does
+		if (looked_gen == gen && !streaming()) {
+			if (!flagged)
+				yt_chat_state("idle");
+			while (same() && !streaming())
+				nap(1, stop_);
+			if (same())
+				wait(YT_LOOK_START);
+			continue;
+		}
+
+		// 1. the live broadcast's chat
+		long st = 0;
+		std::string body;
+		std::string chat = yt_find_chat(&st, &body);
+		if (!same())
+			continue;
+		if (st != 200) {
+			// offline: again soon (longer each time). Refused: in 10 minutes. The app's allowance for the
+			// day used up (Google's day ends at midnight Pacific time), or a channel that can't go live
+			// yet (YouTube Studio turns live streaming on): in half an hour.
+			if (st && st != 401)
+				looked_gen = gen;   // (answered: the sign-in is checked)
+			flagged = st != 0;
+			std::string state = "error";
+			double pause = 600;
+			if (!st) {
+				pause = retry;
+				retry = std::min(300.0, retry * 2);
+			} else if (body.find("quotaExceeded") != std::string::npos || body.find("dailyLimitExceeded") != std::string::npos) {
+				state = "quota";
+				pause = 1800;
+			} else if (body.find("liveStreamingNotEnabled") != std::string::npos) {
+				state = "not_enabled";
+				pause = 1800;
+			}
+			{
+				std::lock_guard<std::mutex> g(m_);
+				youtube_live_ = st && st != 401;
+				if (!st && ++youtube_fails_ >= 2)
+					message_ = std::string(CANT_LISTEN_YT) + " It keeps trying by itself.";
+			}
+			yt_chat_state(state);
+			notify();
+			wait(pause);
+			continue;
+		}
+		looked_gen = gen;
+		flagged = false;
+		{
+			std::lock_guard<std::mutex> g(m_);
+			youtube_live_ = true;
+			youtube_fails_ = 0;
+			retry = 5;
+			if (message_.rfind(CANT_LISTEN_YT, 0) == 0)
+				message_.clear();
+		}
+		if (chat.empty()) {
+			if (streaming()) {
+				yt_chat_state("looking");
+				wait(std::clamp((now_s() - stream_since) / 4, YT_LOOK_MIN, YT_LOOK_MAX));
+			}
+			continue;   // (not streaming: step 0 waits for it)
+		}
+
+		// 2. its chat, streamed; on a dropped connection it goes on from where it was
+		info("YouTube: reading the live chat");
+		yt_chat_state("on_air");
+		std::string page;
+		double subs_at = -1e9;
+		bool subs_first = true, poll = false, ended = false, quota = false;
+		int fails = 0;
+		// OBS stopped streaming a while ago: close the chat. Only once OBS has streamed during it: a
+		// stream that was live before OBS streamed comes from somewhere else, so it's read till it ends.
+		bool obs_streamed = false;
+		double obs_off_at = -1;
+		auto obs_done = [&] {
+			if (obs_frontend_streaming_active()) {
+				obs_streamed = true;
+				obs_off_at = -1;
+				return false;
+			}
+			if (!obs_streamed)
+				return false;
+			if (obs_off_at < 0)
+				obs_off_at = now_s();
+			return now_s() - obs_off_at >= YT_AFTER_STREAM;
+		};
+		while (same() && !ended) {
+			if (obs_done()) {
+				info("YouTube: OBS stopped streaming %.0f min ago, so OBSPETS stopped reading the live chat", YT_AFTER_STREAM / 60);
+				break;
+			}
+			// new subscribers, on the worker (not while this thread is inside the stream)
+			auto subs_due = [&] {
+				if (now_s() - subs_at < YT_SUBS_EVERY)
+					return;
+				subs_at = now_s();
+				bool first = subs_first;
+				subs_first = false;
+				post_task([this, first] { yt_new_subscribers(first); });
+			};
+			subs_due();
+			std::string q = "?liveChatId=" + url_escape(chat) + "&part=snippet,authorDetails&maxResults=200" +
+					(page.empty() ? "" : "&pageToken=" + url_escape(page));
+			JsonObjects objs;
+			long poll_ms = 0;
+			// The first answer to a request with no page token is the chat's backlog (its last messages):
+			// shown in OBSPETS Chat, not acted on. After that, everything is new.
+			bool backlog = page.empty();
+			auto take = [&](const std::string &json) {
+				Data d = data_json(json);
+				if (!d)
+					return true;
+				std::string next = str(d.get(), "nextPageToken");
+				if (!next.empty())
+					page = next;
+				poll_ms = (long)obs_data_get_int(d.get(), "pollingIntervalMillis");
+				obs_data_array_t *items = obs_data_get_array(d.get(), "items");
+				for (size_t i = 0; items && i < obs_data_array_count(items); i++) {
+					Data it(obs_data_array_item(items, i));
+					Data sn(obs_data_get_obj(it.get(), "snippet"));
+					std::string type = sn ? str(sn.get(), "type") : "";
+					if (type == "chatEndedEvent")
+						ended = true;
+					yt_item(it.get(), backlog);
+				}
+				obs_data_array_release(items);
+				backlog = false;
+				if (!str(d.get(), "offlineAt").empty())
+					ended = true;
+				return !ended;
+			};
+			std::string access;
+			{
+				std::lock_guard<std::mutex> g(m_);
+				access = acct_.youtube.access;
+			}
+			HttpResult r;
+			if (!poll) {
+				r = http_stream(
+					YT_API + std::string("/liveChat/messages/stream") + q, {"Authorization: Bearer " + access, "Accept: application/json"},
+					[&](const char *p, size_t n) { return objs.feed(p, n, take); },
+					[&] {
+						subs_due();
+						return same() && !obs_done();
+					},
+					300);   // (a quiet chat may send nothing for minutes: each new stream costs quota)
+			} else {
+				// (the stream isn't there: ask for what's new every few seconds instead, as YouTube says)
+				r = http("GET", YT_API + std::string("/liveChat/messages") + q, {"Authorization: Bearer " + access, "Accept: application/json"});
+				if (r.ok())
+					take(r.body);
+			}
+			if (!same())
+				break;
+			if (r.status == 401 && ++fails < 4 && refresh("youtube", access))
+				continue;
+			if (r.status == 404 && !poll && r.body.find("liveChatNotFound") == std::string::npos) {
+				warn("YouTube: the chat stream isn't there (HTTP 404); asking for chat every few seconds instead");
+				poll = true;
+				continue;
+			}
+			if (r.status == 403 && (r.body.find("quotaExceeded") != std::string::npos || r.body.find("dailyLimitExceeded") != std::string::npos)) {
+				warn("YouTube: the app's daily allowance is used up");
+				yt_chat_state("quota");
+				quota = flagged = true;
+				wait(1800);
+				break;
+			}
+			if (r.status == 403 || r.status == 404 || r.status == 410) {   // the chat ended, or was turned off
+				info("YouTube: the live chat ended (HTTP %ld)", r.status);
+				break;
+			}
+			if (r.ok() || r.error == "stopped") {
+				fails = 0;
+				if (poll)
+					nap(std::max(5000L, poll_ms) / 1000.0, stop_, same);
+				else
+					nap(1, stop_, same);   // (the server closed a stream that was fine: open the next one)
+				continue;
+			}
+			warn("YouTube: chat stream ended (HTTP %ld %s %.200s)", r.status, r.error.c_str(), r.body.c_str());
+			if (++fails >= 4)
+				break;   // (look at the broadcast again: it may be over)
+			nap(std::min(60, 2 << fails), stop_, same);
+		}
+		{
+			std::lock_guard<std::mutex> g(m_);
+			yt_subs_.clear();
+		}
+		if (same() && !quota && streaming()) {
+			yt_chat_state("looking");
+			wait(10);
+		}
+	}
+}
+
+// The browser, back from Twitch, Kick or YouTube by way of sindruid.com: if it's the sign-in this OBS
+// started, it goes on to sindruid.com with this OBS's secret, and that finishes it. Any other (a sign-in
+// link someone else's OBS made, forwarded to you): nothing happens, and the page says so.
+HttpResp signin_return(const HttpReq &r)
+{
+	Hub &h = Hub::get();
+	std::string code = r.q("code"), n = r.q("n"), proof;
+	{
+		std::lock_guard<std::mutex> g(h.m_);
+		if (!h.link_device_.empty() && !h.link_proof_.empty() && code == h.link_code_)
+			proof = h.link_proof_;
+	}
+	bool n_ok = !n.empty() && n.size() <= 128 &&
+		    std::all_of(n.begin(), n.end(), [](char c) { return isalnum((unsigned char)c) || c == '-' || c == '_'; });
+	HttpResp out;
+	out.type = "text/html; charset=utf-8";
+	if (proof.empty() || !n_ok) {
+		out.status = 400;
+		out.body = "<!doctype html><meta charset=utf-8><title>OBSPETS</title>"
+			   "<body style=\"font:16px system-ui;background:#0b0b0b;color:#ddd;padding:40px\">"
+			   "<h1>This OBS didn't start that sign-in</h1>"
+			   "<p>Nothing was signed in. If you didn't click <b>Sign in</b> in OBS yourself, someone may have sent you "
+			   "their sign-in link: you can close this page.</p>";
+		return out;
+	}
+	out.status = 302;
+	out.location = Hub::backend() + "/streamtools/link/finish?code=" + url_escape(code) + "&n=" + url_escape(n) +
+		       "&proof=" + url_escape(proof);
+	return out;
 }
 
 } // namespace obspet

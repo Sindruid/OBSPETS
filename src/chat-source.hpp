@@ -1,4 +1,4 @@
-// OBSPETS Chat: an on-screen Twitch and Kick chat overlay. It is a page (data/chat/) in a private
+// OBSPETS Chat: an on-screen Twitch, Kick and YouTube chat overlay. It is a page (data/chat/) in a private
 // browser source, with the usual overlay options. Unlike other overlays it reports where its
 // messages are, so a Pet can sit on the newest one and rip the real line out when it yanks one.
 //
@@ -61,6 +61,12 @@ public:
 	// hide: the text turns into a bar (it can't be read on stream). keep false: no pet comes for it,
 	// so it goes at once (not when the platform's delete event comes back).
 	static void strike_all(const std::string &msg_id, bool hide = false, bool keep = true);
+	// Auto mod is done with these messages and left them (or will never check them): an OBSPETS Chat
+	// set to "Wait for Auto mod" (automod_hold) shows them now. Empty ids are skipped. Any thread.
+	static void checked_all(const std::vector<std::string> &msg_ids);
+	// A YouTube chat event to every OBSPETS Chat (the plugin reads YouTube's chat, the page can't):
+	// obspet_yt {lines: [...]} or obspet_yt_gone {id, uid}. Any thread.
+	static void youtube_all(const char *event, obs_data_t *payload);
 	void strike(const std::string &msg_id, bool hide = false);   // the same, on this chat only (the Pet's "Try a reaction")
 
 	struct Shared {
@@ -80,6 +86,7 @@ public:
 
 private:
 	void send(const char *event, obs_data_t *payload);
+	static void send_all(const char *event, obs_data_t *payload);   // to every OBSPETS Chat
 	std::string make_config(obs_data_t *s);
 	void refresh_properties();
 

@@ -122,6 +122,13 @@ struct Pack {
 	bool has(const std::string &k) const { return own_anims.count(k) || stand_ins.count(k); }
 	// the animations a reaction needs that it doesn't have ("" when it can do it)
 	std::string lacks(const std::string &reaction) const;
+	// the frame its 3D self (the spin reward) is made from: the "spin" pose's first frame, or the
+	// first idle frame
+	const Cell &spin_cell() const
+	{
+		auto it = poses.find("spin");
+		return it != poses.end() && it->second.n() ? it->second.cells[0] : anim("idle").cells[0];
+	}
 };
 using PackPtr = std::shared_ptr<const Pack>;
 
@@ -135,7 +142,8 @@ struct ReactNeed {
 extern const ReactNeed REACT_NEEDS[];
 extern const int NREACT_NEEDS;
 const char *anim_label(const std::string &k);   // "Angry", as the editor shows it
-extern const char *const POSES[4];
+constexpr int NPOSES = 5;
+extern const char *const POSES[NPOSES];
 bool is_voice(const std::string &role);
 bool is_sound_role(const std::string &role);
 // The plugin's own sound sets, data/sounds/<set>/<role>/*.wav ("default": soft, wordless calls

@@ -160,6 +160,14 @@ void Mixer::play(ClipPtr c)
 	cv_.notify_all();
 }
 
+void Mixer::stop(const Clip *c)
+{
+	std::lock_guard<std::mutex> g(m_);
+	for (auto &v : voices_)
+		if (v.c.get() == c && v.fade < 0)
+			v.fade = FADE;
+}
+
 void Mixer::loop()
 {
 	const uint32_t n = rate_ / 100;   // 10 ms
@@ -176,10 +184,17 @@ void Mixer::loop()
 		for (auto &v : voices_) {
 			size_t k = std::min<size_t>(n, v.c->l.size() - v.pos);
 			for (size_t i = 0; i < k; i++) {
-				L[i] += v.c->l[v.pos + i];
-				R[i] += v.c->r[v.pos + i];
+				float g = 1;
+				if (v.fade >= 0) {   // stopped: fading out
+					g = (float)v.fade / FADE;
+					v.fade = std::max(0, v.fade - 1);
+				}
+				L[i] += v.c->l[v.pos + i] * g;
+				R[i] += v.c->r[v.pos + i] * g;
 			}
 			v.pos += k;
+			if (v.fade == 0)
+				v.pos = v.c->l.size();
 		}
 		voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [](const Voice &v) { return v.pos >= v.c->l.size(); }),
 			      voices_.end());

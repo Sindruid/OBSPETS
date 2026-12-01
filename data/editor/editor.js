@@ -54,6 +54,8 @@ const POSES = [
 	{ k: 'rise', name: 'Rise', what: 'Going up', fb: 'crouch' },
 	{ k: 'fall', name: 'Fall', what: 'Coming down', fb: 'rise' },
 	{ k: 'land', name: 'Land', what: 'Touching down', fb: 'crouch' },
+	// not a jump: the frame its 3D self is made from when the spin reward is redeemed (one frame)
+	{ k: 'spin', name: '3D spin', what: 'The spin reward: the frame its 3D self is made from', fb: 'idle', group: 'spin' },
 ];
 // words in a file name that say which slot it is ("cat_walk.png", "Run-Sheet.gif")
 const SLOT_WORDS = {
@@ -63,6 +65,7 @@ const SLOT_WORDS = {
 	stretch: ['stretch', 'yawn', 'bow'], call: ['call', 'bark', 'meow', 'speak', 'howl'], beg: ['beg', 'plead', 'situp', 'sit_up'],
 	scared: ['scared', 'scare', 'fright', 'hurt', 'cower', 'puff'], angry: ['angry', 'hiss', 'growl', 'mad', 'rage'],
 	crouch: ['crouch'], rise: ['rise', 'jumpup', 'jump_up'], fall: ['fall', 'jumpdown', 'jump_down'], land: ['land'],
+	spin: ['spin', '3d'],
 };
 
 const VOICE = [
@@ -78,9 +81,11 @@ const FOLEY = [
 	{ k: 'land', name: 'Land', what: 'Landing a jump' },
 	{ k: 'pounce', name: 'Pounce', what: 'A heavier landing' },
 	{ k: 'fling', name: 'Fling', what: 'A chat message it yanked, flying off' },
-	{ k: 'pop', name: 'Pop', what: '…and bursting' },
+	{ k: 'pop', name: 'Pop', what: '…and bursting, and a hat going on or off' },
 	{ k: 'party', name: 'Party', what: 'A raid’s confetti' },
 	{ k: 'bounce', name: 'Bounce', what: 'A viewer’s ball bouncing and being batted' },
+	{ k: 'scan', name: 'Scan', what: 'The spin reward: it’s scanned into 3D' },
+	{ k: 'spin', name: 'Spin', what: 'The spin reward’s chant, one cycle (10.2 s) while it spins' },
 ];
 const ROLES = [...VOICE, ...FOLEY];
 const isVoice = (r) => VOICE.some((v) => v.k === r);
@@ -113,7 +118,7 @@ const GLYPHS = {
 
 const TESTS = [
 	['Alerts', [['follow', 'Someone follows'], ['sub', 'Someone subscribes'], ['gift:5', '5 gifted subs'], ['bits:100', '100 bits'],
-		['raid:8', 'A raid'], ['pet', 'A channel-point pet']]],
+		['raid:8', 'A raid'], ['pet', 'A channel-point pet'], ['toy', 'A channel-point ball'], ['spin', 'The OIIA spin reward']]],
 	['Chat', [['mood:happy', 'Happy hop'], ['mood:love', 'Hearts'], ['mood:greet', 'Says hi'], ['mood:curious', 'Curious'],
 		['mood:show_off', 'Shows off'], ['mood:play', 'Plays'], ['mood:zoomies', 'Zoomies'], ['mood:vibe', 'Bobs to music'],
 		['mood:beg', 'Begs'], ['mood:sleepy', 'Naps'], ['mood:judge', 'Unimpressed'], ['mood:angry', 'Angry'],
@@ -1684,9 +1689,9 @@ async function changeFrames(k) {
 // sheet (or drag across them). Each slot has one color, on its card and on its frames.
 const SLOT_COLORS = {
 	idle: '#38bdf8', look: '#a78bfa', clean: '#f472b6', clean2: '#e879f9', walk: '#4ade80', run: '#facc15',
-	sleep: '#818cf8', paw: '#fb923c', scared: '#ef4444', crouch: '#2dd4bf', rise: '#a3e635', fall: '#cbd5e1', land: '#d6a36a',
+	sleep: '#818cf8', paw: '#fb923c', scared: '#ef4444', crouch: '#2dd4bf', rise: '#a3e635', fall: '#cbd5e1', land: '#d6a36a', spin: '#c084fc',
 };
-const SLOT_FPS = { idle: 6, look: 6, clean: 8, clean2: 8, walk: 10, run: 14, sleep: 4, paw: 10, scared: 12, crouch: 10, rise: 10, fall: 10, land: 10 };
+const SLOT_FPS = { idle: 6, look: 6, clean: 8, clean2: 8, walk: 10, run: 14, sleep: 4, paw: 10, scared: 12, crouch: 10, rise: 10, fall: 10, land: 10, spin: 10 };
 const isPoseKey = (k) => POSES.some((p) => p.k === k);
 const slotDef = (k) => [...ANIMS, ...POSES].find((a) => a.k === k);
 // what an unknown sheet's rows most often are, top to bottom: only a first guess, the cards say so
@@ -1834,7 +1839,7 @@ function sheetDialog({ sheet, name, focus, prev }) {
 			const taken = new Set(st.items.filter((x) => x !== it).map((x) => x.k));
 			const opt = (d) => h('option', { value: d.k, text: d.name, disabled: taken.has(d.k) });
 			const s = h('select', { class: 'mname', title: 'What this animation is' },
-				h('optgroup', { label: 'Animations' }, ...ANIMS.map(opt)), h('optgroup', { label: 'Jump poses' }, ...POSES.map(opt)));
+				h('optgroup', { label: 'Animations' }, ...ANIMS.map(opt)), h('optgroup', { label: 'Poses' }, ...POSES.map(opt)));
 			s.value = it.k;
 			s.addEventListener('change', () => {
 				it.k = s.value;
@@ -1857,7 +1862,7 @@ function sheetDialog({ sheet, name, focus, prev }) {
 			const add = h('select', { class: 'madd', 'aria-label': 'Add an animation', title: 'Add an animation' },
 				h('option', { value: '', text: 'Add…' }),
 				h('optgroup', { label: 'Animations' }, ...free.filter((d) => !isPoseKey(d.k)).map((d) => h('option', { value: d.k, text: d.name }))),
-				h('optgroup', { label: 'Jump poses' }, ...free.filter((d) => isPoseKey(d.k)).map((d) => h('option', { value: d.k, text: d.name }))));
+				h('optgroup', { label: 'Poses' }, ...free.filter((d) => isPoseKey(d.k)).map((d) => h('option', { value: d.k, text: d.name }))));
 			add.addEventListener('change', () => {
 				if (!add.value) return;
 				focusOn(add.value);
@@ -2529,6 +2534,20 @@ async function storeSound(role, blob, name, replacing, quiet) {
 	changed(false);
 	if (!quiet) renderSounds();
 }
+// a role's built-in sounds (`files` of set `set`) copied as they are into the character's own files
+async function copyBuiltin(role, set, files) {
+	try {
+		const blobs = await Promise.all(files.map((_, i) => api('default-sound', { set, role, i }).then((r) => r.blob())));
+		for (let i = 0; i < blobs.length; i++) {
+			const nm = typeof files[i] === 'string' ? soundName(files[i]) : `${role}-${i + 1}`;
+			await storeSound(role, blobs[i], fileSlug(nm), null, true);
+		}
+	} catch (e) {
+		return toast("Couldn't copy the built-in sounds: " + e.message, true);
+	}
+	renderSounds();
+	toast('They’re this character’s own now. Click ✎ on one to trim it or change its volume.');
+}
 async function removeSound(role, f) {
 	const list = S.pack.sounds[role];
 	S.pack.sounds[role] = list.filter((x) => x !== f);
@@ -2804,6 +2823,7 @@ function fitZoom() {
 function select(k) {
 	S.sel = k;
 	S.scrub = -1;
+	if (k === 'spin' && $('#trySel')) $('#trySel').value = 'spin';   // (its frame picked: Play tries the spin)
 	renderSlots();
 	renderInspector();
 }
@@ -2874,7 +2894,8 @@ function renderSlots() {
 		h('button', { class: S.sheetMap ? 'ghost' : 'primary', text: S.sheetMap ? 'Another sheet…' : 'Add a sprite sheet…', onclick: () => pick(sheetFromFiles) })].filter(Boolean));
 	$('#slots').replaceChildren(...ANIMS.filter((a) => !a.group).map(slotCard));
 	$('#slotsReact').replaceChildren(...ANIMS.filter((a) => a.group === 'reaction').map(slotCard));
-	$('#poses').replaceChildren(...POSES.map(slotCard));
+	$('#poses').replaceChildren(...POSES.filter((p) => !p.group).map(slotCard));
+	$('#posesSpin').replaceChildren(...POSES.filter((p) => p.group === 'spin').map(slotCard));
 	const badge = $('#navAnims');   // (in the view's side menu: how many of its animations it has)
 	badge.hidden = false;
 	badge.textContent = `${ANIMS.filter((a) => has(a.k)).length}/${ANIMS.length}`;
@@ -2959,9 +2980,10 @@ function renderInspector() {
 			own && !ro ? h('button', { class: 'ghost danger', text: 'Remove', onclick: () => removeSlot(k) }) : null));
 		if (!own) {
 			parts.push(field('Frame from', animSel, null), animSel.value ? field('', frameSel) : h('p', { class: 'hint', text: `Automatic uses ${POSES.find((q) => q.k === k).fb === 'idle' ? 'the first idle frame' : 'the ' + POSES.find((q) => q.k === k).fb + ' pose'}.` }));
+			if (k === 'spin') parts.push(h('p', { class: 'hint', text: 'It spins around its middle, so a frame where it stands side on (a walk frame, say) turns out best.' }));
 		} else if (!ro) {
 			const n = geom(k).n;
-			if (n > 1) {
+			if (n > 1 && k !== 'spin') {   // (the spin uses one frame: its first)
 				const [fr, fv] = slider(1, 24, 0.5, p.fps || 10, (v) => { p.fps = v; changed(false); renderSlots(); }, (v) => `${v} fps`);
 				parts.push(field('Speed', fr, fv));
 				parts.push(field('Plays', h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!p.loop, onchange: (e) => { p.loop = e.target.checked; changed(false); renderSlots(); renderInspector(); } }), 'On a loop'),
@@ -3091,8 +3113,8 @@ function renderSounds() {
 		for (const f of files) {
 			const nm = soundName(f);
 			const btn = playBtn(() => soundBlob(def.k, f));
-			const name = h('button', { text: nm, title: S.editable ? 'Trim or change its volume' : '', disabled: !S.editable });
-			name.addEventListener('click', async () => {
+			const name = h('button', { class: 'nm', text: nm, title: S.editable ? 'Trim or change its volume' : '', disabled: !S.editable });
+			const edit = async () => {
 				let g = f;
 				if (typeof g !== 'string') {
 					// a built-in character's sound: make the own copy first, then edit that copy's file
@@ -3105,8 +3127,10 @@ function renderSounds() {
 				const ab = await (await soundBlob(def.k, g)).arrayBuffer();
 				const r = await soundDialog(def.k, ab, soundName(g), true);
 				if (r) await storeSound(def.k, r.blob, r.name, g);
-			});
+			};
+			name.addEventListener('click', edit);
 			right.append(h('span', { class: 'sfile' }, btn, name,
+				S.editable ? h('button', { class: 'ed', text: '✎', title: 'Trim or change its volume', 'aria-label': `Trim or change the volume of ${nm}`, onclick: edit }) : null,
 				S.editable ? h('button', { class: 'x', text: '×', title: 'Remove', onclick: () => removeSound(def.k, f) }) : null));
 		}
 		if (S.editable) right.append(h('button', { class: 'small', text: '+ Add', onclick: () => pick((fs) => addSounds(def.k, fs), 'audio/*') }));
@@ -3130,6 +3154,9 @@ function renderSounds() {
 			if (sel.value === '' && dflt.length) {
 				right.append(h('span', { class: 'sfile dflt', title: `OBSPETS's built-in ${setName(dset).toLowerCase()} sounds` },
 					...dflt.map((_, i) => playBtn(() => api('default-sound', { set: dset, role: def.k, i }).then((r) => r.blob())))));
+				// the built-in files become this character's own, to trim, turn up or down, or swap one by one
+				if (S.editable) right.append(h('button', { class: 'small', text: '✎ Edit', title: 'Copy the built-in sounds into this character, to trim them or change their volume',
+					onclick: () => copyBuiltin(def.k, dset, dflt) }));
 			}
 		}
 		const el = h('div', { class: 'role' }, h('div', {}, h('div', { class: 'title', text: def.name }), h('div', { class: 'what', text: def.what })), right);
@@ -4265,18 +4292,30 @@ async function boot(want) {
 }
 
 window.OBSPET_EDITOR = {
-	// shows character `id` (or the one open last, or the one on stream)
-	async show(id = '') {
+	// shows character `id` (or the one open last, or the one on stream), on tab `tab` if given
+	async show(id = '', tab = '') {
 		active = true;
+		const onTab = () => {
+			if (['anims', 'sounds', 'details', 'colors', 'hat'].includes(tab)) setTab(tab);
+			// "spin": Animations, with the spin reward's frame picked and in view
+			if (tab === 'spin') {
+				setTab('anims');
+				select('spin');
+				requestAnimationFrame(() => $('#posesSpin')?.closest('.card')?.scrollIntoView({ block: 'center' }));
+			}
+		};
 		if (!booted) {
 			booted = true;
-			return boot(id);
+			await boot(id);
+			return onTab();
 		}
 		if (id && id !== S.id && S.packs.some((p) => p.id === id)) {
 			await refreshPacks().catch(() => {});
-			return openPack(id);
+			await openPack(id);
+			return onTab();
 		}
 		if (S.id) setHash(S.id);
+		onTab();
 		refreshPacks().catch(() => {});
 	},
 	// saves what's waiting, and goes quiet

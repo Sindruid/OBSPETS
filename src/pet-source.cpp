@@ -4,6 +4,7 @@
 #include "chat-source.hpp"
 #include "editor.hpp"
 #include "settings.hpp"
+#include "dialog-tweaks.hpp"
 
 #include <obs-frontend-api.h>
 #include <graphics/vec2.h>
@@ -53,17 +54,18 @@ static std::string slot_key(const char *base, int slot)
 }
 
 // Every reaction a pet can be set not to do (each pet's "Reactions" list): the alert kinds,
-// channel points ("pet" and "toy") and the chat reactions (MOOD_NAMES). Pet N does it unless "do_<id>N" is off.
+// channel points (REWARD_KINDS) and the chat reactions (MOOD_NAMES). Pet N does it unless "do_<id>N" is off.
 static const struct {
 	const char *id, *label;
 } REACTS[] = {
 	{"follow", "Follows"},
 	{"sub", "Subs"},
 	{"gift", "Gifted subs"},
-	{"bits", "Bits and Kicks"},
+	{"bits", "Bits, Kicks and Super Chats"},
 	{"raid", "Raids"},
 	{"pet", "Channel points: pets"},
 	{"toy", "Channel points: ball"},
+	{"spin", "Channel points: OIIA spin"},
 	{"happy", "Chat: happy hop"},
 	{"love", "Chat: hearts"},
 	{"greet", "Chat: says hi"},
@@ -131,7 +133,25 @@ static std::string pack_path(obs_data_t *s, int slot)
 
 // The sprite sheet as a texture, its colors changed by the pack's look (see Look in pack.hpp). The
 // editor's preview (lookPixels in editor.js) does the same steps; this is done once, on the pixels.
-static gs_texture_t *sheet_texture(const std::string &path, const Look &L)
+// `cpu`: also a copy of those pixels as RGBA (for the 3D estimate, model3d.hpp).
+static void to_rgba(const uint8_t *data, gs_color_format fmt, uint32_t cx, uint32_t cy, m3d::Image &out)
+{
+	out = m3d::Image();
+	if (fmt != GS_RGBA && fmt != GS_BGRA && fmt != GS_BGRX)
+		return;
+	out.reset((int)cx, (int)cy);
+	bool swap = fmt != GS_RGBA;
+	for (size_t i = 0, n = (size_t)cx * cy; i < n; i++) {
+		const uint8_t *p = data + i * 4;
+		uint8_t *o = &out.px[i * 4];
+		o[0] = swap ? p[2] : p[0];
+		o[1] = p[1];
+		o[2] = swap ? p[0] : p[2];
+		o[3] = fmt == GS_BGRX ? 255 : p[3];
+	}
+}
+
+static gs_texture_t *sheet_texture(const std::string &path, const Look &L, m3d::Image *cpu = nullptr)
 {
 	enum gs_color_format fmt = GS_UNKNOWN;
 	uint32_t cx = 0, cy = 0;
@@ -183,11 +203,27 @@ static gs_texture_t *sheet_texture(const std::string &path, const Look &L)
 			px[bi] = (uint8_t)std::clamp(std::round(c[2] * 255), 0.0, 255.0);
 		}
 	}
+	if (cpu)
+		to_rgba(data, fmt, cx, cy, *cpu);
 	obs_enter_graphics();
 	gs_texture_t *t = gs_texture_create(cx, cy, fmt, 1, (const uint8_t **)&data, 0);
 	obs_leave_graphics();
 	bfree(data);
 	return t;
+}
+
+// a picture file's pixels as RGBA (empty: it won't load)
+static void rgba_file(const std::string &path, m3d::Image &out)
+{
+	out = m3d::Image();
+	if (path.empty())
+		return;
+	gs_color_format fmt = GS_UNKNOWN;
+	uint32_t cx = 0, cy = 0;
+	uint8_t *px = gs_create_texture_file_data(path.c_str(), &fmt, &cx, &cy);
+	if (px && cx && cy && cx <= 4096 && cy <= 4096)
+		to_rgba(px, fmt, cx, cy, out);
+	bfree(px);
 }
 
 // A fine hat's mipmaps (4 bytes a pixel, alpha last): the picture in the corner of a power-of-two
@@ -308,7 +344,8 @@ void Pet::use_pack(const std::string &dir)
 	} else {
 		std::shared_ptr<Pack> P = load_pack(dir, err);
 		if (P) {
-			gs_texture_t *t = sheet_texture(P->sheet, P->look);
+			auto sheet_rgba = std::make_shared<m3d::Image>();
+			gs_texture_t *t = sheet_texture(P->sheet, P->look, sheet_rgba.get());
 			uint32_t w = 0, h = 0;
 			if (t) {
 				obs_enter_graphics();
@@ -352,6 +389,12 @@ void Pet::use_pack(const std::string &dir)
 				hat_w = hw;
 				hat_h = hh;
 				pack = P;
+				// for the 3D estimate (a stunt under way builds it again from these)
+				sheet_cpu = sheet_rgba;
+				auto hat_rgba = std::make_shared<m3d::Image>();
+				rgba_file(P->hat.image, *hat_rgba);
+				hat_cpu = hat_rgba;
+				model.reset();
 				info("character %s from %s", P->name.c_str(), P->dir.c_str());
 			}
 		}
@@ -595,9 +638,14 @@ void PetSource::defaults(obs_data_t *s)
 	obs_data_set_default_string(s, "alert", "");   // empty: found by name ("alert"); NO_SOURCE: none
 	obs_data_set_default_bool(s, "reactions", true);
 	obs_data_set_default_bool(s, "twitch_alerts", true);
-	obs_data_set_default_string(s, "reward", "Pet {name}");
-	obs_data_set_default_string(s, "toy_reward", "Give {name} a ball");
+	// each channel-point reward's title ({name}: the pet's) and price, used when OBSPETS makes it (and
+	// set on it when changed)
+	for (const RewardKind &rk : REWARD_KINDS) {
+		obs_data_set_default_string(s, rk.key, rk.title);
+		obs_data_set_default_int(s, rk.cost_key, rk.cost);
+	}
 	obs_data_set_default_int(s, "toy_secs", 60);   // how long a pet plays with a ball it's given
+	obs_data_set_default_bool(s, "hide_legs", true);   // the spin's 3D estimate leaves its legs off
 	obs_data_set_default_bool(s, "moods", true);
 	obs_data_set_default_int(s, "chat_sound_every", 20);   // s: when small and clear chat reactions are heard again (0: always; mood-pace.hpp)
 	obs_data_set_default_bool(s, "allow_delete", true);
@@ -683,6 +731,7 @@ void Pet::update_guest(obs_data_t *s)
 	energy = 1.4;
 	perch_box = other_yank = false;   // (no reading another chat's pixels for each visitor)
 	reactions = twitch_alerts = automod = automod_show = false;
+	hide_legs = L.hide_legs;
 	name = pack ? pack->name : "Pet";
 	sfx.clear();
 	hear = Hear::Off;
@@ -691,6 +740,23 @@ void Pet::update_guest(obs_data_t *s)
 		hear = it != L.sfx.end() ? it->second : L.hear;
 	}
 	wont.clear();
+}
+
+// what a hat picture is, to tell when it changes: its bytes, hashed ("": none)
+static std::string hat_sig(const std::string &path)
+{
+	if (path.empty())
+		return "";
+	FILE *f = os_fopen(path.c_str(), "rb");
+	if (!f)
+		return "";
+	std::string b;
+	char buf[16384];
+	size_t n;
+	while ((n = fread(buf, 1, sizeof buf, f)) > 0)
+		b.append(buf, n);
+	fclose(f);
+	return b.empty() ? "" : std::to_string(b.size()) + ":" + std::to_string(std::hash<std::string>{}(b));
 }
 
 void Pet::update(obs_data_t *s)
@@ -724,6 +790,15 @@ void Pet::update(obs_data_t *s)
 	px = (double)std::clamp<long long>(obs_data_get_int(s, k("scale").c_str()), 1, 12);
 	weight = (double)std::clamp<long long>(obs_data_get_int(s, k("weight").c_str()), 0, 10);
 	hat_on = obs_data_get_bool(s, k("hat").c_str());
+	// a hat put on, taken off or swapped for another (the editor saved, or the "hat" box): it pops.
+	// Not for another character, nor before it's on screen.
+	if (pack) {
+		std::string pic = hat_on && hat_tex ? hat_sig(pack->hat.image) : "";
+		if (started && hat_pack == pack->id && pic != hat_pic)
+			hat_pop_due = true;
+		hat_pack = pack->id;
+		hat_pic = pic;
+	}
 	S = px * unit;   // motion unit: one pixel of a 32 px tall pet, on screen
 	floor_px = (double)obs_data_get_int(s, "floor");
 	perch_name = trim(str(s, "perch"));
@@ -754,7 +829,12 @@ void Pet::update(obs_data_t *s)
 		name = pack ? pack->name : "Pet";
 	reward = lower(trim(fill_name(str(s, "reward"), name)));
 	toy_reward = lower(trim(fill_name(str(s, "toy_reward"), name)));
+	stunt_reward.clear();
+	for (const char *kind : STUNTS)
+		if (const RewardKind *rk = reward_kind(kind))
+			stunt_reward[kind] = lower(trim(fill_name(str(s, rk->key), name)));
 	toy_secs = (double)std::clamp<long long>(obs_data_get_int(s, "toy_secs"), 10, 600);
+	hide_legs = obs_data_get_bool(s, "hide_legs");
 	label_after = fill_name(str(s, "label_after"), name);
 	label_color = (uint32_t)obs_data_get_int(s, "label_color");
 	{
@@ -1093,6 +1173,24 @@ std::vector<Pet *> PetSource::stage()
 	return out;
 }
 
+double PetSource::crowd_top(double x0, double x1) const
+{
+	double top = lead_ ? lead_->floorY : H;
+	auto look = [&](const Pet &p) {
+		if (!p.on_stage || !p.pack || p.mode == Mode::Air)
+			return;   // (one jumping in or about counts once it lands)
+		double hw = p.pack->half * p.px;
+		if (p.x + hw < x0 || p.x - hw > x1)
+			return;
+		top = std::min(top, p.y - head_room(p, p.anim == "sleep") * p.px);
+	};
+	for (auto &p : pets)
+		look(*p);
+	for (auto &g : guests)
+		look(*g);
+	return top;
+}
+
 // weighted by each one's chance (all 0: evenly)
 static Pet *by_chance(const std::vector<Pet *> &from)
 {
@@ -1162,6 +1260,20 @@ void PetSource::give_toy(const std::string &user, const std::string &color)
 	to->next_toy_color = color;
 }
 
+// A viewer's stunt (the spin), to the pet whose turn it is. Another spin while one is
+// spinning keeps it spinning longer. A pet takes a few in a row at most (Kick has no cooldown).
+void PetSource::give_stunt(const std::string &kind, const std::string &user, const std::string &color)
+{
+	if (kind == "spin")
+		for (Pet *p : stage())
+			if (p->stunt.kind == "spin" && more_spin(*p, user, color))
+				return;
+	Pet *to = pick(kind);
+	if (!to || to->stunts_due.size() >= 4)
+		return;
+	to->stunts_due.push_back({kind, user, color});
+}
+
 // The hub asks the chat model on behalf of one pet (its name, character and what it's doing): the
 // one that acts the answer out. Picked when the previous answer is handed out.
 void PetSource::profile_changed()
@@ -1205,6 +1317,12 @@ void PetSource::hub_event(const HubEvent &e)
 				}
 			} else if (!o.lead_->toy_reward.empty() && t == o.lead_->toy_reward) {
 				o.give_toy(e.user, soften(e.color));
+			} else {
+				for (auto &[kind, title] : o.lead_->stunt_reward)
+					if (!title.empty() && t == title) {
+						o.give_stunt(kind, e.user, soften(e.color));
+						break;
+					}
 			}
 		});
 		break;
@@ -1329,6 +1447,7 @@ void Pet::tick(double dt)
 		label_t += dt;
 		if (label_t > label_life)
 			label_on = false;
+		raid_label_tick(*this, dt);
 	}
 	react(*this);
 	tick_motion(*this, dt);
@@ -1341,7 +1460,7 @@ bool PetSource::send_out(Pet *only)
 	Pet *out = nullptr;
 	for (Pet *p : stage())
 		if ((!only || p == only) && !p->busy && !p->has_yank && !p->has_alert && !p->has_mood && !p->has_pet && !p->has_toy &&
-		    !(p->has_ball && !p->ball.going) &&
+		    !(p->has_ball && !p->ball.going) && !p->in_stunt() && p->stunts_due.empty() &&
 		    p->mode != Mode::Air && (!out || p->stage_at < out->stage_at))
 			out = p;
 	if (!out)
@@ -1627,6 +1746,7 @@ void PetSource::tick_guests(double dt)
 				auto g = std::make_unique<Pet>(this, sh, s.get());
 				g->on_stage = true;
 				g->stage_at = now;
+				g->alert_x = lead_->alert_x;   // (where the party is, before its own first look round)
 				guest_arrive(*g, guest_dir, guest_n++);
 				g->guest_until = g->now + raid.stay + rnd(0, 4);
 				guests.push_back(std::move(g));
@@ -1666,6 +1786,9 @@ void PetSource::test(const std::string &what, const std::string &pack_id)
 		} else if (what == "toy") {   // one ball, to the pet that has one already or whose turn it is
 			o.give_toy("inkwell", "#a6c1db");
 			return;
+		} else if (is_stunt(what)) {   // to the pet whose turn it is, the way a redeem comes
+			o.give_stunt(what, "inkwell", "#a6c1db");
+			return;
 		} else if (what != "pet") {   // an alert: the way a real one comes (a raid brings its visitors)
 			auto c = what.find(':');
 			Alert a;
@@ -1691,6 +1814,9 @@ void PetSource::test(const std::string &what, const std::string &pack_id)
 				p.has_toy = true;
 				p.next_toy_user = "inkwell";
 				p.next_toy_color = "#a6c1db";
+			} else if (is_stunt(what)) {
+				if (!(what == "spin" && more_spin(p, "inkwell", "#a6c1db")))
+					p.stunts_due.push_back({what, "inkwell", "#a6c1db"});
 			} else {
 				auto c = what.find(':');
 				p.has_alert = true;
@@ -1750,7 +1876,15 @@ std::string pet_name_now(PetSource *pet, obs_data_t *s)
 
 std::string pet_reward_now(PetSource *pet, obs_data_t *s, const std::string &kind)
 {
-	return trim(fill_name(str(s, kind == "toy" ? "toy_reward" : "reward"), pet_name_now(pet, s)));
+	const RewardKind *rk = reward_kind(kind);
+	return rk ? trim(fill_name(str(s, rk->key), pet_name_now(pet, s))) : "";
+}
+
+long long pet_reward_cost(obs_data_t *s, const std::string &kind)
+{
+	const RewardKind *rk = reward_kind(kind);
+	const char *key = rk ? rk->cost_key : "reward_cost";
+	return clamp_reward_cost(s && obs_data_has_user_value(s, key) ? obs_data_get_int(s, key) : reward_cost_default(kind));
 }
 
 static std::string pack_label(const std::string &id)
@@ -1887,30 +2021,44 @@ std::string add_pet_to_scene()
 
 // ------------------------------------------------------------------ properties (minimal)
 
+// Google names YouTube's delete permission by all it allows. Said before its screen, so it's no surprise.
+static const char *YT_DELETE_NOTE =
+	"Google's delete permission sounds broad: OBSPETS only uses it to delete chat spam. Untick it and Auto mod just flags spam.";
+
 // Concise account summary for the top of an OBSPETS source's properties dialog.
 static std::string account_text(const HubStatus &st, const std::string &pet)
 {
 	std::string s;
-	bool tw = !st.login.empty(), kk = !st.kick_login.empty();
-	if (st.linking) {
+	bool tw = !st.login.empty(), kk = !st.kick_login.empty(), yt = !st.yt_login.empty();
+	if (st.linking && st.link_direct) {
+		s = std::string("A page opened in your browser. Sign in with ") +
+		    (st.link_platform == "kick" ? "Kick" : st.link_platform == "youtube" ? "YouTube" : "Twitch") +
+		    " there. This window updates by itself when you're done.";
+		if (st.link_platform == "youtube")
+			s += std::string("\n") + YT_DELETE_NOTE;
+		if (!st.link_url.empty())
+			s += "\nNo page, or signing in on another device? Go to " + st.link_url + " and type " + st.code + ".";
+	} else if (st.linking) {
 		s = "Your code: " + st.code +
 		    "\nA page opened in your browser. Check that it shows this same code, then click Continue with " +
-		    (st.link_platform == "kick" ? "Kick" : "Twitch") + ". This window updates by itself when you're done.";
+		    (st.link_platform == "kick" ? "Kick" : st.link_platform == "youtube" ? "YouTube" : "Twitch") +
+		    ". This window updates by itself when you're done.";
 		if (!st.link_url.empty())
 			s += "\nNo page? Go to " + st.link_url + " on any device and type the code.";
-	} else if (st.signed_in && (tw || kk)) {
-		s = "Signed in with ";
-		if (tw)
-			s += "Twitch as " + st.login;
-		if (tw && kk)
-			s += " and ";
-		if (kk)
-			s += "Kick as " + st.kick_login;
-		s += ". ";
-		bool live = (!tw || st.twitch_live) && (!kk || st.kick_live);
+	} else if (st.signed_in && (tw || kk || yt)) {
+		// (who it's signed in as: the row of platforms under this, account_row)
+		bool live = (!tw || st.twitch_live) && (!kk || st.kick_live) && (!yt || st.youtube_live);
 		s += !live ? "Connecting to your channel\xE2\x80\xA6"
 		     : tw   ? "Reacting to your follows, subs, gifts, raids, channel points and chat."
-			    : "Reacting to your subs, gifts, Kicks, hosts, channel points and chat.";
+		     : kk   ? "Reacting to your subs, gifts, Kicks, hosts, channel points and chat."
+			    : "Reacting to your subscribers, members, Super Chats and chat.";
+		if (yt && st.youtube_live)
+			s += st.youtube_chat == "on_air"	  ? "\nYouTube: reading your live chat."
+			     : st.youtube_chat == "quota"	  ? "\nYouTube: OBSPETS has used up today's YouTube allowance, so it isn't reading your chat. It starts again by itself (after midnight Pacific time at the latest)."
+			     : st.youtube_chat == "not_enabled" ? "\nYouTube: your channel can't go live yet. Turn on live streaming in YouTube Studio."
+			     : st.youtube_chat == "error"	  ? "\nYouTube didn't let OBSPETS look for your live stream. It tries again in a few minutes."
+			     : st.youtube_chat == "idle"	  ? "\nYouTube: OBSPETS looks for your live stream when OBS starts streaming."
+								  : "\nYouTube: waiting for you to go live.";
 		if (!st.moods_server_on)
 			s += "\nChat reactions are turned off in the OBSPETS settings (Reactions & AI).";
 		std::string cs = st.credit_state();
@@ -1922,9 +2070,9 @@ static std::string account_text(const HubStatus &st, const std::string &pet)
 		if (!st.mood_note.empty())
 			s += "\n" + st.mood_note;
 	} else if (st.signed_in) {
-		s = "Signed in, but with neither Twitch nor Kick any more. Sign in with one so " + who(pet) + " reacts to your channel.";
+		s = "Signed in, but with no Twitch, Kick or YouTube any more. Sign in with one so " + who(pet) + " reacts to your channel.";
 	} else {
-		s = "Sign in with Twitch, Kick or both so " + who(pet) +
+		s = "Sign in with Twitch, Kick, YouTube or more of them so " + who(pet) +
 		    " reacts to follows, subs, gifts, raids, channel points and chat.";
 	}
 	if (!st.message.empty())
@@ -1932,27 +2080,99 @@ static std::string account_text(const HubStatus &st, const std::string &pet)
 	return s;
 }
 
-void add_account_properties(obs_properties_t *p, const std::string &pet_name, const std::string &prefix)
+static std::string html_esc(const std::string &t)
+{
+	std::string o;
+	for (char c : t)
+		o += c == '&' ? "&amp;" : c == '<' ? "&lt;" : c == '>' ? "&gt;" : c == '"' ? "&quot;" : std::string(1, c);
+	return o;
+}
+
+// a platform's mark (data/icons/), as OBS's properties show a picture in a line of text
+static std::string icon_img(const char *platform)
+{
+	std::string rel = module_data_path((std::string("icons/") + platform + ".png").c_str());
+	char *abs = rel.empty() ? nullptr : os_get_abs_path_ptr(rel.c_str());   // (OBS's own path can be relative: portable OBS)
+	std::string path = abs ? abs : "";
+	bfree(abs);
+	if (path.empty())
+		return "";
+	std::string url = "file:///";
+	for (char c : path)
+		url += c == '\\' ? std::string("/") : c == ' ' ? std::string("%20") : std::string(1, c);
+	return "<img src=\"" + url + "\" width=16 height=16 style=\"vertical-align: middle\">&nbsp;";
+}
+
+// The platforms side by side, each with its mark: who it's signed in as, or a Sign in link (which
+// opens the browser at that platform's sign-in, through settings_api "sign-in"). Then a link to the
+// settings page's Account section, which is where it signs out (behind an "are you sure"), so a
+// stray click in a source's properties can't sign anyone out. OBS shows this as rich text and
+// opens its links in the browser.
+static std::string account_row(const HubStatus &st, const std::string &kind, const std::string &source)
+{
+	struct Pf {
+		const char *id, *name;
+		std::string who, missing;
+	};
+	const Pf pfs[] = {{"twitch", "Twitch", st.login, st.twitch_missing},
+			  {"kick", "Kick", st.kick_login, st.kick_missing},
+			  {"youtube", "YouTube", st.yt_login.empty() ? "" : st.yt_name.empty() ? st.yt_login : st.yt_name, st.youtube_missing}};
+	bool any = st.signed_in && (!st.login.empty() || !st.kick_login.empty() || !st.yt_login.empty());
+	const char *gap = "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; ";
+	std::string h;
+	for (size_t i = 0; i < 3; i++) {
+		const Pf &f = pfs[i];
+		std::string link = sign_in_link(f.id);
+		if (i)
+			h += gap;
+		h += icon_img(f.id);
+		if (!f.who.empty() && st.signed_in) {
+			h += "<b>" + html_esc(f.who) + "</b>";
+			if (!f.missing.empty() && !link.empty() && !st.linking)
+				h += " (<a href=\"" + link + "\">sign in again</a>)";
+		} else if (st.linking && st.link_platform == f.id) {
+			h += "Signing in\xE2\x80\xA6";
+		} else if (link.empty() || st.linking) {
+			h += f.name;
+		} else {
+			h += "<a href=\"" + link + "\">" + std::string(any ? "Add " : "Sign in with ") + f.name + "</a>";
+		}
+	}
+	if (any) {
+		std::string manage = settings_url(kind, source, "account");
+		if (!manage.empty())
+			h += "<br><a href=\"" + manage + "\">Manage accounts or sign out</a>";
+	}
+	return h;
+}
+
+void add_account_properties(obs_properties_t *p, const std::string &pet_name, const std::string &prefix, const std::string &kind,
+			    const std::string &source)
 {
 	HubStatus st = Hub::get().status();
 	std::string head = prefix.empty() ? account_text(st, pet_name) : prefix + "\n\n" + account_text(st, pet_name);
-	obs_properties_add_text(p, "account", head.c_str(), OBS_TEXT_INFO);
+	// one label: what it's doing, then the platforms (rich text, so its line breaks are <br>s)
+	std::string html = std::string("<html>") + DIALOG_MARK;
+	for (char c : html_esc(head))
+		html += c == '\n' ? std::string("<br>") : std::string(1, c);
+	html += "<br><br>" + account_row(st, kind, source) + "</html>";
+	obs_properties_add_text(p, "account", html.c_str(), OBS_TEXT_INFO);
 
-	bool tw = !st.login.empty(), kk = !st.kick_login.empty();
-	auto again = [&](const char *id, const std::string &missing, const char *pf, const char *label) {
+	// what a platform needs signing in again for (its "sign in again" link is in the row)
+	bool tw = !st.login.empty(), kk = !st.kick_login.empty(), yt = !st.yt_login.empty();
+	auto again = [&](const char *id, const std::string &missing, const char *pf) {
 		if (missing.empty() || st.linking)
 			return;
-		obs_properties_add_text(p, (std::string(id) + "_info").c_str(),
-					(std::string(pf) + " needs you to sign in again to turn on: " + missing + ".").c_str(), OBS_TEXT_INFO);
-		obs_properties_add_button(p, id, label, [](obs_properties_t *, obs_property_t *b, void *) {
-			Hub::get().sign_in(strcmp(obs_property_name(b), "again_kick") == 0 ? "kick" : "twitch");
-			return false;
-		});
+		obs_property_t *w = obs_properties_add_text(p, id, (std::string(pf) + " needs you to sign in again to turn on: " + missing + ".").c_str(),
+							    OBS_TEXT_INFO);
+		obs_property_text_set_info_type(w, OBS_TEXT_INFO_WARNING);
 	};
 	if (tw)
-		again("again_twitch", st.twitch_missing, "Twitch", "Sign in with Twitch again");
+		again("again_twitch_info", st.twitch_missing, "Twitch");
 	if (kk)
-		again("again_kick", st.kick_missing, "Kick", "Sign in with Kick again");
+		again("again_kick_info", st.kick_missing, "Kick");
+	if (yt)
+		again("again_youtube_info", st.youtube_missing, "YouTube");
 
 	if (st.linking) {
 		obs_properties_add_button(p, "sign_in_page", "Open the sign-in page again", [](obs_properties_t *, obs_property_t *, void *) {
@@ -1963,27 +2183,14 @@ void add_account_properties(obs_properties_t *p, const std::string &pet_name, co
 			Hub::get().cancel_sign_in();
 			return false;
 		});
-	} else {
-		bool any = st.signed_in && (tw || kk);
-		if (!tw)
-			obs_properties_add_button(p, "sign_in", any ? "Also sign in with Twitch" : "Sign in with Twitch",
-						  [](obs_properties_t *, obs_property_t *, void *) {
-							  Hub::get().sign_in("twitch");
-							  return false;
-						  });
-		if (!kk)
-			obs_properties_add_button(p, "sign_in_kick", any ? "Also sign in with Kick" : "Sign in with Kick",
-						  [](obs_properties_t *, obs_property_t *, void *) {
-							  Hub::get().sign_in("kick");
-							  return false;
-						  });
-		const char *out = tw && kk ? "Sign out of Twitch and Kick" : tw ? "Sign out of Twitch" : kk ? "Sign out of Kick" : "Sign out";
-		if (st.signed_in)
-			obs_properties_add_button(p, "sign_out", out, [](obs_properties_t *, obs_property_t *, void *) {
-				Hub::get().sign_out();
-				return false;
-			});
 	}
+	// (no sign-in buttons: the row's links. For tests over obs-websocket, which can only press
+	// buttons, OBSPET_TEST_BUTTONS=1 adds them back)
+	if (!st.linking && getenv("OBSPET_TEST_BUTTONS"))
+		obs_properties_add_button(p, "sign_in", "Sign in with Twitch", [](obs_properties_t *, obs_property_t *, void *) {
+			Hub::get().sign_in("twitch");
+			return false;
+		});
 }
 
 obs_properties_t *PetSource::properties()
@@ -2002,7 +2209,7 @@ obs_properties_t *PetSource::properties()
 	std::string prefix;
 	if (!P)
 		prefix = "Character didn't load: " + (pack_err.empty() ? std::string("open Settings to pick one.") : pack_err);
-	add_account_properties(p, nm, prefix);
+	add_account_properties(p, nm, prefix, "pet", obs_source_get_name(source) ? obs_source_get_name(source) : "");
 
 	obs_property_t *open_set = obs_properties_add_button(p, "open_settings", "Open settings", [](obs_properties_t *, obs_property_t *, void *d) {
 		auto *pet = static_cast<PetSource *>(d);
