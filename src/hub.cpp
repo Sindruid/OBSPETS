@@ -87,6 +87,8 @@ static const char *CANT_LISTEN_KICK = "Can't connect to your Kick channel right 
 static const char *CANT_LISTEN_YT = "Can't connect to your YouTube channel right now.";
 static const char *UNLINKED = "You were signed out: this OBS was removed from your account on sindruid.com. To sign in again, "
 			     "click Sign in with Twitch, Kick or YouTube.";
+static const char *DELETED = "You were signed out: your Stream Tools account was deleted on sindruid.com. To sign in again, "
+			     "click Sign in with Twitch, Kick or YouTube.";
 static const char *TOO_LONG = "Sign-in took too long, so it stopped. Click Sign in with Twitch, Kick or YouTube to start again.";
 
 static void nap(double s, const std::atomic<bool> &stop, std::function<bool()> go_on = nullptr)
@@ -455,7 +457,7 @@ void Hub::sign_in(const std::string &platform, bool open)
 		HttpResult r = http("POST", backend() + "/streamtools/api/device/start", hs, obs_data_get_json(body.get()));
 		Data d = data_json(r.body);
 		if (r.status == 401) {
-			signed_out(UNLINKED);
+			signed_out(r);
 			std::lock_guard<std::mutex> g(m_);
 			link_error_ = message_.empty() ? "Signed out. Try signing in again." : message_;
 			return;
@@ -500,23 +502,28 @@ void Hub::sign_out()
 			acct_ = Account();
 			link_device_.clear();
 			link_code_.clear();
-			message_ = "Signed out. The pet still walks about, but won't react to your channel until you sign in again.";
+			message_ = "Signed out of this OBS. The pet still walks about, but won't react to your channel until you sign in again.";
 			rewards_.clear();
 		}
-		// (with YouTube, the site forgets the channel now: YouTube's policies, within 7 days of a sign-out)
-		if (!tok.empty() && !site_signout(tok, !yt.empty()))
-			add_pending_signout(tok, !yt.empty(), "");
+		// Signs out this OBS only: its tokens and the YouTube data on this PC go, but YouTube's grant with
+		// Google isn't revoked (that would end it in every OBS and on the website, and the site would then
+		// have to forget the channel: YouTube's policies). To revoke it, the streamer disconnects YouTube
+		// on the account page (every OBS then drops it and revokes: drop()), deletes the account, or
+		// removes Stream Tools on Google's permissions page.
+		if (!tok.empty() && !site_signout(tok, false))
+			add_pending_signout(tok, false, "");
 		twitch_gen_++;
 		kick_gen_++;
 		youtube_gen_++;
 		save_account();
-		forget_youtube(yt);
+		forget_youtube("");
 		notify();
 	});
 }
 
-// Tells sindruid.com this OBS signed out (and whether it had YouTube). -> it got there (or the
-// sign-in was already gone there)
+// Tells sindruid.com this OBS signed out. `youtube`: it revoked YouTube with Google, so the site
+// forgets the channel (only sign-outs from 0.15.0 and older, still pending, say so). -> it got there
+// (or the sign-in was already gone there)
 bool Hub::site_signout(const std::string &api_token, bool youtube)
 {
 	HttpResult r = http("POST", backend() + "/streamtools/api/device/signout",
@@ -616,10 +623,11 @@ void Hub::save_pending_signouts(const std::vector<std::string> &list)
 	obs_data_save_json_safe(d.get(), path.c_str(), "tmp", "bak");
 }
 
-// YouTube's sign-in is over here (signed out, or the account or the platform ended it): Google is told
-// to end the grant (YouTube's policies: revoke at once when the streamer signs out; that ends it for
-// every OBS signed in with this channel), and the YouTube data kept on this PC goes: the chat lines
-// for OBSPETS Chat and what Auto mod caught on YouTube. `refresh_token`: the one to revoke ("" = none).
+// YouTube's sign-in is over here (signed out, or the account or the platform ended it): the YouTube
+// data kept on this PC goes (the chat lines for OBSPETS Chat and what Auto mod caught on YouTube), and
+// with a `refresh_token`, Google is told to end the grant (YouTube's policies: revoke at once when the
+// streamer revokes access, here by disconnecting YouTube or the account on the website; that ends it
+// for every OBS signed in with this channel). "" = don't revoke (a sign-out of this OBS only).
 void Hub::forget_youtube(const std::string &refresh_token)
 {
 	if (!refresh_token.empty()) {
@@ -672,15 +680,22 @@ void Hub::open_sign_in_page()
 		open_url(url);
 }
 
-// The account is gone (unlinked on the website): forget it and say why.
-void Hub::signed_out(const std::string &why)
+// The site refused this OBS's token (401): this OBS was signed out on the website ("Sign it out"), or
+// the account was deleted (the answer says "account": "deleted"). Forget the account and say why. Only
+// a deleted account revokes YouTube with Google (YouTube's policies: deleting the account is a way to
+// revoke it); signing out one OBS leaves YouTube working in the others and on the website.
+void Hub::signed_out(const HttpResult &r)
 {
+	Data d = data_json(r.body);
+	bool deleted = d && str(d.get(), "account") == "deleted";
 	std::string yt;
+	bool had_yt;
 	{
 		std::lock_guard<std::mutex> g(m_);
-		yt = acct_.youtube.refresh;
+		yt = deleted ? acct_.youtube.refresh : "";
+		had_yt = acct_.youtube.on();
 		acct_ = Account();
-		message_ = why;
+		message_ = deleted ? DELETED : UNLINKED;
 		rewards_.clear();
 		credit_micro_ = -1;   // (another account's, next time)
 		// (what Auto mod deleted was this channel's: the next account starts afresh)
@@ -694,7 +709,7 @@ void Hub::signed_out(const std::string &why)
 	save_account();
 	save_automod_log();
 	notify();
-	if (!yt.empty())
+	if (had_yt)
 		post_task([this, yt] { forget_youtube(yt); });
 }
 
@@ -864,7 +879,7 @@ void Hub::fetch_config()
 		hs.push_back("X-OBSPET-Editor-Port: " + std::to_string(chat_server::port()));
 	HttpResult r = http("GET", backend() + "/streamtools/api/pet/config", hs);
 	if (r.status == 401) {
-		signed_out(UNLINKED);
+		signed_out(r);
 		return;
 	}
 	Data d = data_json(r.body);
@@ -955,7 +970,7 @@ bool Hub::refresh(const std::string &pf, const std::string &stale)
 	Data d = data_json(r.body);
 	if (!r.ok() || !d) {
 		if (r.status == 401 && d && str(d.get(), "error") == "signed_out")
-			signed_out(UNLINKED);
+			signed_out(r);
 		else if (d && str(d.get(), "error") == "not_owned")
 			drop(pf, str(d.get(), "message"));
 		else if (r.status == 401)
@@ -1325,7 +1340,7 @@ void Hub::set_automod(bool on, const std::vector<std::string> &cats)
 		HttpResult r = http("POST", backend() + "/streamtools/api/pet/config",
 				    {"Content-Type: application/json", "Authorization: Bearer " + tok}, json);
 		if (r.status == 401) {
-			signed_out(UNLINKED);
+			signed_out(r);
 			return;
 		}
 		if (!r.ok())
@@ -1363,7 +1378,7 @@ void Hub::set_reacting(bool on, int gap_s, int daily_cap)
 		HttpResult r = http("POST", backend() + "/streamtools/api/pet/config",
 				    {"Content-Type: application/json", "Authorization: Bearer " + tok}, json);
 		if (r.status == 401) {
-			signed_out(UNLINKED);
+			signed_out(r);
 			return;
 		}
 		if (!r.ok())
@@ -1943,7 +1958,7 @@ void Hub::mood_tick()
 	if (r.status == 401) {
 		for (auto &b : batch)
 			passed.push_back(b.id);
-		signed_out(UNLINKED);
+		signed_out(r);
 		return;
 	}
 	if (!r.ok()) {

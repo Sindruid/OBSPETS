@@ -27,6 +27,8 @@
 
 namespace obspet {
 
+struct HttpResult;   // (net.hpp)
+
 struct HubEvent {
 	enum class T { Alert, Redeem, Chat, Mood } t = T::Alert;
 	std::string kind;    // Alert: follow / sub / gift / bits / raid. Mood: a mood from MOOD.
@@ -284,7 +286,7 @@ private:
 	void retry_pending_signouts();
 	std::vector<std::string> load_pending_signouts();                // (under pending_m_)
 	void save_pending_signouts(const std::vector<std::string> &list);
-	void forget_youtube(const std::string &refresh_token);           // revoke it with Google, delete YouTube data on this PC (worker)
+	void forget_youtube(const std::string &refresh_token);           // delete YouTube data on this PC, revoke it with Google ("" = don't) (worker)
 	long helix(const std::string &method, const std::string &path, const std::string &body, std::string *out);
 	long kick_api(const std::string &method, const std::string &path, const std::string &body, std::string *out);
 	long yt_api(const std::string &method, const std::string &path, const std::string &body, std::string *out);
@@ -354,7 +356,7 @@ private:
 	std::map<std::string, RewardSlot> rewards_;
 	void set_reward(const std::string &kind, const std::string &pf, const std::string &title, Reward r,
 			const std::string &msg = "", const RewardLook &look = {});
-	void signed_out(const std::string &why);   // forget the account, say why
+	void signed_out(const HttpResult &r);      // the site refused this OBS's token (401): forget the account, say why
 	// the account's settings, kept by sindruid.com (changed on the settings page)
 	bool cfg_moods_on_ = true, cfg_allow_delete_ = true;
 	std::vector<std::string> cfg_automod_{"bots", "scams", "slurs"};   // (the site's defaults, until it says)

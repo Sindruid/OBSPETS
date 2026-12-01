@@ -4238,7 +4238,7 @@ function buildAccountCard(src) {
 		}) : h('span'),
 		acct.signed_in ? h('button', {
 			type: 'button', class: 'small danger', text: 'Sign out',
-			onclick: () => confirmModal('Sign out of OBSPETS?', 'This disconnects Twitch, Kick and YouTube in OBS. Your pet settings and custom characters are kept.', 'Sign out', () => {
+			onclick: () => confirmModal('Sign out of OBSPETS?', 'This signs out this OBS only. Your Stream Tools account keeps Twitch, Kick and YouTube, and other OBS stay signed in. To remove one from your account, disconnect it on sindruid.com. Your pet settings and custom characters are kept.', 'Sign out', () => {
 				runAction({ action: 'sign_out' }, { okToast: 'Signed out' });
 			}),
 		}) : null,
