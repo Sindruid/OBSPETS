@@ -174,6 +174,16 @@ input[type=range]::-moz-range-thumb {
 .src-tab .live-dot { width: 6px; height: 6px; background: var(--ok); }
 .source-bar select { width: 220px; padding: 5px 9px; font-size: 13px; }
 
+/* the Discord link in the header: always there, the text drops on narrow windows */
+.feature-link {
+	display: inline-flex; align-items: center; gap: 7px; flex: none; padding: 5px 10px;
+	font-size: 12.5px; color: var(--muted); text-decoration: none; white-space: nowrap;
+	border: 1px solid var(--line2); border-radius: var(--radius); transition: color .14s, border-color .14s;
+}
+.feature-link svg { width: 16px; height: 16px; color: #5865f2; flex: none; }
+.feature-link:hover { color: var(--text); border-color: #5865f2; }
+@media (max-width: 760px) { .feature-link span { display: none; } }
+
 .saved { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .saved.busy { color: var(--warn); }
 .saved.ok { color: var(--ok); }
