@@ -216,8 +216,16 @@ void Mixer::loop()
 		a.timestamp = t;
 		obs_source_output_audio(source_, &a);
 		t += block_ns;
-		if (!os_sleepto_ns(t))
-			t = os_gettime_ns();   // fell behind: carry on from now
+		// Plain sleeps (_fast): os_sleepto_ns spins the last 1-2 ms of every block on Windows, 10-20%
+		// of a core per mixer, taken from the game. Plain sleeps wake late, by up to ~16 ms when
+		// Windows ignores OBS's 1 ms timer (its window hidden behind a fullscreen game). A late block
+		// keeps its timestamp and goes out straight away: the timeline stays unbroken, which is what
+		// keeps OBS from cutting a sound's start. Only a real stall (the PC asleep) starts over from now.
+		const uint64_t now = os_gettime_ns();
+		if (now > t + 200000000ULL)
+			t = now;
+		else
+			os_sleepto_ns_fast(t);
 		lk.lock();
 	}
 }
