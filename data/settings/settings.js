@@ -4244,6 +4244,9 @@ function buildAccountCard(src) {
 		}) : null,
 	);
 	kids.push(footActions);
+	// (/update/uninstall.js opens its dialog for any [data-uninstall] button)
+	kids.push(h('div', { class: 'uninstall-row' },
+		h('button', { type: 'button', class: 'small ghost', 'data-uninstall': true, text: 'Uninstall OBSPETS…' })));
 
 	return h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },

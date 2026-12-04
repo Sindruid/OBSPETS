@@ -58,6 +58,7 @@ struct File {
 	{"settings", "settings.js", "text/javascript; charset=utf-8"},
 	{"settings", "settings.css", "text/css; charset=utf-8"},
 	{"update", "update.js", "text/javascript; charset=utf-8"},
+	{"update", "uninstall.js", "text/javascript; charset=utf-8"},
 };
 
 std::string url_decode(const std::string &s)

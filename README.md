@@ -146,13 +146,24 @@ It refuses while OBS is streaming, recording or running the replay buffer or vir
 
 To publish an update, bump `buildspec.json`, rebuild, run `tools/package.py`, then deploy the backend (`npm run deploy` copies the newest installer and its SHA-256).
 
+## Uninstalling from inside OBS
+
+The Account card on the settings page ends with **Uninstall OBSPETS…** (`data/update/uninstall.js`, also in `src/updater.cpp`). Its dialog offers two extras: take the pets and OBSPETS Chats out of every scene collection, and delete the settings and characters (the config folder). Then:
+
+1. The plugin starts the uninstaller Windows' "Installed apps" uses (`uninstall\unins000.exe /VERYSILENT /OBSPETUNINSTALL=<uninstall.txt>`, see the top of `obspet.iss`). Windows asks for permission. If it gets none, nothing changes.
+2. Once the uninstaller has permission, it writes a `ready` file. If asked, the plugin takes the sources out: live in the open collection (OBS saves it when it closes), and in the other collections' files, each keeping a `.bak`. It signs this OBS out on sindruid.com, starts a small hidden script (`reopen-obs.cmd`) and closes OBS the normal way.
+3. The uninstaller waits for OBS to be gone (2 minutes at most), removes the plugin folder and `account.json`, and the config folder if asked.
+4. The script waits for `obspet.dll` to be gone, then opens OBS again with its own command line. (The uninstaller runs elevated, so it can't open OBS as the user.) It gives up after about 6 minutes and deletes itself.
+
+The same rules as updating apply: not while live, recording and so on, or while another OBS with OBSPETS is open. A copy installed by hand gets told which folder to delete. Files go to `%TEMP%\obspet-uninstall\`, including `uninstall.log`. `OBSPET_SETUP_DIR` makes a test install (the test switches in `obspet.iss`) count as installed by Setup.
+
 ## Known limits
 
 - Two OBS instances signed in to one account both get every event, so chat reactions use credit twice.
 - YouTube: only the signed-in channel's chat shows in OBSPETS Chat. OBSPETS only looks for a YouTube stream while its own OBS streams, so with a second streaming PC (the pet in this OBS, sent over NDI), YouTube only works if you're already live when this OBS opens. YouTube's API has no raids, and new subscribers who keep their subscriptions private never show up.
 - Extra canvases (OBS 31+ vertical setups) aren't supported. The pet uses the main canvas.
 - The sign-in (`account.json`) is encrypted with DPAPI for the Windows user, so it can't be copied to another PC or user.
-- Uninstalling deletes the local sign-in but doesn't sign the OBS out on the website.
+- Uninstalling from Windows' "Installed apps" deletes the local sign-in but doesn't sign the OBS out on the website. Uninstalling from the settings page does both.
 - When Desktop Audio records the monitoring device, a sound set to both plays only on your side, and the stream gets it through Desktop Audio. A recording track without Desktop Audio on it then misses that sound. (OBS's own echo fix goes track by track; one source's sound can't.)
 
 ## Building (Windows x64)
@@ -196,7 +207,7 @@ python tools/package.py --sign "signtool sign /fd sha256 /tr <timestamp url> /td
 - The script checks the dll is an x64 build, warns if `src/` changed since it was built, and refuses packs that are marked private or point outside their own folder.
 - Only bundle art and sounds whose license allows redistribution.
 
-The installer copies `obspet/` into `%ProgramData%\obs-studio\plugins\obspet` and removes files an older version left behind. It never closes OBS itself (that could end a stream); it asks you to close it. Uninstalling signs this OBS out and removes the plugin folder, but keeps the user's packs and settings in `%APPDATA%\obs-studio\plugin_config\obspet`. The test switches at the top of `obspet.iss` install into a folder of your choice for the current user only.
+The installer copies `obspet/` into `%ProgramData%\obs-studio\plugins\obspet` and removes files an older version left behind. It never closes OBS itself (that could end a stream); it asks you to close it. Uninstalling signs this OBS out and removes the plugin folder, but keeps the user's packs and settings in `%APPDATA%\obs-studio\plugin_config\obspet` (unless the settings page's Uninstall was asked to delete them). The test switches at the top of `obspet.iss` install into a folder of your choice for the current user only.
 
 The zip is for installing by hand: `README.txt`, `SOURCE.txt`, `THIRD-PARTY.txt`, `LICENSE.txt`, and the `obspet/` folder.
 

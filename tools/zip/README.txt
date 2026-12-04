@@ -26,7 +26,8 @@ Install by hand
    browser.
 
 To update, close OBS and replace the obspet folder with the new one.
-To uninstall, close OBS and delete C:\ProgramData\obs-studio\plugins\obspet. Your settings,
+(Installed with the installer, it uninstalls from OBSPETS Settings: Account, then Uninstall OBSPETS.)
+To uninstall by hand, close OBS and delete C:\ProgramData\obs-studio\plugins\obspet. Your settings,
 characters and sign-in are kept in %APPDATA%\obs-studio\plugin_config\obspet; delete that folder
 too if you want everything gone.
 

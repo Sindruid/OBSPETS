@@ -521,6 +521,12 @@ void Hub::sign_out()
 	});
 }
 
+bool Hub::sign_out_on_site()
+{
+	std::string tok = api_token();
+	return tok.empty() || site_signout(tok, false);
+}
+
 // Tells sindruid.com this OBS signed out. `youtube`: it revoked YouTube with Google, so the site
 // forgets the channel (only sign-outs from 0.15.0 and older, still pending, say so). -> it got there
 // (or the sign-in was already gone there)

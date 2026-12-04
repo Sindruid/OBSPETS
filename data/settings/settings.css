@@ -174,6 +174,11 @@ input[type=range]::-moz-range-thumb {
 .src-tab .live-dot { width: 6px; height: 6px; background: var(--ok); }
 .source-bar select { width: 220px; padding: 5px 9px; font-size: 13px; }
 
+/* the Account card's last row: Uninstall OBSPETS (data/update/uninstall.js) */
+.uninstall-row { display: flex; justify-content: flex-end; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.uninstall-row button { color: var(--faint, var(--muted)); }
+.uninstall-row button:hover { color: var(--danger); }
+
 /* the Discord link in the header: always there, the text drops on narrow windows */
 .feature-link {
 	display: inline-flex; align-items: center; gap: 7px; flex: none; padding: 5px 10px;

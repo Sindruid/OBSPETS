@@ -202,6 +202,9 @@ public:
 	// credit has its config read every minute, so adding credit shows up there soon.
 	void settings_seen();
 	std::string api_token();   // this OBS's Stream Tools token ("" = signed out)
+	// Uninstalling (updater.cpp): tells sindruid.com this OBS signs out, now, on this thread. The
+	// uninstaller then deletes the sign-in from this PC. -> it got there (or there was none)
+	bool sign_out_on_site();
 	// "twitch", "kick" or "youtube": signs in, or adds it to the account. open: the browser opens at the
 	// sign-in page (false: a page of ours already open goes there itself, see sign_in_url)
 	void sign_in(const std::string &platform, bool open = true);

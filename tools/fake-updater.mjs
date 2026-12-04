@@ -8,12 +8,16 @@
 //   FAKE_UPDATE_BLOCKED="You're live. ..."   the reason the button is off
 //   FAKE_UPDATE_MANUAL=1            installed by hand: a download link instead
 //   FAKE_UPDATE_SIGNED_OUT=1
+//   FAKE_UNINSTALL_RESULT=ok         ok (OBS closes for good) | declined (no to Windows)
+//
+// It also plays the Uninstall dialog (data/update/uninstall.js): the prompt, the clean-up, OBS closing.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const UPDATE_JS = path.resolve(here, '..', 'data', 'update', 'update.js');
+const UNINSTALL_JS = path.resolve(here, '..', 'data', 'update', 'uninstall.js');
 
 const env = process.env;
 const st = {
@@ -21,6 +25,8 @@ const st = {
 	phase: 'idle', progress: 0, error: '', hint: '', blocked: env.FAKE_UPDATE_BLOCKED || '',
 	manual: env.FAKE_UPDATE_MANUAL === '1', signed_in: env.FAKE_UPDATE_SIGNED_OUT !== '1',
 	page_url: 'https://sindruid.com/streamtools/obspets', updated_from: '', failed_to: '', ready: true,
+	u_phase: 'idle', u_error: '', u_hint: '', u_blocked: env.FAKE_UPDATE_BLOCKED || '',
+	folder: 'C:\ProgramData\obs-studio\plugins\obspet', config_folder: 'C:\Users\you\AppData\Roaming\obs-studio\plugin_config\obspet',
 };
 const refresh = () => { st.available = !!st.latest && st.latest !== st.current; };
 refresh();
@@ -64,15 +70,32 @@ async function play() {
 	st.ready = true;
 }
 
+async function playUninstall(scenes) {
+	st.u_phase = 'permission';
+	await later(2500);
+	if (env.FAKE_UNINSTALL_RESULT === 'declined') {
+		Object.assign(st, { u_phase: 'error', u_error: "Windows didn't get permission, so nothing changed. Try again." });
+		return;
+	}
+	if (scenes) {
+		st.u_phase = 'cleaning';
+		await later(1200);
+	}
+	st.u_phase = 'closing';
+	await later(2500);
+	downUntil = Date.now() + 365 * 86400e3;   // (uninstalled: OBS doesn't come back to this address)
+	console.log('fake uninstall: OBS closed');
+}
+
 // true if it answered (or, while "OBS is closed", dropped) the request
 export function fakeUpdater(req, res, u) {
 	if (Date.now() < downUntil) {
 		req.socket.destroy();
 		return true;
 	}
-	if (u.pathname === '/update/update.js') {
+	if (u.pathname === '/update/update.js' || u.pathname === '/update/uninstall.js') {
 		res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
-		res.end(fs.readFileSync(UPDATE_JS));
+		res.end(fs.readFileSync(u.pathname === '/update/update.js' ? UPDATE_JS : UNINSTALL_JS));
 		return true;
 	}
 	if (u.pathname !== '/settings/api/self-update' && u.pathname !== '/editor/api/self-update') return false;
@@ -81,6 +104,7 @@ export function fakeUpdater(req, res, u) {
 	const what = u.searchParams.get('do');
 	if (what === 'dismiss') {
 		if (st.phase === 'error') Object.assign(st, { phase: 'idle', error: '' });
+		if (st.u_phase === 'error') Object.assign(st, { u_phase: 'idle', u_error: '' });
 		st.updated_from = st.failed_to = '';
 		return send(200, { ok: true }), true;
 	}
@@ -93,5 +117,14 @@ export function fakeUpdater(req, res, u) {
 		console.log('fake update: installing', st.latest);
 		return send(200, { ok: true }), true;
 	}
+	if (what === 'uninstall') {
+		if (st.u_blocked) return send(409, { error: st.u_blocked }), true;
+		if (st.manual) return send(409, { error: 'This copy of OBSPETS was installed by hand. Close OBS and delete its folder instead.' }), true;
+		if (['permission', 'cleaning', 'closing'].includes(st.u_phase)) return send(200, { ok: true }), true;
+		console.log('fake uninstall: scenes', u.searchParams.get('scenes'), 'files', u.searchParams.get('files'));
+		playUninstall(u.searchParams.get('scenes') === '1');
+		return send(200, { ok: true }), true;
+	}
+	if (what === 'open_folder') return console.log('fake uninstall: open the folder'), send(200, { ok: true }), true;
 	return send(404, { error: 'unknown' }), true;
 }
