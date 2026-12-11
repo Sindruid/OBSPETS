@@ -169,10 +169,15 @@ std::wstring setup_dir()
 	return dir;
 }
 
+// Setup puts the DLL in two places: OBS 33 loads <dir>\obspet.dll, OBS 32 loads
+// <dir>\bin\64bit\obspet.dll (and OBS 33 skips that copy once it has the other)
 bool installed_by_setup()
 {
 	std::wstring dir = setup_dir(), have = module_dll();
-	return !dir.empty() && !have.empty() && full_lower(have) == full_lower(dir + L"\\obspet.dll");
+	if (dir.empty() || have.empty())
+		return false;
+	have = full_lower(have);
+	return have == full_lower(dir + L"\\obspet.dll") || have == full_lower(dir + L"\\bin\\64bit\\obspet.dll");
 }
 
 // The folder this copy of OBSPETS is in: what to delete to remove one installed by hand

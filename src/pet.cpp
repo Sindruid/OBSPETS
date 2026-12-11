@@ -204,6 +204,12 @@ bool fit_to_screen(obs_source_t *self)
 	Home h = home_of(self);
 	bool done = false;
 	if (h.scene && h.self) {
+		if (PetSource *ps = PetSource::from(self)) {   // (its own size: the canvas's again)
+			ps->box_w = ps->box_h = 0;
+			Data st(obs_source_get_settings(self));
+			obs_data_set_int(st.get(), "box_w", 0);
+			obs_data_set_int(st.get(), "box_h", 0);
+		}
 		obs_sceneitem_t *it = h.self;
 		obs_sceneitem_defer_update_begin(it);
 		vec2 pos, one;
@@ -222,6 +228,98 @@ bool fit_to_screen(obs_source_t *self)
 	}
 	obs_source_release(h.scene_src);
 	return done;
+}
+
+// What a resized or cropped box comes to, in canvas pixels: the bounds' size, else the source's
+// uncropped pixels, scaled. False when that's already the source's own size at scale 1, uncropped.
+static bool box_fit_size(obs_sceneitem_t *it, double W, double H, int &bw, int &bh)
+{
+	obs_sceneitem_crop c;
+	obs_sceneitem_get_crop(it, &c);
+	bool cropped = c.left || c.right || c.top || c.bottom;
+	vec2 sz;
+	if (obs_sceneitem_get_bounds_type(it) != OBS_BOUNDS_NONE) {
+		obs_sceneitem_get_bounds(it, &sz);
+	} else {
+		vec2 sc;
+		obs_sceneitem_get_scale(it, &sc);
+		sz.x = (float)(std::max(0.0, W - c.left - c.right) * std::abs(sc.x));
+		sz.y = (float)(std::max(0.0, H - c.top - c.bottom) * std::abs(sc.y));
+	}
+	bw = (int)std::clamp<long>(std::lround(std::abs(sz.x)), PetSource::BOX_MIN, PetSource::BOX_MAX);
+	bh = (int)std::clamp<long>(std::lround(std::abs(sz.y)), PetSource::BOX_MIN, PetSource::BOX_MAX);
+	return cropped || std::abs(bw - W) >= 1 || std::abs(bh - H) >= 1;
+}
+
+// Its box was resized or cropped in OBS (and let go): that size becomes the source's own, at scale
+// 1 and uncropped, so the box stays where and how big it is on screen, but the pets keep their
+// size and walk inside it. A flip stays a flip; bounds stay as they are (they now fit it exactly).
+void fit_box(obs_source_t *self)
+{
+	PetSource *ps = PetSource::from(self);
+	if (!ps)
+		return;
+	Home h = home_of(self);
+	int bw = 0, bh = 0;
+	if (h.scene && h.self &&
+	    box_fit_size(h.self, obs_source_get_width(self), obs_source_get_height(self), bw, bh)) {
+		obs_video_info ovi;
+		bool whole = obs_get_video_info(&ovi) && bw == (int)ovi.base_width && bh == (int)ovi.base_height;
+		ps->box_w = whole ? 0 : bw;   // (first: the box at scale 1 is this size)
+		ps->box_h = whole ? 0 : bh;
+		{
+			Data st(obs_source_get_settings(self));
+			obs_data_set_int(st.get(), "box_w", ps->box_w);
+			obs_data_set_int(st.get(), "box_h", ps->box_h);
+		}
+		obs_sceneitem_t *it = h.self;
+		obs_sceneitem_defer_update_begin(it);
+		if (obs_sceneitem_get_bounds_type(it) == OBS_BOUNDS_NONE) {
+			vec2 sc;
+			obs_sceneitem_get_scale(it, &sc);
+			vec2_set(&sc, sc.x < 0 ? -1.0f : 1.0f, sc.y < 0 ? -1.0f : 1.0f);
+			obs_sceneitem_set_scale(it, &sc);
+		}
+		obs_sceneitem_crop none = {};
+		obs_sceneitem_set_crop(it, &none);
+		obs_sceneitem_defer_update_end(it);
+		info("%s: its box is %dx%d now, and the pets walk inside it", obs_source_get_name(self), bw, bh);
+	}
+	obs_source_release(h.scene_src);
+	ps->box_fitting = false;
+}
+
+// A resized or cropped box, once it's let go (the same for two lookups, the mouse button up: OBS
+// works out a resize from the source's size, so it can't change while one is being dragged)
+static void watch_box(PetSource &ps, obs_sceneitem_t *self)
+{
+	int bw, bh;
+	if (ps.box_fitting || !box_fit_size(self, ps.W, ps.H, bw, bh)) {
+		ps.box_seen.clear();
+		return;
+	}
+	obs_sceneitem_crop c;
+	obs_sceneitem_get_crop(self, &c);
+	std::string key = std::to_string(bw) + "x" + std::to_string(bh) + " " + std::to_string(c.left) + "," +
+			  std::to_string(c.top) + "," + std::to_string(c.right) + "," + std::to_string(c.bottom);
+	bool held = mouse_held();
+	if (key != ps.box_seen || held) {
+		ps.box_seen = key;
+		return;
+	}
+	ps.box_seen.clear();
+	ps.box_fitting = true;
+	obs_queue_task(
+		OBS_TASK_UI,
+		[](void *p) {
+			auto *w = static_cast<obs_weak_source_t *>(p);
+			if (obs_source_t *s = obs_weak_source_get_source(w)) {
+				fit_box(s);
+				obs_source_release(s);
+			}
+			obs_weak_source_release(w);
+		},
+		obs_source_get_weak_source(ps.source), false);
 }
 
 // No source named in the settings: the first visible OBSPETS Chat, else the first visible source
@@ -300,6 +398,8 @@ void scan_scene(PetSource &ps)
 		// Its box moved or resized: what's around it is mapped into its own pixels, so it still
 		// walks under the chat and sits on it (along the bottom of its box)
 		matrix4 inv;
+		if (home.self)
+			watch_box(ps, home.self);
 		v.moved = home.self && box_moved(scene, home.self, &inv);
 		const matrix4 *to_pet = v.moved ? &inv : nullptr;
 		if (L.perch_name.empty() || L.alert_name.empty()) {
@@ -352,11 +452,8 @@ void scan_scene(PetSource &ps)
 
 void scan(Pet &d)
 {
-	obs_video_info ovi;
-	if (obs_get_video_info(&ovi)) {
-		d.W = ovi.base_width;
-		d.H = ovi.base_height;
-	}
+	d.W = d.owner->W;   // (its box's size, or the canvas's)
+	d.H = d.owner->H;
 	d.floorY = d.H - d.floor_px;
 	d.half = d.pack->half * d.px;
 
@@ -400,9 +497,9 @@ void scan(Pet &d)
 	}
 	if (have_chat)
 		avoid.push_back(chat);
-	d.alert_x = have_alert ? (alert.x0 + alert.x1) / 2 : d.W / 2;
+	d.alert_x = have_alert ? clampd((alert.x0 + alert.x1) / 2, d.half, std::max(d.half, d.W - d.half)) : d.W / 2;
 
-	// Floor: the canvas width minus every kept-off source that reaches down to where it walks.
+	// Floor: its box's width minus every kept-off source that reaches down to where it walks.
 	double lo = d.half + 6, hi = d.W - d.half - 6;
 	std::vector<Seg> cuts;
 	for (auto &r : avoid)
@@ -445,7 +542,10 @@ void scan(Pet &d)
 		// an OBSPETS Chat's text is on its left; where another chat's is isn't known: anywhere along it
 		d.perch_x1 = kind == ChatKind::Ours ? std::max(d.perch_x0, chat.x0 + 0.62 * w)
 						    : std::max(d.perch_x0, chat.x1 - std::max(d.half, 0.04 * w));
-		d.has_perch = true;
+		// only where it's inside its box (a small box: the chat may be elsewhere on screen)
+		d.perch_x0 = std::max(d.perch_x0, d.half);
+		d.perch_x1 = std::min(d.perch_x1, d.W - d.half);
+		d.has_perch = d.perch_x1 >= d.perch_x0 && py < d.floorY - 12 * d.S;
 	} else {
 		d.has_perch = false;
 	}
@@ -454,7 +554,8 @@ void scan(Pet &d)
 	// (nowhere to stand), and wide enough to stand on.
 	d.ledges.clear();
 	for (auto &[name, r] : v.sit) {
-		Pet::Ledge l{name, r, std::floor(r.y0 + 0.5), r.x0 + d.half * 0.8, r.x1 - d.half * 0.8};
+		Pet::Ledge l{name, r, std::floor(r.y0 + 0.5), std::max(r.x0 + d.half * 0.8, d.half),
+			     std::min(r.x1 - d.half * 0.8, d.W - d.half)};
 		if (l.y > d.H * 0.15 && l.y < d.floorY - 12 * d.S && l.x1 - l.x0 > 4 * d.S)
 			d.ledges.push_back(l);
 	}
@@ -497,6 +598,19 @@ static double nearest_floor_x(Pet &d, double x)
 		}
 	}
 	return best;
+}
+
+// Its box was resized: a pet on the floor outside it now (or walking to a spot outside it) comes
+// back inside. One up in the air lands where it was going, and walks back from there.
+void back_inside(Pet &d)
+{
+	if (d.leaving || d.on != On::Floor || d.mode == Mode::Air || d.segs.empty())
+		return;
+	if (!seg_at(d, d.x))
+		d.x = std::floor(nearest_floor_x(d, d.x));
+	d.y = d.floorY;
+	if (d.mode == Mode::Move && !seg_at(d, d.tx))
+		d.tx = std::floor(nearest_floor_x(d, d.tx));
 }
 
 // ------------------------------------------------------------------ moving

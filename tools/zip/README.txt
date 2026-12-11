@@ -7,7 +7,7 @@ Auto mod use credit on your Stream Tools account (https://sindruid.com/streamtoo
 and a new account starts with some for free. Everything else needs none. OBSPETS Settings warns
 you when your credit runs low, and says when it's used up.
 
-Needs: OBS Studio 33 or newer on Windows 10 or 11.
+Needs: OBS Studio 32 or newer on Windows 10 or 11.
 
 The easy way to install it is the installer from https://sindruid.com/streamtools/obspets
 This zip is for installing it by hand.
@@ -40,8 +40,9 @@ Things to try
 - You and your stream both hear it. Sound & Habits in OBSPETS Settings picks who hears each
   reaction: you, your stream, both or nobody (say, alerts for everyone and chat reactions
   only for you). The stream's volume is in OBS's Audio Mixer, under OBSPETS.
-- If you move or resize its box, it offers to fit it back to the screen: it's made to fill the
-  whole screen, and "Size" sets how big it is.
+- It fills the whole screen at first, and "Size" sets how big the pet is. To keep it in one
+  spot, resize or crop its box in OBS: once you let go, the pet stays inside that box at its
+  usual size. "Fit to screen" in OBSPETS Settings gives it the whole screen again.
 - "Pets" adds up to 6 pets. Pick who reacts (taking turns, at random, or all of them), and how
   many are on screen at once: the rest swap in, jumping on as another jumps off.
 - Each pet's "Reactions" list turns a reaction on or off for that pet: pick it to flip it.

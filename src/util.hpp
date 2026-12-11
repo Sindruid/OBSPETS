@@ -19,6 +19,7 @@ double rnd(double a, double b);
 int rnd_int(int a, int b);   // a..b inclusive
 inline double clampd(double v, double a, double b) { return v < a ? a : v > b ? b : v; }
 double now_s();               // a monotonic clock, seconds
+bool mouse_held();            // the (left) mouse button is down, anywhere
 
 // obs_data with automatic release, for JSON in and out
 struct DataDel { void operator()(obs_data_t *d) const { obs_data_release(d); } };

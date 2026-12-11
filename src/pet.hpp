@@ -245,6 +245,7 @@ struct Pet {
 	// or resized, everything around it is mapped into it (scan)
 	double floorY = 1056, half = 45, alert_x = 960;
 	long long scene_seen = -1;   // the source's scene lookup this pet last worked from (PetSource::scene_n)
+	double seen_W = 0, seen_H = 0;   // the size it last worked from (a resized box moves it back inside)
 	bool moved = false;   // its box isn't the whole canvas (the properties offer to fix that)
 	std::vector<Seg> segs;
 	bool has_chat = false, has_perch = false, can_yank = false;
@@ -282,7 +283,7 @@ struct Pet {
 	bool leaving = false;         // jumping off screen
 	bool swap_after = false;      // reacted to an alert: swapped out once it's done ("Swap after an alert")
 	double stage_at = 0, react_at = 0;   // the source's clock when it came on, and when it got the alert
-	double start_frac = 0.72;     // where it first stands, as a fraction of the canvas width
+	double start_frac = 0.72;     // where it first stands, as a fraction of its box's width
 
 	// the pet
 	bool started = false;
@@ -439,7 +440,24 @@ struct PetSource : PetClient {
 	void alert(const Alert &a, bool test);                  // an alert (from the hub, or a test) to the pets that react
 
 	obs_source_t *source = nullptr;
-	double W = 1920, H = 1080, now = 0;
+	double W = 1920, H = 1080, now = 0;   // its size: the box's (below), else the canvas's
+	// The size of its box in OBS, in canvas pixels (0: the whole canvas). Resizing or cropping the
+	// box makes this its own size (the pets keep their size and walk inside it): scan_scene,
+	// fit_box. Kept in its settings ("box_w", "box_h"); written on the UI thread.
+	std::atomic<int> box_w{0}, box_h{0};
+	std::string box_seen;        // the box's scale and crop at the last lookup, while it waits to be fitted
+	std::atomic<bool> box_fitting{false};   // a fit is on its way to the UI thread
+	gs_texrender_t *box_tr = nullptr;       // a box of its own: what it draws, cut to the box (render)
+	static constexpr int BOX_MIN = 16, BOX_MAX = 16384;
+	// W and H: the box's size if it has one, else the canvas's (graphics thread)
+	void size_from_box()
+	{
+		obs_video_info ovi;
+		bool cv = obs_get_video_info(&ovi);
+		int bw = box_w, bh = box_h;
+		W = bw > 0 && bh > 0 ? bw : cv ? ovi.base_width : W;
+		H = bw > 0 && bh > 0 ? bh : cv ? ovi.base_height : H;
+	}
 	std::unique_ptr<Mixer> mixer;
 	obs_source_t *ears = nullptr;   // what the streamer hears (audio.hpp)
 	std::unique_ptr<Mixer> ear_mixer;
@@ -527,10 +545,12 @@ std::string add_pet_to_scene();                 // UI thread: finds or creates O
 void scan_scene(PetSource &ps);   // the scene lookup all of a source's pets share
 double head_room(const Pet &d, bool asleep = false);   // how far over its feet its head (and the hat it wears) reach, in its pixels
 void scan(Pet &d);                 // a pet's own floor and perch, from that
+void back_inside(Pet &d);          // its box was resized: back onto the floor inside it
 void decide(Pet &d);
 void react(Pet &d);
 void merge_ignore(Pet &d);                 // mood.ignore: its own list and its chat's hidden chatters
 bool fit_to_screen(obs_source_t *self);   // UI thread: its box in the program scene back to the whole canvas
+void fit_box(obs_source_t *self);         // UI thread: a resized or cropped box becomes the source's own size
 bool obs_prevents_monitoring_echo();             // OBS 32+ (pet-source.cpp)
 void leave_stage(Pet &d, int dir);   // runs and jumps off the canvas (dir: -1 left, 1 right), then is off screen
 void enter_stage(Pet &d, int dir);   // jumps in from that side

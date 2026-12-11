@@ -36,6 +36,11 @@ int rnd_int(int a, int b)
 	return std::uniform_int_distribution<int>(a, b)(rng());
 }
 
+bool mouse_held()
+{
+	return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+}
+
 double now_s()
 {
 	using namespace std::chrono;

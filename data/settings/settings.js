@@ -1157,6 +1157,8 @@ function platformName(pf) {
 
 // Google names YouTube's delete permission by all it allows: said before its screen (and in pet-source.cpp)
 const YT_DELETE_NOTE = 'Google’s delete permission sounds broad: OBSPETS only uses it to delete chat spam. Untick it and Auto mod just flags spam.';
+// Shown wherever YouTube is: for now it can do less than Twitch and Kick
+const YT_LIMITED_NOTE = 'YouTube support is limited for now, can be slow.';
 
 function renderBanners() {
 	const wrap = $('#banners');
@@ -1280,10 +1282,10 @@ function renderBanners() {
 	}
 
 	if (cur?.kind === 'pet' && cur.meta?.moved) {
-		wrap.append(h('div', { class: 'banner warn' },
+		wrap.append(h('div', { class: 'banner' },
 			h('div', { class: 'banner-body' },
-				h('div', { class: 'banner-title', text: 'Pet source is moved or scaled in OBS' }),
-				h('div', { class: 'banner-sub', text: 'OBSPETS works best fitted to the full canvas so it can walk edge-to-edge and hop onto chat.' }),
+				h('div', { class: 'banner-title', text: 'The pet stays inside its box' }),
+				h('div', { class: 'banner-sub', text: 'Its source in OBS doesn’t fill the screen, so the pet walks inside that box and only hops onto a chat that’s inside it too. Fit to screen to let it use the whole screen.' }),
 			),
 			h('div', { class: 'banner-actions' },
 				h('button', {
@@ -3741,8 +3743,8 @@ function buildChatChannelsSection(src) {
 			makeRow('Twitch channel', 'Blank follows the account you signed in with.', twIn),
 			makeRow('Kick channel', 'Blank follows your signed-in Kick account.', kkIn),
 			makeToggleRow('Show YouTube chat',
-				acct.yt_login ? `Your channel’s live chat (${acct.yt_name || acct.yt_login}), while you’re live. Only the channel you signed in with.`
-					: 'Sign in with YouTube (Account) to show your YouTube live chat.',
+				(acct.yt_login ? `Your channel’s live chat (${acct.yt_name || acct.yt_login}), while you’re live. Only the channel you signed in with.`
+					: 'Sign in with YouTube (Account) to show your YouTube live chat.') + ' ' + YT_LIMITED_NOTE,
 				cfg.youtube !== false, (v) => patchSource(src.name, { youtube: v }, { immediate: true })),
 			makeToggleRow('Show test messages in OBS', 'Sample lines in OBS, to position and size it.',
 				!!cfg.test, (v) => { patchSource(src.name, { test: v }, { immediate: true }); renderChatRail(src); }),
@@ -4205,6 +4207,7 @@ function buildAccountCard(src) {
 		h('div', { class: 'platform-user' }, ytConnected ? (acct.yt_name || acct.yt_login) : h('span', { class: 'muted', text: 'Subscribers, members, Super Chats & chat reactions. No channel points on YouTube.' })),
 		ytConnected ? h('div', { class: 'small muted', text: ytState }) : h('div', { class: 'small muted', text: YT_DELETE_NOTE }),
 		acct.youtube_missing ? h('div', { class: 'small', style: { color: 'var(--warn)' }, text: acct.youtube_missing }) : null,
+		h('div', { class: 'small muted', text: YT_LIMITED_NOTE }),
 		h('div', { class: 'inline' },
 			h('button', {
 				type: 'button',

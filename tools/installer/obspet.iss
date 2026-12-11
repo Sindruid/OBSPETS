@@ -99,7 +99,7 @@ SetupWindowTitle=OBSPETS Setup
 UninstallAppTitle=Remove OBSPETS
 UninstallAppFullTitle=Remove OBSPETS
 WelcomeLabel1=Install OBSPETS
-WelcomeLabel2=OBSPETS adds a pet to OBS. It lives along the bottom of your stream and reacts to follows, subs, bits, raids, channel points and chat.%n%nIt needs OBS Studio 33 or newer.%n%nYour settings and characters stay if you're updating.
+WelcomeLabel2=OBSPETS adds a pet to OBS. It lives along the bottom of your stream and reacts to follows, subs, bits, raids, channel points and chat.%n%nIt needs OBS Studio 32 or newer.%n%nYour settings and characters stay if you're updating.
 FinishedHeadingLabel=OBSPETS is installed
 FinishedLabelNoIcons=Next, in OBS: Tools, then OBSPETS: Add a pet to this scene. In the window that opens, click Sign in with Twitch (or Kick).
 FinishedLabel=Next, in OBS: Tools, then OBSPETS: Add a pet to this scene. In the window that opens, click Sign in with Twitch (or Kick).
@@ -109,8 +109,9 @@ ConfirmUninstall=Remove OBSPETS from OBS?%n%nIt also signs this OBS out. Your se
 UninstalledAll=OBSPETS was removed.
 
 [InstallDelete]
-; Files a previous version left behind (and the bin\64bit layout OBS 33 calls "Legacy"). The
-; bundled characters are replaced whole; the user's own are elsewhere and untouched.
+; Files a previous version left behind. [Files] puts the DLL back in both places: OBS 33
+; loads {app}\<name>.dll, OBS 32 only looks in bin\64bit (OBS 33 then skips that copy).
+; The bundled characters are replaced whole; the user's own are elsewhere and untouched.
 Type: filesandordirs; Name: "{app}\data"
 Type: filesandordirs; Name: "{app}\bin"
 
@@ -301,16 +302,16 @@ begin
   if ObsPath = '' then
   begin
     Result := WizardSilent() or (TaskDialogMsgBox('OBS Studio wasn''t found',
-        'OBSPETS needs OBS Studio 33 or newer, from obsproject.com.' + #13#10#13#10 +
+        'OBSPETS needs OBS Studio 32 or newer, from obsproject.com.' + #13#10#13#10 +
         'If OBS is installed somewhere else (through Steam, for example), click Install anyway.',
         mbConfirmation, MB_OKCANCEL, ['Install anyway', 'Cancel'], 0) = IDOK);
   end
   else if GetVersionNumbers(ObsPath, Ms, Ls) then
   begin
     Major := Ms shr 16;
-    if Major < 33 then
+    if Major < 32 then
       Result := WizardSilent() or (TaskDialogMsgBox('OBS needs an update',
-          'OBSPETS needs OBS Studio 33 or newer, and this PC has OBS ' + IntToStr(Major) + '.' + #13#10#13#10 +
+          'OBSPETS needs OBS Studio 32 or newer, and this PC has OBS ' + IntToStr(Major) + '.' + #13#10#13#10 +
           'To update it, open OBS and click Help, then Check For Updates. You can install OBSPETS now and update OBS after.',
           mbConfirmation, MB_OKCANCEL, ['Install anyway', 'Cancel'], 0) = IDOK);
   end;

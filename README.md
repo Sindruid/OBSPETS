@@ -18,7 +18,7 @@ Sign-in (Twitch, Kick, YouTube or more of them) and the chat reactions go throug
 
 The build is based on [obs-plugintemplate](https://github.com/obsproject/obs-plugintemplate), with only its Windows parts kept. Two changes from the template:
 
-- `cmake/windows/helpers.cmake` installs `obspet.dll` straight into `obspet/` instead of `obspet/bin/64bit/`, which OBS 33 marks as legacy.
+- `cmake/windows/helpers.cmake` installs `obspet.dll` straight into `obspet/`, the layout OBS 33 loads. `tools/package.py` also puts a copy in `obspet/bin/64bit/`, the only place OBS 32 looks; OBS 33 skips that copy (it calls the layout legacy).
 - `cmake/common/osconfig.cmake` refuses to configure on anything but Windows.
 
 ## Layout
@@ -46,6 +46,14 @@ The build is based on [obs-plugintemplate](https://github.com/obsproject/obs-plu
 - Auto mod deletes spam on the platform (Twitch Helix or Kick's public API) as soon as it's caught, so it doesn't depend on the overlay. An OBSPETS Chat is told first and keeps the line crossed out for the pet to rip out, then drops it after 20 s if no pet does.
 - **Auto mod** has its own page in a Pet's settings. Its on/off switch and categories belong to the account (sindruid.com keeps them; OBS saves them with `POST /streamtools/api/pet/config`), plus a per-source switch. It runs whether or not the pet reacts to chat: with chat reactions off, the model is offered only "none" and "yank", and nothing is asked when Auto mod can't delete anything. **On stream** picks whether a pet rips a deleted line out of the chat overlay (crossed out) or the line just drops out (`automod_show`). Either way the message is deleted on the platform at once. Before 0.6, "Auto mod only" hid the pet: a source with it set now has chat reactions off and quiet deletes.
 - **Wait for Auto mod** (an OBSPETS Chat's `automod_hold`, off by default) keeps each new line off stream until Auto mod has checked it, so what it deletes never shows. After each check the hub tells every OBSPETS Chat which lines it left (`obspet_checked`). Lines Auto mod never checks show at once: the streamer, mods, VIPs, bot commands, ignored chatters and another channel's chat. So does everything while Auto mod isn't running, and a line no check answers within the time between checks plus 10 s (at least 15 s).
+
+## The pet's box
+
+- A new Pet source is the size of the canvas. Resizing or cropping its box in OBS (or giving it bounds) makes that box its own size: once the box is let go (the same for two scene lookups, 0.25 s apart, with the mouse button up), `fit_box` in `pet.cpp` stores the size in the settings (`box_w`, `box_h`, canvas pixels; 0 is the canvas) and sets the item back to scale 1 and no crop. A flip stays a flip, and bounds stay as they are. The box stays where it was on screen, the pets keep their size, and they walk inside it. It waits for the mouse button because OBS works out a resize from the source's size on every move.
+- With a box of its own, the source draws its pets into a texture of that size first (`PetSource::render`), so labels, z's and confetti don't reach outside it.
+- The chat, the alert and the sources to sit on are mapped into the box (`box_moved`). The pet perches and sits only on the parts inside it. A pet left outside a box that got smaller comes back onto its floor (`back_inside`).
+- **Fit to screen** (`fit_to_screen`) gives it the whole canvas again.
+- OBS's undo only restores the item's transform, not the stored size: undoing a resize leaves the box as it is. Fit to screen is the way back.
 
 OBSPETS Chat is the page in `data/chat/`, loaded in a private browser source.
 
@@ -185,7 +193,7 @@ Don't run `cmake --install` without `--prefix`: the default prefix is `C:\Progra
 cmake --install build_x64 --config RelWithDebInfo --prefix <folder>
 ```
 
-That gives `<folder>/obspet/obspet.dll` and `<folder>/obspet/data/`, the layout OBS 33 loads from `%ProgramData%\obs-studio\plugins\`.
+That gives `<folder>/obspet/obspet.dll` and `<folder>/obspet/data/`, the layout OBS 33 loads from `%ProgramData%\obs-studio\plugins\`. OBS 32 only looks in `obspet/bin/64bit/`: to try a build there, copy `obspet.dll` into that folder too (the installer and the zip have both).
 
 To try it, close OBS, install into `%ProgramData%\obs-studio\plugins`, start OBS, and look for `[obspet]` lines in **Help → Log Files**.
 

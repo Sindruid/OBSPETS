@@ -14,6 +14,7 @@ The zip is for installing by hand (its README.txt says how):
 
     README.txt, THIRD-PARTY.txt, LICENSE.txt, SOURCE.txt     (tools/zip/, LICENSE)
     obspet/obspet.dll  (+ obspet.pdb)                        the build
+    obspet/bin/64bit/obspet.dll  (+ .pdb)                    the same, for OBS 32
     obspet/data/...                                          data/: locale, the bundled packs
 
 Only packs that may be shared belong in data/packs/: a pack that reaches outside its own folder
@@ -141,9 +142,14 @@ def stage(root, dll, pdb, texts):
         shutil.rmtree(root)
     dest = os.path.join(root, "obspet")
     os.makedirs(dest)
-    shutil.copy2(dll, os.path.join(dest, "obspet.dll"))
-    if pdb:
-        shutil.copy2(pdb, os.path.join(dest, "obspet.pdb"))
+    # OBS 33 loads obspet/obspet.dll; OBS 32 only looks in obspet/bin/64bit/ (both use data/).
+    # OBS 33 skips the bin/64bit copy once it has the other, so one install works on both.
+    legacy = os.path.join(dest, "bin", "64bit")
+    os.makedirs(legacy)
+    for d in (dest, legacy):
+        shutil.copy2(dll, os.path.join(d, "obspet.dll"))
+        if pdb:
+            shutil.copy2(pdb, os.path.join(d, "obspet.pdb"))
     count = 0
     for base, dirs, files in os.walk(DATA):
         dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.lower() not in PRIVATE)

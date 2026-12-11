@@ -8,6 +8,7 @@
 
 #include <obs-frontend-api.h>
 #include <graphics/vec2.h>
+#include <graphics/vec4.h>
 #include <util/platform.h>
 
 #define WIN32_LEAN_AND_MEAN
@@ -997,11 +998,9 @@ Sheet::~Sheet()
 
 PetSource::PetSource(obs_data_t *settings, obs_source_t *src) : source(src)
 {
-	obs_video_info ovi;
-	if (obs_get_video_info(&ovi)) {
-		W = ovi.base_width;
-		H = ovi.base_height;
-	}
+	box_w = (int)std::clamp<long long>(obs_data_get_int(settings, "box_w"), 0, BOX_MAX);
+	box_h = (int)std::clamp<long long>(obs_data_get_int(settings, "box_h"), 0, BOX_MAX);
+	size_from_box();
 	mixer = std::make_unique<Mixer>(src);
 	ears = create_ears(obs_source_get_name(src));
 	if (ears)
@@ -1085,12 +1084,21 @@ PetSource::~PetSource()
 	}
 	guests.clear();   // (before the pets: they use the first one's effect; then their sheets)
 	sheets.clear();
-	std::lock_guard<std::mutex> g(pets_mu_);
-	pets.clear();
+	{
+		std::lock_guard<std::mutex> g(pets_mu_);
+		pets.clear();
+	}
+	if (box_tr) {
+		obs_enter_graphics();
+		gs_texrender_destroy(box_tr);
+		obs_leave_graphics();
+	}
 }
 
 void PetSource::update(obs_data_t *s)
 {
+	box_w = (int)std::clamp<long long>(obs_data_get_int(s, "box_w"), 0, BOX_MAX);
+	box_h = (int)std::clamp<long long>(obs_data_get_int(s, "box_h"), 0, BOX_MAX);
 	hear = hear_of(str(s, "hear"));
 	ear_trim = std::clamp(obs_data_get_double(s, "ear_vol"), 0.0, 2.0);
 	if (mixer)   // the stream's side: the source's own fader, times this
@@ -1429,6 +1437,12 @@ void Pet::tick(double dt)
 		scan(*this);
 		if (on == On::Floor && mode == Mode::Ground)
 			y = floorY;
+		if (W != seen_W || H != seen_H) {   // its box was resized
+			if (seen_W > 0)
+				back_inside(*this);
+			seen_W = W;
+			seen_H = H;
+		}
 	}
 	// on the chat, follow its top smoothly (the page slides its lines in over about 0.26 s)
 	if (on == On::Perch && has_perch && mode != Mode::Air)
@@ -1595,11 +1609,7 @@ void PetSource::tick(float seconds)
 		std::lock_guard<std::mutex> g(mu_);
 		in.swap(inbox_);
 	}
-	obs_video_info ovi;
-	if (obs_get_video_info(&ovi)) {
-		W = ovi.base_width;
-		H = ovi.base_height;
-	}
+	size_from_box();
 	for (auto &f : in)
 		f(*this);
 	if (refresh_due())
@@ -1621,12 +1631,46 @@ void PetSource::tick(float seconds)
 
 void PetSource::render()
 {
+	// A box of its own: everything is drawn into a picture of the box's size first, so nothing
+	// reaches outside it (OBS doesn't cut a source off at its size: a label, the z's, confetti
+	// would). Fitted to the whole canvas, it draws straight onto the scene.
+	uint32_t bw = (uint32_t)W, bh = (uint32_t)H;
+	bool cut = box_w > 0 && box_h > 0 && bw > 0 && bh > 0;
+	if (cut) {
+		if (!box_tr)
+			box_tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		gs_texrender_reset(box_tr);
+		if (!gs_texrender_begin(box_tr, bw, bh))
+			return;
+		vec4 clear;
+		vec4_zero(&clear);
+		gs_clear(GS_CLEAR_COLOR, &clear, 0, 0);
+		gs_ortho(0, (float)bw, 0, (float)bh, -100, 100);
+	}
 	for (auto &g : guests)   // (behind the streamer's own pets)
 		if (g->on_stage)
 			g->render();
 	for (auto &p : pets)
 		if (p->on_stage)
 			p->render();
+	if (!cut)
+		return;
+	gs_texrender_end(box_tr);
+	gs_texture_t *t = gs_texrender_get_texture(box_tr);
+	if (!t)
+		return;
+	// (the pets draw premultiplied, with the framebuffer's sRGB off: the same way back out)
+	bool fb = gs_framebuffer_srgb_enabled();
+	gs_enable_framebuffer_srgb(false);
+	gs_blend_state_push();
+	gs_enable_blending(true);
+	gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+	gs_effect_t *e = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+	gs_effect_set_texture(gs_effect_get_param_by_name(e, "image"), t);
+	while (gs_effect_loop(e, "Draw"))
+		gs_draw_sprite(t, 0, bw, bh);
+	gs_blend_state_pop();
+	gs_enable_framebuffer_srgb(fb);
 }
 
 // ------------------------------------------------------------------ alerts and raids
@@ -2059,6 +2103,8 @@ static std::string account_text(const HubStatus &st, const std::string &pet)
 			     : st.youtube_chat == "error"	  ? "\nYouTube didn't let OBSPETS look for your live stream. It tries again in a few minutes."
 			     : st.youtube_chat == "idle"	  ? "\nYouTube: OBSPETS looks for your live stream when OBS starts streaming."
 								  : "\nYouTube: waiting for you to go live.";
+		if (yt)   // (as on the settings page: YT_LIMITED_NOTE)
+			s += "\nYouTube support is limited for now, can be slow.";
 		if (!st.moods_server_on)
 			s += "\nChat reactions are turned off in the OBSPETS settings (Reactions & AI).";
 		std::string cs = st.credit_state();
