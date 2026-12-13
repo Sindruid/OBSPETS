@@ -29,7 +29,7 @@ sampler_state pt {
 	AddressV = Clamp;
 };
 // text (labels, a yanked message): linear, so it stays smooth while it turns, or at the size an
-// OBSPETS Chat is shown at. On a still, unscaled label it gives the same pixels as point sampling.
+// Sintools Chat is shown at. On a still, unscaled label it gives the same pixels as point sampling.
 sampler_state lin {
 	Filter   = Linear;
 	AddressU = Clamp;
@@ -153,7 +153,7 @@ static std::string unbase64(const std::string &s)
 	return out;
 }
 
-// A yanked line from an OBSPETS Chat comes as a picture in the chat's own look (base64 PNG).
+// A yanked line from an Sintools Chat comes as a picture in the chat's own look (base64 PNG).
 void load_yank_img(Pet &d, const std::string &b64)
 {
 	obs_enter_graphics();
@@ -221,7 +221,7 @@ void free_gfx(Pet &d)
 
 // ------------------------------------------------------------------ another chat's pixels
 
-// For a chat overlay that isn't an OBSPETS Chat, the only way to know where its newest message is:
+// For a chat overlay that isn't an Sintools Chat, the only way to know where its newest message is:
 // look at what it draws. Four times a second, it draws the chat small (at most 96 x 270) into a
 // texture, copies that to the CPU, and finds the highest row with anything opaque in it. The copy
 // is read a quarter second later, so the GPU never waits. A chat with a solid background reads as
@@ -396,7 +396,7 @@ static void draw_yank(Pet &d)
 		gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 	}
 	if (tex) {
-		if (d.yimg && d.yank.k != 1) {   // an OBSPETS Chat's picture, at the size the chat is shown
+		if (d.yimg && d.yank.k != 1) {   // an Sintools Chat's picture, at the size the chat is shown
 			w = (uint32_t)std::max(1.0, std::round(w * d.yank.k));
 			h = (uint32_t)std::max(1.0, std::round(h * d.yank.k));
 		}
@@ -406,7 +406,7 @@ static void draw_yank(Pet &d)
 	}
 	gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 	// Auto mod deleted it: a red line through the message (not the name), turning with it. (An
-	// OBSPETS Chat's picture has its own, drawn by the page in the chat's look.)
+	// Sintools Chat's picture has its own, drawn by the page in the chat's look.)
 	if (tex && d.yank.strike && !d.yimg) {
 		double name_w = d.yname ? std::max(0.0, (double)obs_source_get_width(d.yname) - LABEL_JOIN) : 0;
 		double x0 = name_w + h * 0.3, x1 = w - h * 0.2;   // (the message starts with two spaces)

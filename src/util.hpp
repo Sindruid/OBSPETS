@@ -51,6 +51,7 @@ std::string module_data_path(const char *name);   // the plugin's bundled data/<
 bool file_exists(const std::string &path);
 void open_url(const std::string &url);             // in the default browser
 void open_folder(const std::string &path);
+void util_stop();                                  // module unload: waits for open_folder/reveal_file's threads
 void reveal_file(const std::string &path);          // its folder, with it selected
 std::string computer_name();
 

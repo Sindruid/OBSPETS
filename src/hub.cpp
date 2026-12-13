@@ -630,7 +630,7 @@ void Hub::save_pending_signouts(const std::vector<std::string> &list)
 }
 
 // YouTube's sign-in is over here (signed out, or the account or the platform ended it): the YouTube
-// data kept on this PC goes (the chat lines for OBSPETS Chat and what Auto mod caught on YouTube), and
+// data kept on this PC goes (the chat lines for Sintools Chat and what Auto mod caught on YouTube), and
 // with a `refresh_token`, Google is told to end the grant (YouTube's policies: revoke at once when the
 // streamer revokes access, here by disconnecting YouTube or the account on the website; that ends it
 // for every OBS signed in with this channel). "" = don't revoke (a sign-out of this OBS only).
@@ -1670,7 +1670,7 @@ ChatTry Hub::try_chat(PetClient *pet, const std::string &user, const std::string
 	return out;
 }
 
-// ------------------------------------------------------------------ badges for OBSPETS Chat
+// ------------------------------------------------------------------ badges for Sintools Chat
 
 // Every badge picture a chat in `channel` can show, as {"set/version": url}: Twitch's global ones,
 // then the channel's own (subscriber months, bits, ...). Helix needs a Twitch sign-in, so "{}"
@@ -1802,7 +1802,7 @@ void Hub::hear(const std::string &pf, const std::string &user, const std::string
 	e.text = t;
 	broadcast(e);   // (busy chat keeps the pets awake, even without moods)
 	// Lines no check will look at: a command for a bot, an ignored chatter, one pushed out before a
-	// check got to it. An OBSPETS Chat waiting for Auto mod shows them now (told without m_ held).
+	// check got to it. An Sintools Chat waiting for Auto mod shows them now (told without m_ held).
 	std::vector<std::string> unchecked;
 	{
 		std::lock_guard<std::mutex> g(m_);
@@ -1851,7 +1851,7 @@ void Hub::mood_tick()
 	long long first = 0;             // lines no check had seen (what Auto mod checked, once it's answered)
 	long long told_checked = 0, told_deleted = 0;   // the counts this one tells sindruid.com
 	double asked = 0;                // when (a reaction counts from then, so the next ask isn't held back by the answer's delay)
-	// The lines Auto mod is done with and left, or will never ask about: every OBSPETS Chat waiting
+	// The lines Auto mod is done with and left, or will never ask about: every Sintools Chat waiting
 	// for it hears of them when this returns, by whichever way (so after m_ is let go).
 	std::vector<std::string> passed;
 	struct Tell {
@@ -2101,9 +2101,9 @@ void Hub::mood_tick()
 	info("mood: %s, worth %d%s%s%s", kind.c_str(), score, viewer ? ", at " : "", viewer ? viewer->user.c_str() : "", remove ? " (deleting it)" : "");
 	if (remove) {
 		// Auto mod deletes it now, not when the pet gets there: nobody else in chat should read it
-		// any longer than it takes to catch. An OBSPETS Chat keeps the line, crossed out (or its
+		// any longer than it takes to catch. An Sintools Chat keeps the line, crossed out (or its
 		// text a bar: hide_deletes), for the pet to rip out (told first, so it never drops it on
-		// the platform's delete event). Not ripped this time: every OBSPETS Chat drops it at once.
+		// the platform's delete event). Not ripped this time: every Sintools Chat drops it at once.
 		ChatSource::strike_all(viewer->id, prof.hide_deletes, rip);
 		delete_message(viewer->id);
 		if (!rip)
@@ -2709,7 +2709,7 @@ void Hub::kick_loop()
 				}
 			}
 			obs_data_array_release(cs);
-			std::lock_guard<std::mutex> g(m_);   // (OBSPETS Chat uses the same)
+			std::lock_guard<std::mutex> g(m_);   // (Sintools Chat uses the same)
 			kick_key_ = key;
 			kick_cluster_ = cluster;
 		}
@@ -2808,7 +2808,7 @@ static const double YT_LOOK_MIN = 20;        // s between looks while OBS stream
 static const double YT_LOOK_MAX = 300;       // ... growing to this (a quarter of the time streamed so far: OBS may stream elsewhere)
 static const double YT_AFTER_STREAM = 600;   // s after OBS stops streaming that the chat closes (a broadcast can outlive the stream)
 static const double YT_SUBS_EVERY = 60;      // s between looks for new subscribers while live
-static const size_t YT_RECENT = 50;          // chat lines kept for an OBSPETS Chat that loads
+static const size_t YT_RECENT = 50;          // chat lines kept for an Sintools Chat that loads
 
 // A YouTube call with the streamer's token; refreshes it once on a 401. -> HTTP status
 long Hub::yt_api(const std::string &method, const std::string &path, const std::string &body, std::string *out)
@@ -3017,7 +3017,7 @@ void Hub::yt_new_subscribers(bool first)
 }
 
 // One chat item from the stream. `old`: it came before this OBS was listening (the stream starts with
-// the last messages): it goes to OBSPETS Chat, but nothing reacts to it.
+// the last messages): it goes to Sintools Chat, but nothing reacts to it.
 void Hub::yt_item(obs_data_t *it, bool old)
 {
 	std::string id = str(it, "id");
@@ -3037,7 +3037,7 @@ void Hub::yt_item(obs_data_t *it, bool old)
 	bool owner = au && obs_data_get_bool(au.get(), "isChatOwner"), mod = au && obs_data_get_bool(au.get(), "isChatModerator");
 	bool member = au && obs_data_get_bool(au.get(), "isChatSponsor"), verified = au && obs_data_get_bool(au.get(), "isVerified");
 
-	// to every OBSPETS Chat, as one line (and to the ones that load later)
+	// to every Sintools Chat, as one line (and to the ones that load later)
 	auto line = [&](const std::string &kind, const std::string &text, const std::string &amount = "", int tier = 0) {
 		Data l = data_new();
 		obs_data_set_string(l.get(), "id", id.c_str());
@@ -3065,7 +3065,7 @@ void Hub::yt_item(obs_data_t *it, bool old)
 		Data ev = data_json("{\"lines\":[" + json + "]}");
 		ChatSource::youtube_all("obspet_yt", ev.get());
 	};
-	// gone from chat: from every OBSPETS Chat, and the pet never acts it out
+	// gone from chat: from every Sintools Chat, and the pet never acts it out
 	auto gone = [&](const std::string &mid, const std::string &user, const std::string &user_id) {
 		if (!mid.empty() || !user.empty())
 			mark_gone(mid, user);
@@ -3322,7 +3322,7 @@ void Hub::youtube_loop()
 			JsonObjects objs;
 			long poll_ms = 0;
 			// The first answer to a request with no page token is the chat's backlog (its last messages):
-			// shown in OBSPETS Chat, not acted on. After that, everything is new.
+			// shown in Sintools Chat, not acted on. After that, everything is new.
 			bool backlog = page.empty();
 			auto take = [&](const std::string &json) {
 				Data d = data_json(json);

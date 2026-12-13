@@ -281,70 +281,10 @@ input[type=range]::-moz-range-thumb {
 .chat-preview-box.bg-light {
 	background: linear-gradient(135deg, #d8dde6, #ece8e1);
 }
-.chat-preview-scale {
-	position: absolute; inset: 0; overflow: hidden;
-}
-/* scoped preview classes matching data/chat/chat.css */
-.chat-prev-root {
-	position: relative; width: 100%; height: 100%; overflow: hidden;
-}
-.chat-prev-root #list {
-	position: absolute; left: 0; right: 0; bottom: 0; box-sizing: border-box;
-	display: flex; flex-direction: column; align-items: flex-start; gap: var(--gap); padding: 10px 14px;
-}
-.chat-prev-root.down #list { top: 0; bottom: auto; }
-.chat-prev-root.right #list { align-items: flex-end; text-align: right; }
-.chat-prev-root .msg {
-	position: relative; max-width: 100%; box-sizing: border-box;
-	font: var(--style) var(--weight) var(--size)/1.35 var(--font); color: var(--text);
-	overflow-wrap: anywhere; text-shadow: var(--stroke);
-}
-.chat-prev-root .head { white-space: nowrap; }
-.chat-prev-root.name-line .head { display: block; }
-.chat-prev-root .name { color: var(--name); }
-.chat-prev-root .colon { margin-left: -.1em; }
-.chat-prev-root .head + .text { margin-left: .35em; }
-.chat-prev-root.name-line .head + .text { margin-left: 0; }
-.chat-prev-root .badge-dot {
-	display: inline-flex; align-items: center; justify-content: center;
-	height: 1.02em; min-width: 1.02em; padding: 0 .2em; margin-right: .25em;
-	font-size: .65em; font-weight: 700; vertical-align: .12em; color: #fff; text-shadow: none; border-radius: 3px;
-}
-.chat-prev-root .pronouns {
-	font-size: .62em; font-weight: 600; padding: .08em .45em; margin-right: .4em; border-radius: .5em;
-	background: rgba(255, 255, 255, .16); text-shadow: none; vertical-align: .18em;
-}
-.chat-prev-root .tag {
-	font-size: .6em; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: .1em .45em;
-	margin-right: .45em; border-radius: .4em; background: var(--mention); color: #111; text-shadow: none; vertical-align: .2em;
-}
-.chat-prev-root .reply-to {
-	display: block; font-size: .7em; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.chat-prev-root .msg.action .text { font-style: italic; }
-.chat-prev-root .emote-demo {
-	display: inline-flex; align-items: center; justify-content: center;
-	height: var(--emote); width: var(--emote); vertical-align: middle; margin: -.2em .08em;
-	background: var(--accent); color: #fff; font-size: .55em; font-weight: 700; border-radius: 4px; text-shadow: none;
-}
-.chat-prev-root .msg.big .emote-demo { height: calc(var(--emote) * 1.7); width: calc(var(--emote) * 1.7); }
-.chat-prev-root.bg-box .msg { background: var(--bg); border-radius: var(--radius); padding: calc(var(--pad) * .55) var(--pad); }
-.chat-prev-root.bg-panel #list { background: var(--bg); border-radius: var(--radius); padding: var(--pad); }
-.chat-prev-root.marks .msg.role::before {
-	content: ""; position: absolute; left: -7px; top: .3em; bottom: .3em; width: 3px; border-radius: 2px; background: var(--role);
-}
-.chat-prev-root.right.marks .msg.role::before { left: auto; right: -7px; }
-.chat-prev-root.bg-box.marks .msg.role::before { left: 0; top: 0; bottom: 0; border-radius: var(--radius) 0 0 var(--radius); width: 4px; }
-.chat-prev-root.bg-box.right.marks .msg.role::before { left: auto; right: 0; border-radius: 0 var(--radius) var(--radius) 0; }
-.chat-prev-root .msg.mention, .chat-prev-root .msg.highlight { border-radius: var(--radius); }
-.chat-prev-root .msg.mention { background: linear-gradient(90deg, var(--mention-soft), transparent 92%); padding-left: .35em; padding-right: .35em; }
-.chat-prev-root .msg.highlight { background: linear-gradient(90deg, rgba(145, 70, 255, .3), transparent 92%); padding-left: .35em; padding-right: .35em; }
-.chat-prev-root.bg-box .msg.mention { background: linear-gradient(90deg, var(--mention-soft), transparent), var(--bg); }
-.chat-prev-root.bg-box .msg.highlight { background: linear-gradient(90deg, rgba(145, 70, 255, .3), transparent), var(--bg); }
-@keyframes cp-slide { from { opacity: 0; transform: translateY(12px); } }
-@keyframes cp-slide-down { from { opacity: 0; transform: translateY(-12px); } }
-@keyframes cp-fade { from { opacity: 0; } }
-@keyframes cp-pop { from { opacity: 0; transform: scale(.85); } 70% { transform: scale(1.03); } }
+/* the preview is a still the chat draws itself (Sintools Chat's engine), scaled to fit */
+.chat-preview-box { display: grid; place-items: end center; height: auto; min-height: 285px; padding: 0; }
+.chat-prev-img { display: block; max-width: 100%; max-height: 420px; height: auto; transition: opacity .15s; }
+.chat-prev-img.busy { opacity: .7; }
 
 /* ---- sidebar nav ---- */
 .rail-nav {

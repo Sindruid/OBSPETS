@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <set>
 
@@ -1814,6 +1815,16 @@ void PetSource::tick_guests(double dt)
 
 // ------------------------------------------------------------------ tests
 
+// A test alert's count ("raid:25" -> 25; 1 if it has none or it isn't a number). Never throws:
+// std::stoi would, on "raid:" or "raid:x", and take OBS down with it.
+static int test_count(const std::string &what, size_t colon)
+{
+	if (colon == std::string::npos)
+		return 1;
+	long n = std::strtol(what.c_str() + colon + 1, nullptr, 10);
+	return n < 1 ? 1 : n > 100000 ? 100000 : (int)n;
+}
+
 void PetSource::test(const std::string &what, const std::string &pack_id)
 {
 	post([what, pack_id](PetSource &o) {
@@ -1837,7 +1848,7 @@ void PetSource::test(const std::string &what, const std::string &pack_id)
 			auto c = what.find(':');
 			Alert a;
 			a.kind = what.substr(0, c);
-			a.n = c == std::string::npos ? 1 : std::stoi(what.substr(c + 1));
+			a.n = test_count(what, c);
 			a.user = "inkwell";
 			o.alert(a, true);
 			return;
@@ -1864,7 +1875,7 @@ void PetSource::test(const std::string &what, const std::string &pack_id)
 			} else {
 				auto c = what.find(':');
 				p.has_alert = true;
-				p.next_alert = {what.substr(0, c), c == std::string::npos ? 1 : std::stoi(what.substr(c + 1)), "inkwell", ""};
+				p.next_alert = {what.substr(0, c), test_count(what, c), "inkwell", ""};
 				p.swap_after = o.swap_alert;
 				p.react_at = o.now;
 			}
@@ -1974,7 +1985,7 @@ ChatKind pet_chat_kind(PetSource *pet, obs_data_t *s, std::string &name)
 	return k;
 }
 
-// UI thread: creates an OBSPETS Chat in the current scene (bottom left, under `pet` if given) and
+// UI thread: creates a Sintools Chat (whichever plugin registered it) in the current scene (bottom left, under `pet` if given) and
 // picks it as `pet`'s chat source. Returns the new source's name, or "" if no scene was available.
 std::string add_chat_for_pet(PetSource *pet)
 {
@@ -1985,13 +1996,13 @@ std::string add_chat_for_pet(PetSource *pet)
 		obs_source_release(scene_src);
 		return "";
 	}
-	std::string name = "OBSPETS Chat";
+	std::string name = "Sintools Chat";
 	for (int i = 2;; i++) {
 		obs_source_t *e = obs_get_source_by_name(name.c_str());
 		if (!e)
 			break;
 		obs_source_release(e);
-		name = "OBSPETS Chat " + std::to_string(i);
+		name = "Sintools Chat " + std::to_string(i);
 	}
 	obs_source_t *chat = obs_source_create(CHAT_SOURCE_ID, name.c_str(), nullptr, nullptr);
 	if (chat) {

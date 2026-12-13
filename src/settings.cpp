@@ -3,6 +3,10 @@
 // fonts, and runs source/account actions from the browser.
 #include "settings.hpp"
 #include "chat-source.hpp"
+#include "sintools-chat/engine.hpp"
+#include "sintools-chat/look.hpp"
+
+#include <QByteArray>
 #include "hub.hpp"
 #include "pack.hpp"
 #include "pet.hpp"
@@ -395,7 +399,7 @@ HttpResp handle_state(const HttpReq &r)
 				std::string name = raw_name;
 				const char *id = obs_source_get_unversioned_id(s);
 				bool is_pet = id && strcmp(id, PET_SOURCE_ID) == 0;
-				bool is_chat = id && strcmp(id, CHAT_SOURCE_ID) == 0;
+				bool is_chat = is_chat_id(id);
 				if ((obs_source_get_output_flags(s) & OBS_SOURCE_VIDEO) && !is_pet)
 					c->pics->push_back({name, is_chat});
 
@@ -452,12 +456,14 @@ HttpResp handle_state(const HttpReq &r)
 					meta += "}";
 					c->srcs->push_back({"pet", name, sj ? sj : "{}", meta, obs_source_active(s)});
 				} else if (is_chat) {
-					ChatSource *chat = ChatSource::from(s);
+					auto chat = ChatSource::from(s);
 					Data cfg(obs_source_get_settings(s));
 					const char *sj = cfg ? obs_data_get_json_with_defaults(cfg.get()) : nullptr;
 					std::string meta = "{";
 					meta += "\"status\":" + jstr(chat ? chat->status_text() : "");
-					meta += ",\"has_browser\":" + std::string(chat && chat->has_browser() ? "true" : "false");
+					meta += ",\"follow\":" + std::string(cfg && obs_data_get_bool(cfg.get(), "follow") ? "true" : "false");
+					meta += ",\"legacy\":" + std::string(id && strcmp(id, LEGACY_CHAT_ID) == 0 ? "true" : "false");
+					meta += ",\"plugin\":" + jstr(chat ? chat->plugin() : std::string());
 					meta += "}";
 					c->srcs->push_back({"chat", name, sj ? sj : "{}", meta, obs_source_active(s)});
 				}
@@ -516,6 +522,7 @@ HttpResp handle_state(const HttpReq &r)
 	o += ",\"monitor\":{\"device\":" + jstr(monitor_device_name()) + ",\"capture\":" + jstr(monitor_capture_name()) +
 	     ",\"echo\":" + (monitor_reaches_stream() ? "true" : "false") + "}";
 	o += ",\"default_bots\":" + jstr(DEFAULT_BOTS);
+	o += ",\"chat_look\":" + chat_look_state();   // (Sintools Chat's shared look, and who shares it)
 	o += ",\"account\":" + account_json(st);
 	o += ",\"sources\":" + sources_json;
 	o += ",\"picture_sources\":" + pics_json;
@@ -553,7 +560,7 @@ HttpResp handle_update(const HttpReq &r)
 			return;
 		}
 		PetSource *pet = PetSource::from(src.get());
-		ChatSource *chat = ChatSource::from(src.get());
+		auto chat = ChatSource::from(src.get());
 		if (!pet && !chat) {
 			err = "not an OBSPETS source";
 			return;
@@ -705,8 +712,30 @@ HttpResp handle_action(const HttpReq &r)
 		    }))
 			return fail(503, "OBS is busy or closing");
 		if (added.empty())
-			return fail(400, "couldn't add OBSPETS Chat to the current scene");
+			return fail(400, "couldn't add Sintools Chat to the current scene");
 		return json_resp("{\"ok\":true,\"name\":" + jstr(added) + "}");
+	}
+
+	// Sintools Chat's shared look (the chats that use it, in OBSPETS and Sintools alike)
+	if (act == "chat_look") {
+		if (obs_data_get_bool(d.get(), "reset")) {
+			ov::patch_shared_look(ov::ChatLook::defaults().json());
+		} else {
+			Data patch(obs_data_get_obj(d.get(), "patch"));
+			if (!patch || !ov::patch_shared_look(obs_data_get_json(patch.get())))
+				return fail(400, "no look");
+		}
+		return json_resp("{\"ok\":true,\"chat_look\":" + chat_look_state() + "}");
+	}
+	// a still of made-up chat in a look, drawn by the chat itself: {look: {...}, w, h}
+	if (act == "chat_preview") {
+		Data look(obs_data_get_obj(d.get(), "look"));
+		std::string png;
+		bool pending = false;
+		if (!ov::chat_preview_png(look ? obs_data_get_json(look.get()) : "{}", (int)obs_data_get_int(d.get(), "w"),
+					  (int)obs_data_get_int(d.get(), "h"), png, pending))
+			return fail(500, "couldn't draw the chat");
+		return json_resp("{\"ok\":true,\"png\":" + jstr(QByteArray::fromStdString(png).toBase64().toStdString()) + ",\"pending\":" + (pending ? "true" : "false") + "}");
 	}
 
 	// Actions targeting a specific source

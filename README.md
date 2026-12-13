@@ -9,8 +9,8 @@ OBSPETS is an OBS Studio plugin (Windows only) that adds a pet to your scene. It
 It adds:
 
 - **OBSPETS** (`obspet`): the pet source.
-- **OBSPETS Chat** (`obspet_chat`): an on-screen Twitch, Kick and YouTube chat the pet can sit on and pull messages out of.
-- Two items in the **Tools** menu: **OBSPETS: Add a pet to this scene** and **OBSPETS: Settings**. The settings page has two views: **Sources** (each OBSPETS and OBSPETS Chat source) and **Characters** (the character editor).
+- **Sintools Chat** (`sintools_chat`): an on-screen Twitch, Kick and YouTube chat the pet can sit on and pull messages out of. It's native (no browser source) and is the same chat the Sintools plugin ships. It shows as **Sintools Chat (OBSPETS)**, and OBS lists it once: with both plugins installed, Sintools provides it.
+- Two items in the **Tools** menu: **OBSPETS: Add a pet to this scene** and **OBSPETS: Settings**. The settings page has two views: **Sources** (each OBSPETS and Sintools Chat source) and **Characters** (the character editor).
 
 Characters are packs of a `pack.lua`, a sprite sheet and optional sounds (see `data/packs/README.md`).
 
@@ -25,9 +25,9 @@ The build is based on [obs-plugintemplate](https://github.com/obsproject/obs-plu
 
 | Path | What |
 |---|---|
-| `src/` | The plugin. `plugin-main` registers everything. `pet-source.cpp`, `pet.cpp` and `pet-render.cpp` are the pet source, its behavior and its drawing. `chat-source.cpp` is OBSPETS Chat, and `chat-server.cpp` is the loopback HTTP server its page talks back to. `editor.cpp` is the character editor's API. `updater.cpp` is the Update card. `pack.cpp` loads packs. `hub.cpp` holds the account, Twitch EventSub, Kick's chat socket, YouTube's live chat and chat reactions. `net.cpp` does HTTP (also streamed answers) and WebSockets over OBS's libcurl. `dialog-tweaks.cpp`, the only Qt (OBS's own), takes OBS's Defaults button off OBSPETS sources' properties dialogs: it would wipe all of a pet's settings. Resetting is on the settings page, behind typing the source's name. |
+| `src/` | The plugin. `plugin-main` registers everything. `pet-source.cpp`, `pet.cpp` and `pet-render.cpp` are the pet source, its behavior and its drawing. `sintools-chat/` is Sintools Chat's engine (a copy of `obs-shared/sintools-chat/` in the stream-tools repo, made by `tools/sync-shared-chat.py`: change it there), and `chat-source.cpp` connects it to the pet and the account. `chat-server.cpp` is the loopback HTTP server for the settings page and the editor. `editor.cpp` is the character editor's API. `updater.cpp` is the Update card. `pack.cpp` loads packs. `hub.cpp` holds the account, Twitch EventSub, Kick's chat socket, YouTube's live chat and chat reactions. `net.cpp` does HTTP (also streamed answers) and WebSockets over OBS's libcurl. `dialog-tweaks.cpp`, the only Qt (OBS's own), takes OBS's Defaults button off OBSPETS sources' properties dialogs: it would wipe all of a pet's settings. Resetting is on the settings page, behind typing the source's name. |
 | `deps/lua/` | Lua 5.4.7's library (MIT), built as a static library and used only to read `pack.lua` in a sandbox. Don't edit it. |
-| `data/` | Installed to `obspet/data/`: `locale/`, OBSPETS Chat's page (`chat/`), the settings page (`settings/`), the character editor that is its Characters view (`editor/`: its script and styles, which the settings page loads), the Update card (`update/`), the bundled packs (`packs/`), the built-in hats (`hats/`, see `data/hats/SOURCES.md`) and the built-in sounds (`sounds/`, see `data/sounds/SOURCES.md`). |
+| `data/` | Installed to `obspet/data/`: `locale/`, the chat's drawing effect and fonts (`overlay.effect`, `fonts/`), the settings page (`settings/`), the character editor that is its Characters view (`editor/`: its script and styles, which the settings page loads), the Update card (`update/`), the bundled packs (`packs/`), the built-in hats (`hats/`, see `data/hats/SOURCES.md`) and the built-in sounds (`sounds/`, see `data/sounds/SOURCES.md`). |
 | `tools/package.py` | Builds the installer and the zip. |
 | `tools/fake-updater.mjs` | A pretend update for the dev servers, to work on the Update card (`data/update/`) without OBS: `FAKE_UPDATE=9.9.0 node tools/settings-dev.mjs` (see the file for failures and the other states). |
 | `tools/editor-dev.mjs` | Serves the settings page's Characters view with a fake editor API, to work on `data/editor/` without OBS (`node tools/editor-dev.mjs`). |
@@ -39,13 +39,13 @@ The build is based on [obs-plugintemplate](https://github.com/obsproject/obs-plu
 
 | Chat | Pet sits on the newest message | Pet rips a message out |
 |---|---|---|
-| **OBSPETS Chat** | Yes | Yes: the real line comes out of the chat, in the chat's own style |
+| **Sintools Chat** | Yes | Yes: the real line comes out of the chat, in the chat's own style |
 | Any other chat overlay | Off by default. "Sit on top of this chat anyway" finds the text by reading the overlay's pixels 4 times a second. A chat with a solid background reads as its top edge. | Off by default. "Rip messages out of this chat anyway" flings a copy, in the pet's font. The real line stays. |
 
-- "Find it by itself" prefers a visible OBSPETS Chat, then a source with "chat" in its name or URL.
-- Auto mod deletes spam on the platform (Twitch Helix or Kick's public API) as soon as it's caught, so it doesn't depend on the overlay. An OBSPETS Chat is told first and keeps the line crossed out for the pet to rip out, then drops it after 20 s if no pet does.
+- "Find it by itself" prefers a visible Sintools Chat, then a source with "chat" in its name or URL.
+- Auto mod deletes spam on the platform (Twitch Helix or Kick's public API) as soon as it's caught, so it doesn't depend on the overlay. An Sintools Chat is told first and keeps the line crossed out for the pet to rip out, then drops it after 20 s if no pet does.
 - **Auto mod** has its own page in a Pet's settings. Its on/off switch and categories belong to the account (sindruid.com keeps them; OBS saves them with `POST /streamtools/api/pet/config`), plus a per-source switch. It runs whether or not the pet reacts to chat: with chat reactions off, the model is offered only "none" and "yank", and nothing is asked when Auto mod can't delete anything. **On stream** picks whether a pet rips a deleted line out of the chat overlay (crossed out) or the line just drops out (`automod_show`). Either way the message is deleted on the platform at once. Before 0.6, "Auto mod only" hid the pet: a source with it set now has chat reactions off and quiet deletes.
-- **Wait for Auto mod** (an OBSPETS Chat's `automod_hold`, off by default) keeps each new line off stream until Auto mod has checked it, so what it deletes never shows. After each check the hub tells every OBSPETS Chat which lines it left (`obspet_checked`). Lines Auto mod never checks show at once: the streamer, mods, VIPs, bot commands, ignored chatters and another channel's chat. So does everything while Auto mod isn't running, and a line no check answers within the time between checks plus 10 s (at least 15 s).
+- **Wait for Auto mod** (a Sintools Chat's `automod_hold`, off by default) keeps each new line off stream until Auto mod has checked it, so what it deletes never shows. After each check the hub tells every Sintools Chat which lines it left (the `checked` broadcast). Lines Auto mod never checks show at once: the streamer, mods, VIPs, bot commands, ignored chatters and another channel's chat. So does everything while Auto mod isn't running, and a line no check answers within the time between checks plus 10 s (at least 15 s).
 
 ## The pet's box
 
@@ -55,14 +55,15 @@ The build is based on [obs-plugintemplate](https://github.com/obsproject/obs-plu
 - **Fit to screen** (`fit_to_screen`) gives it the whole canvas again.
 - OBS's undo only restores the item's transform, not the stored size: undoing a resize leaves the box as it is. Fit to screen is the way back.
 
-OBSPETS Chat is the page in `data/chat/`, loaded in a private browser source.
+Sintools Chat (`src/sintools-chat/`) draws chat natively: each line is painted once with Qt and drawn as a texture, so it needs no browser and costs almost nothing per frame.
 
 - It reads Twitch chat anonymously over IRC and Kick chat over Kick's public socket, in one list. Each channel defaults to the signed-in account's.
-- YouTube's chat can't be read from a page, so the plugin sends it the signed-in channel's live chat (`obspet_yt`, `obspet_yt_gone`), with Super Chat amounts and member tags. **Show YouTube chat** (`youtube`, on by default) turns it off. With history on, a page that loads gets the last 50 lines (`GET /chat/api/youtube`).
+- The plugin passes it the signed-in channel's YouTube live chat, with Super Chat amounts and member tags. **Show YouTube chat** (`youtube`, on by default) turns it off. With history on, a chat that loads gets the last 50 lines.
 - Chatters it hides are also ignored by its pet.
-- It has the usual overlay options: fonts, colors, outline, readable name colors, badges, pronouns (pronouns.alejo.io), 7TV/BTTV/FFZ emotes, highlights, filters, history on load (recent-messages.robotty.de), animations and custom CSS.
-- **Plugin to page:** obs-browser's `javascript_event`, with the events `obspet_config`, `obspet_yank`, `obspet_yank_done`, `obspet_strike`, `obspet_checked`, `obspet_line`, `obspet_yt` and `obspet_yt_gone`.
-- **Page to plugin:** a browser source can't call into a plugin, so `chat-server.cpp` listens on `127.0.0.1` on a free port. It serves `data/chat/`, `data/settings/` and `data/editor/`, and takes `POST /chat/api/report` (where the messages are, and a picture of the line the pet is about to yank). API calls need the per-run key the page gets in its URL.
+- It has the usual overlay options: Paper, Ink or a custom look (font, colors, outline, shadow, a box or a panel behind the lines), readable name colors, badges, pronouns (pronouns.alejo.io), 7TV/BTTV/FFZ emotes, highlights, first-time chatters, replies, filters, history on load (recent-messages.robotty.de) and slide, fade or pop animations.
+- **One look, shared.** A chat follows the shared look (`plugin_config/sintools-chat/look.json`) unless it's given its own. OBSPETS' and Sintools' settings pages both edit it, and each says "Shared with …" when the other plugin is installed.
+- **Old chats:** an OBSPETS Chat from 0.17 or earlier (`obspet_chat`, the browser version) still loads, hidden from the + menu, with its font and colors carried over. Its custom CSS can't apply any more and is dropped.
+- **Pet to chat:** each chat source has a proc, `sintools_chat(call, args) -> result` (JSON): `layout` (where the lines are, for perching), `yank` / `yank_reply` / `yank_done` (a picture of the line the pet pulls out), `strike`, `status` and `test_line`. Auto mod's verdicts go to every chat at once over the `sintools_chat_broadcast` signal. `src/sintools-chat/pet-link.hpp` has the calls.
 
 ## Pet properties
 
@@ -114,7 +115,7 @@ Settings saved by versions before 0.5 are migrated when a pet loads.
 
 ## YouTube
 
-YouTube works like Twitch and Kick for alerts, chat reactions, Auto mod and OBSPETS Chat. It has no channel points, so the three rewards are on Twitch and Kick only.
+YouTube works like Twitch and Kick for alerts, chat reactions, Auto mod and Sintools Chat. It has no channel points, so the three rewards are on Twitch and Kick only.
 
 | YouTube | The pet does |
 |---|---|
@@ -128,10 +129,10 @@ YouTube works like Twitch and Kick for alerts, chat reactions, Auto mod and OBSP
 How it reads them (`Hub::youtube_loop`):
 
 1. It looks for the channel's live broadcast (`liveBroadcasts?broadcastStatus=active`) once when OBS opens or you sign in: that checks the sign-in and finds a stream that's already live. After that it only looks while OBS streams: 15 s after it starts, then every 20 s, slowing to every 5 minutes (a quarter of the time streamed so far) in case OBS streams somewhere else. While OBS isn't streaming, it makes no YouTube calls. Upcoming broadcasts don't count.
-2. While one is live, it streams its chat over one long request (`liveChatMessages.streamList`, `/youtube/v3/liveChat/messages/stream`). A dropped stream goes on from its last `nextPageToken`. It closes 10 minutes after OBS stops streaming, since a broadcast can stay live after the stream ends (a broadcast that was already live before OBS streamed is read until it ends). The first answer of a fresh stream is the chat's backlog: OBSPETS Chat shows it, and nothing reacts to it. If the stream endpoint isn't there (a 404 that isn't `liveChatNotFound`), it falls back to `liveChatMessages.list` every few seconds.
+2. While one is live, it streams its chat over one long request (`liveChatMessages.streamList`, `/youtube/v3/liveChat/messages/stream`). A dropped stream goes on from its last `nextPageToken`. It closes 10 minutes after OBS stops streaming, since a broadcast can stay live after the stream ends (a broadcast that was already live before OBS streamed is read until it ends). The first answer of a fresh stream is the chat's backlog: Sintools Chat shows it, and nothing reacts to it. If the stream endpoint isn't there (a 404 that isn't `liveChatNotFound`), it falls back to `liveChatMessages.list` every few seconds.
 3. Once a minute while live, it looks for new subscribers (`subscriptions?myRecentSubscribers=true`). The first look only learns who's there.
-4. Deleted messages (`tombstone`) and bans (`userBannedEvent`) are taken out of OBSPETS Chat, and the pet never acts them out. Auto mod deletes with `DELETE /youtube/v3/liveChat/messages`.
-5. When YouTube's sign-in ends here, `Hub::forget_youtube` deletes the YouTube data on this PC: the chat lines kept for OBSPETS Chat and Auto mod's YouTube catches. **Sign out** (or "Sign it out" on the website) signs out this OBS only: YouTube stays on the Stream Tools account and keeps working in other OBS, so nothing is revoked. When YouTube is disconnected on the website, the account is deleted, or Google refuses the refresh, it also revokes the refresh token with Google (`oauth2.googleapis.com/revoke`, as YouTube's policies ask; that ends it for every OBS signed in with that channel). Whatever couldn't reach the site or Google (this PC offline) is kept encrypted in `signout-pending.json` and tried again at each OBS start. Auto mod's log keeps nothing older than 30 days on any platform.
+4. Deleted messages (`tombstone`) and bans (`userBannedEvent`) are taken out of Sintools Chat, and the pet never acts them out. Auto mod deletes with `DELETE /youtube/v3/liveChat/messages`.
+5. When YouTube's sign-in ends here, `Hub::forget_youtube` deletes the YouTube data on this PC: the chat lines kept for Sintools Chat and Auto mod's YouTube catches. **Sign out** (or "Sign it out" on the website) signs out this OBS only: YouTube stays on the Stream Tools account and keeps working in other OBS, so nothing is revoked. When YouTube is disconnected on the website, the account is deleted, or Google refuses the refresh, it also revokes the refresh token with Google (`oauth2.googleapis.com/revoke`, as YouTube's policies ask; that ends it for every OBS signed in with that channel). Whatever couldn't reach the site or Google (this PC offline) is kept encrypted in `signout-pending.json` and tried again at each OBS start. Auto mod's log keeps nothing older than 30 days on any platform.
 
 **The YouTube allowance.** Every YouTube call counts against the Google app's daily quota, which all OBSPETS share (10,000 units a day until Google raises it). A look for a broadcast costs 1 unit, opening a chat stream 5, a subscriber look 1, a delete 20. The plugin keeps to as few calls as it can, but many streamers will need Google to raise the quota (an audit of the app, through the Google Cloud console). When it's used up, the YouTube state is `quota`: the properties and the settings page say so, and it tries again every 30 minutes (Google's day ends at midnight Pacific time).
 
@@ -156,7 +157,7 @@ To publish an update, bump `buildspec.json`, rebuild, run `tools/package.py`, th
 
 ## Uninstalling from inside OBS
 
-The Account card on the settings page ends with **Uninstall OBSPETS…** (`data/update/uninstall.js`, also in `src/updater.cpp`). Its dialog offers two extras: take the pets and OBSPETS Chats out of every scene collection, and delete the settings and characters (the config folder). Then:
+The Account card on the settings page ends with **Uninstall OBSPETS…** (`data/update/uninstall.js`, also in `src/updater.cpp`). Its dialog offers two extras: take the pets and Sintools Chats out of every scene collection, and delete the settings and characters (the config folder). Then:
 
 1. The plugin starts the uninstaller Windows' "Installed apps" uses (`uninstall\unins000.exe /VERYSILENT /OBSPETUNINSTALL=<uninstall.txt>`, see the top of `obspet.iss`). Windows asks for permission. If it gets none, nothing changes.
 2. Once the uninstaller has permission, it writes a `ready` file. If asked, the plugin takes the sources out: live in the open collection (OBS saves it when it closes), and in the other collections' files, each keeping a `.bak`. It signs this OBS out on sindruid.com, starts a small hidden script (`reopen-obs.cmd`) and closes OBS the normal way.
@@ -168,7 +169,7 @@ The same rules as updating apply: not while live, recording and so on, or while 
 ## Known limits
 
 - Two OBS instances signed in to one account both get every event, so chat reactions use credit twice.
-- YouTube: only the signed-in channel's chat shows in OBSPETS Chat. OBSPETS only looks for a YouTube stream while its own OBS streams, so with a second streaming PC (the pet in this OBS, sent over NDI), YouTube only works if you're already live when this OBS opens. YouTube's API has no raids, and new subscribers who keep their subscriptions private never show up.
+- YouTube: only the signed-in channel's chat shows in Sintools Chat. OBSPETS only looks for a YouTube stream while its own OBS streams, so with a second streaming PC (the pet in this OBS, sent over NDI), YouTube only works if you're already live when this OBS opens. YouTube's API has no raids, and new subscribers who keep their subscriptions private never show up.
 - Extra canvases (OBS 31+ vertical setups) aren't supported. The pet uses the main canvas.
 - The sign-in (`account.json`) is encrypted with DPAPI for the Windows user, so it can't be copied to another PC or user.
 - Uninstalling from Windows' "Installed apps" deletes the local sign-in but doesn't sign the OBS out on the website. Uninstalling from the settings page does both.

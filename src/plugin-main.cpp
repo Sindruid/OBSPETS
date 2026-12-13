@@ -92,6 +92,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 		updater_loaded();
 		credit_notice_start();
 		watch_properties_dialogs();   // (no Defaults button on OBSPETS sources' properties)
+		chat_loaded();                // (Sintools Chat connects)
 		break;
 	// (the settings page says what OBS is doing while its sources are gone or not loaded yet)
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
@@ -129,6 +130,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 		settings_obs_phase(ObsPhase::Closing);
 		credit_notice_stop();
 		updater_stop();
+		chat_exit();
 		Hub::get().stop();
 		break;
 	default:
@@ -151,13 +153,21 @@ bool obs_module_load(void)
 	return true;
 }
 
+// After every plugin has loaded: Sintools Chat, unless Sintools registered it (chat-source.hpp)
+void obs_module_post_load(void)
+{
+	chat_post_load();
+}
+
 void obs_module_unload(void)
 {
 	obs_frontend_remove_event_callback(on_event, nullptr);
 	credit_notice_stop();
 	updater_stop();
 	Hub::get().stop();
+	chat_unload();
 	chat_server::stop();
 	unwatch_monitor_capture();
+	util_stop();
 	obs_log(LOG_INFO, "unloaded");
 }

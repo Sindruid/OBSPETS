@@ -21,8 +21,9 @@ target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::obs-frontend-api)
 # Qt (OBS's own, which OBS ships): only to take the Defaults button off OBSPETS sources' properties
 # dialogs (src/dialog-tweaks.cpp), where one click would wipe a pet's settings. Resetting is on the
 # settings page instead, behind typing the source's name.
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets)
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Widgets)
+# Qt Gui: Sintools Chat draws its messages with QPainter (src/sintools-chat/)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
 
 # HTTP and WebSockets (Twitch EventSub, Kick, the OBSPETS backend). OBS ships libcurl.
 find_package(CURL REQUIRED)
@@ -39,7 +40,13 @@ target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE obspet-lua)
 
 target_compile_features(${CMAKE_PROJECT_NAME} PRIVATE cxx_std_17)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE NOMINMAX)
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ws2_32 shell32 crypt32 gdi32 ole32 bcrypt)
+# winhttp: Sintools Chat's chat sockets (src/sintools-chat/ws.cpp)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ws2_32 shell32 crypt32 gdi32 ole32 bcrypt winhttp)
+
+# Sintools Chat: the native chat source Sintools builds in too. src/sintools-chat/ is a copy of the
+# stream-tools repo's obs-shared/sintools-chat/ (tools/sync-shared-chat.py there): change that one.
+file(GLOB SINTOOLS_CHAT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/sintools-chat/*.cpp")
+set_source_files_properties(${SINTOOLS_CHAT_SOURCES} PROPERTIES COMPILE_DEFINITIONS WIN32_LEAN_AND_MEAN)
 
 target_sources(
   ${CMAKE_PROJECT_NAME}
@@ -61,6 +68,7 @@ target_sources(
     src/notice-card.cpp
     src/credit-notice.cpp
     src/dialog-tweaks.cpp
+    ${SINTOOLS_CHAT_SOURCES}
 )
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})

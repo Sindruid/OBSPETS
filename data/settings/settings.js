@@ -99,14 +99,10 @@ const CHAT_SECTIONS = [
 	{ id: 'background', label: 'Background' },
 	{ id: 'emotes', label: 'Emotes & Highlights' },
 	{ id: 'hold', label: 'Auto mod' },
-	{ id: 'filters', label: 'Filters & CSS' },
+	{ id: 'filters', label: 'Filters' },
 	{ id: 'account', label: 'Account' },
 ];
 
-const CSS_CLASSES = [
-	'#list', '.msg', '.head', '.name', '.colon', '.text', '.badge', '.pronouns',
-	'.emote', '.big', '.mention', '.highlight', '.role', '.first', '.reply-to', '.tag', '.action',
-];
 
 const CHAT_SAMPLES = [
 	{
@@ -200,11 +196,6 @@ function partsToHex(r, g, b) {
 function obsColorToHex(v) {
 	const { r, g, b } = obsColorToParts(v);
 	return partsToHex(r, g, b);
-}
-
-function obsColorToRgba(v, useAlpha = true) {
-	const { r, g, b, a } = obsColorToParts(v);
-	return `rgba(${r},${g},${b},${useAlpha ? (a / 255).toFixed(3) : '1'})`;
 }
 
 function hexAlphaToObs(hex, alphaByte = 255) {
@@ -546,7 +537,7 @@ function updateHash(src) {
 
 // ------------------------------------------------------------------ the two views
 
-// The page has two views: Sources (each OBSPETS and OBSPETS Chat source's settings, this file) and
+// The page has two views: Sources (each OBSPETS and Sintools Chat source's settings, this file) and
 // Characters (the character editor, /editor/editor.js, a module that sets window.OBSPET_EDITOR).
 // The hash says which: #pet:<name> / #chat:<name> for Sources, #characters or #character:<id>
 // (#character:<id>/<tab> on one of its tabs) for Characters. Switching sets the hash, so the browser's Back button goes back to the other view.
@@ -1296,14 +1287,6 @@ function renderBanners() {
 		));
 	}
 
-	if (cur?.kind === 'chat' && !cur.meta?.has_browser) {
-		wrap.append(h('div', { class: 'banner err' },
-			h('div', { class: 'banner-body' },
-				h('div', { class: 'banner-title', text: "OBS's Browser source (obs-browser) isn't available" }),
-				h('div', { class: 'banner-sub', text: 'OBSPETS Chat needs OBS Studio built with Browser source support to display messages.' }),
-			),
-		));
-	}
 }
 
 function selectSource(name) {
@@ -1353,7 +1336,7 @@ function renderEmptyState() {
 	el.replaceChildren(
 		h('div', { class: 'empty-box' },
 			h('h2', { text: 'No OBSPETS sources in OBS yet' }),
-			h('p', { text: 'Add a pet or OBSPETS Chat to your current scene right here, or sign in with Twitch, Kick or YouTube.' }),
+			h('p', { text: 'Add a pet or Sintools Chat to your current scene right here, or sign in with Twitch, Kick or YouTube.' }),
 			h('div', { class: 'empty-actions' },
 				h('button', {
 					type: 'button', class: 'primary', text: '+ Add a pet to this scene',
@@ -1363,9 +1346,9 @@ function renderEmptyState() {
 					},
 				}),
 				h('button', {
-					type: 'button', text: '+ Add OBSPETS Chat',
+					type: 'button', text: '+ Add Sintools Chat',
 					onclick: async () => {
-						const r = await runAction({ action: 'add_chat' }, { okToast: 'Added OBSPETS Chat to scene' });
+						const r = await runAction({ action: 'add_chat' }, { okToast: 'Added Sintools Chat to scene' });
 						if (r?.name) selectSource(r.name);
 					},
 				}),
@@ -1840,7 +1823,7 @@ function buildPetSceneSection(src) {
 			...pics.map((p) => h('option', {
 				value: p.name,
 				selected: curVal === p.name,
-				text: p.name + (p.is_obspet_chat ? ' ★ OBSPETS Chat' : ''),
+				text: p.name + (p.is_obspet_chat ? ' ★ Sintools Chat' : ''),
 			})),
 		);
 		if (curVal && curVal !== NO_SOURCE && !pics.some((p) => p.name === curVal)) {
@@ -1861,22 +1844,22 @@ function buildPetSceneSection(src) {
 		);
 	} else if (meta.chat_kind === 'other') {
 		chatInfo = h('div', { class: 'info-box warn inline' },
-			h('span', { class: 'grow', text: `Using “${meta.chat_name}”, which isn’t an OBSPETS Chat. With one, the pet sits on the exact top message.` }),
+			h('span', { class: 'grow', text: `Using “${meta.chat_name}”, which isn’t a Sintools Chat. With one, the pet sits on the exact top message and rips out the real line.` }),
 			h('button', {
-				type: 'button', class: 'small primary', text: '+ Add OBSPETS Chat',
+				type: 'button', class: 'small primary', text: '+ Add Sintools Chat',
 				onclick: async () => {
-					const r = await runAction({ action: 'add_chat', source: src.name }, { okToast: 'Added OBSPETS Chat to scene' });
+					const r = await runAction({ action: 'add_chat', source: src.name }, { okToast: 'Added Sintools Chat to scene' });
 					if (r?.name) await refreshState();
 				},
 			}),
 		);
 	} else {
 		chatInfo = h('div', { class: 'info-box inline' },
-			h('span', { class: 'grow', text: 'No chat found. Add an OBSPETS Chat for the pet to sit on and swat.' }),
+			h('span', { class: 'grow', text: 'No chat found. Add a Sintools Chat for the pet to sit on and swat.' }),
 			h('button', {
-				type: 'button', class: 'small primary', text: '+ Add OBSPETS Chat',
+				type: 'button', class: 'small primary', text: '+ Add Sintools Chat',
 				onclick: async () => {
-					const r = await runAction({ action: 'add_chat', source: src.name }, { okToast: 'Added OBSPETS Chat to scene' });
+					const r = await runAction({ action: 'add_chat', source: src.name }, { okToast: 'Added Sintools Chat to scene' });
 					if (r?.name) await refreshState();
 				},
 			}),
@@ -1890,7 +1873,7 @@ function buildPetSceneSection(src) {
 		),
 		h('div', { class: 'card-body' },
 			chatInfo,
-			makeRow('Chat source', 'Auto picks OBSPETS Chat, or a source with “chat” in its name.',
+			makeRow('Chat source', 'Auto picks a Sintools Chat, or a source with “chat” in its name.',
 				makeSourceSelect(cfg.perch || '', meta.auto_chat, (v) => patchSource(src.name, { perch: v }, { immediate: true, refreshAfter: true })),
 			),
 			meta.chat_kind === 'other' ? makeToggleRow('Sit on top of this chat', 'Finds the top message from the overlay’s pixels.',
@@ -2809,16 +2792,16 @@ function buildPetAutomodSection(src) {
 	return [head, mainCard, logCard, catsCard, streamCard, moreCard];
 }
 
-// Points to an OBSPETS Chat's "Wait for Auto mod" (buildChatHoldSection), if there's a chat
+// Points to a Sintools Chat's "Wait for Auto mod" (buildChatHoldSection), if there's a chat
 function holdNote() {
 	const chats = S.data.sources.filter((x) => x.kind === 'chat');
 	if (!chats.length) return null;
 	const waits = chats.some((c) => c.settings.automod_hold);
 	return h('div', { class: 'info-box inline' },
 		h('span', { class: 'grow', text: waits
-			? 'Your OBSPETS Chat waits for Auto mod: new messages show once it has checked them.'
-			: 'Keep messages off your OBSPETS Chat until Auto mod has checked them: turn on “Wait for Auto mod” there. It adds about a second.' }),
-		h('button', { type: 'button', class: 'small ghost', text: 'OBSPETS Chat', onclick: () => goToSource('chat', 'hold') }),
+			? 'Your Sintools Chat waits for Auto mod: new messages show once it has checked them.'
+			: 'Keep messages off your Sintools Chat until Auto mod has checked them: turn on “Wait for Auto mod” there. It adds about a second.' }),
+		h('button', { type: 'button', class: 'small ghost', text: 'Sintools Chat', onclick: () => goToSource('chat', 'hold') }),
 	);
 }
 
@@ -3487,19 +3470,6 @@ function buildPetCustomSection(src) {
 
 // ------------------------------------------------------------------ CHAT RAIL & LIVE PREVIEW
 
-function strokeShadow(px, color, shadow) {
-	const out = [];
-	if (px > 0) {
-		const n = Math.max(8, Math.round(px * 6));
-		for (let i = 0; i < n; i++) {
-			const a = (i / n) * Math.PI * 2;
-			out.push(`${(Math.cos(a) * px).toFixed(2)}px ${(Math.sin(a) * px).toFixed(2)}px 0 ${color}`);
-		}
-	}
-	if (shadow) out.push('0 2px 3px rgba(0,0,0,.85)', '0 0 10px rgba(0,0,0,.55)');
-	return out.length ? out.join(', ') : 'none';
-}
-
 function rgbToHsl(r, g, b) {
 	r /= 255; g /= 255; b /= 255;
 	const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
@@ -3511,97 +3481,94 @@ function rgbToHsl(r, g, b) {
 	return [(h0 + 360) % 360, s, l];
 }
 
-function readableNameColor(hex, cfg) {
-	if (cfg.name_colors === 'one' || !hex) return obsColorToHex(cfg.name_color ?? 0xFFDBC1A6);
-	if (cfg.readable === false) return hex;
-	const n = parseInt(hex.slice(1), 16);
-	const [hh, ss, ll] = rgbToHsl((n >> 16) & 255, (n >> 8) & 255, n & 255);
-	const tp = obsColorToParts(cfg.text_color ?? 0xFFDEE4EC);
-	const light = (0.2126 * tp.r + 0.7152 * tp.g + 0.0722 * tp.b) / 255 > 0.5;
-	const L = light ? Math.max(ll, 0.62) : Math.min(ll, 0.4);
-	return `hsl(${Math.round(hh)} ${Math.round(ss * 100)}% ${Math.round(L * 100)}%)`;
+// ------------------------------------------------------------------ Sintools Chat's look
+
+// A chat with "Use the shared look" on takes its look from Sintools Chat's shared look (one for
+// every such chat in OBS, OBSPETS' and Sintools' alike: S.data.chat_look); one with it off keeps its
+// own, in its own settings under the same keys.
+const LOOK_KEYS = ['theme', 'size', 'font', 'bold', 'italic', 'text_color', 'outline', 'outline_color', 'shadow', 'bg',
+	'bg_color', 'radius', 'padding', 'gap', 'role_color', 'name_colors', 'name_color', 'readable', 'badges', 'pronouns',
+	'name_line', 'colon', 'emotes_7tv', 'emotes_bttv', 'emotes_ffz', 'emote_scale', 'big_emotes', 'roles', 'mentions',
+	'mention_color', 'highlights', 'first', 'replies', 'me_color', 'hide_users', 'hide_commands', 'hide_links', 'words',
+	'words_mode', 'max', 'fade', 'order', 'align', 'anim', 'history', 'automod_hold'];
+const followsShared = (src) => src?.settings?.follow !== false;
+function chatCfg(src) {
+	if (!followsShared(src)) return src.settings;
+	return { ...src.settings, ...(S.data.chat_look?.look || {}) };
+}
+function lookOnly(cfg) {
+	const o = {};
+	for (const k of LOOK_KEYS) if (cfg[k] !== undefined) o[k] = cfg[k];
+	return o;
+}
+let lookTimer = null, lookPatch = {};
+// a look change: to the shared look, or to this chat's own
+function patchLook(src, patch, { immediate = false } = {}) {
+	if (!followsShared(src)) {
+		patchSource(src.name, patch, { immediate });
+		updateChatPreview();
+		return;
+	}
+	S.data.chat_look = S.data.chat_look || { look: {} };
+	Object.assign(S.data.chat_look.look, patch);
+	Object.assign(lookPatch, patch);
+	updateChatPreview();
+	setSaved('Saving…', 'busy');
+	clearTimeout(lookTimer);
+	const flush = async () => {
+		const p = lookPatch;
+		lookPatch = {};
+		const r = await runAction({ action: 'chat_look', patch: p }, { refresh: false });
+		if (r?.chat_look && !Object.keys(lookPatch).length) S.data.chat_look = r.chat_look;
+		setSaved(r ? 'Saved' : '', r ? 'ok' : '');
+	};
+	if (immediate) flush();
+	else lookTimer = setTimeout(flush, 320);
 }
 
-function updateChatPreview(animate = false) {
-	const root = $('#chatPrevRoot');
-	const src = currentSource();
-	if (!root || !src || src.kind !== 'chat') return;
-	const cfg = src.settings;
+// The preview: made-up chat drawn by the chat itself in this look (again while emotes load)
+let prevTimer = null, prevSeq = 0;
+function updateChatPreview(_animate = false, delay = 150) {
+	clearTimeout(prevTimer);
+	prevTimer = setTimeout(async () => {
+		const img = $('#chatPrevImg');
+		const src = currentSource();
+		if (!img || !src || src.kind !== 'chat') return;
+		const seq = ++prevSeq;
+		const w = clamp(Number(src.settings.width) || 440, 200, 700);
+		const hgt = clamp(Math.round(w * 1.1), 300, 600);
+		img.classList.add('busy');
+		try {
+			const r = await doAction({ action: 'chat_preview', look: lookOnly(chatCfg(src)), w, h: hgt });
+			if (seq !== prevSeq) return;
+			if (r?.png) img.src = 'data:image/png;base64,' + r.png;
+			if (r?.pending) updateChatPreview(false, 700);
+		} catch { /* OBS closed: the page says so */ }
+		if (seq === prevSeq) img.classList.remove('busy');
+	}, delay);
+}
 
-	root.className = [
-		'chat-prev-root',
-		cfg.order === 'down' ? 'down' : 'up',
-		cfg.align === 'right' ? 'right' : 'left',
-		'bg-' + (cfg.bg || 'none'),
-		cfg.roles !== false ? 'marks' : '',
-		cfg.name_line ? 'name-line' : '',
-	].filter(Boolean).join(' ');
-
-	const font = cfg.font || {};
-	const scaleSize = clamp(Math.round((Number(font.size) || 24) * 0.62), 11, 24);
-	const mp = obsColorToParts(cfg.mention_color ?? 0xFF3CB4F0);
-	const stroke = strokeShadow(Number(cfg.outline) || 0, obsColorToHex(cfg.outline_color ?? 0xFF050303), cfg.shadow !== false);
-
-	root.style.setProperty('--font', `"${(font.face || 'Segoe UI').replace(/["\\]/g, '')}", "Segoe UI", system-ui, sans-serif`);
-	root.style.setProperty('--size', `${scaleSize}px`);
-	root.style.setProperty('--weight', (Number(font.flags) & 1) ? '700' : '600');
-	root.style.setProperty('--style', (Number(font.flags) & 2) ? 'italic' : 'normal');
-	root.style.setProperty('--text', obsColorToHex(cfg.text_color ?? 0xFFDEE4EC));
-	root.style.setProperty('--name', obsColorToHex(cfg.name_color ?? 0xFFDBC1A6));
-	root.style.setProperty('--stroke', stroke);
-	root.style.setProperty('--bg', obsColorToRgba(cfg.bg_color ?? 0xB0140F0F, true));
-	root.style.setProperty('--radius', `${Number(cfg.radius ?? 8)}px`);
-	root.style.setProperty('--pad', `${Math.round((Number(cfg.padding ?? 8)) * 0.8)}px`);
-	root.style.setProperty('--gap', `${Math.round((Number(cfg.gap ?? 6)) * 0.8)}px`);
-	root.style.setProperty('--emote', `${(1.45 * (Number(cfg.emote_scale) || 100) / 100).toFixed(2)}em`);
-	root.style.setProperty('--role', obsColorToHex(cfg.role_color ?? 0xFF3C48E0));
-	root.style.setProperty('--mention', obsColorToHex(cfg.mention_color ?? 0xFF3CB4F0));
-	root.style.setProperty('--mention-soft', `rgba(${mp.r},${mp.g},${mp.b},0.24)`);
-
-	const list = $('#list', root);
-	list.replaceChildren();
-	const rows = cfg.order === 'down' ? [...CHAT_SAMPLES].reverse() : CHAT_SAMPLES;
-	rows.forEach((m, idx) => {
-		const cls = ['msg'];
-		if (m.role && cfg.roles !== false) cls.push('role');
-		if (m.mention && cfg.mentions !== false) cls.push('mention');
-		if (m.highlight && cfg.highlights !== false) cls.push('highlight');
-		if (m.big && cfg.big_emotes !== false) cls.push('big');
-
-		const msgEl = h('div', { class: cls.join(' ') });
-		if (animate && cfg.anim && cfg.anim !== 'none') {
-			const kf = cfg.anim === 'slide' ? (cfg.order === 'down' ? 'cp-slide-down' : 'cp-slide')
-				: cfg.anim === 'fade' ? 'cp-fade' : 'cp-pop';
-			msgEl.style.animation = `${kf} .32s ease-out ${(idx * 0.06).toFixed(2)}s both`;
-		}
-
-		if (m.reply && cfg.replies !== false) {
-			msgEl.append(h('span', { class: 'reply-to', text: m.reply }));
-		}
-		const head = h('span', { class: 'head' });
-		if (m.first && cfg.first !== false) {
-			head.append(h('span', { class: 'tag', text: 'First' }));
-		}
-		if (cfg.badges !== false && m.badges) {
-			for (const b of m.badges) {
-				head.append(h('span', { class: 'badge-dot', style: { background: b.bg }, text: b.t }));
-			}
-		}
-		if (cfg.pronouns && m.pronouns) {
-			head.append(h('span', { class: 'pronouns', text: m.pronouns }));
-		}
-		head.append(h('span', { class: 'name', style: { color: readableNameColor(m.color, cfg) }, text: m.user }));
-		if (cfg.colon) head.append(h('span', { class: 'colon', text: ':' }));
-
-		const text = h('span', { class: 'text' });
-		for (const p of m.parts) {
-			if (p.t === 'emote') text.append(h('span', { class: 'emote-demo', text: p.v }));
-			else text.append(document.createTextNode(p.v));
-		}
-
-		msgEl.append(head, text);
-		list.append(msgEl);
-	});
+// The card on top of the look sections: shared or its own, and who shares it
+function buildLookSourceCard(src) {
+	const shared = followsShared(src);
+	const other = S.data.chat_look?.shared;
+	return h('div', { class: 'card' },
+		h('div', { class: 'card-body' },
+			makeToggleRow('Use the shared look',
+				shared ? 'Every Sintools Chat that uses it looks the same. Changes here change all of them.'
+					: 'This chat has a look of its own. Turn this on to use the shared one again.',
+				shared, (v) => {
+					patchSource(src.name, { follow: v }, { immediate: true });
+					renderChatRail(src);
+					renderChatContent(src);
+				}),
+			shared && other ? h('div', { class: 'info-box' },
+				h('b', { text: `Shared with ${other}. ` }),
+				`${other}’s settings change this same look: a change here shows there too.`) : null,
+			src.meta?.legacy ? h('div', { class: 'info-box' },
+				'This is an older OBSPETS Chat. It draws natively now (no browser) and kept its look as its own. A new chat from Add Source is a Sintools Chat.') : null,
+		),
+	);
 }
 
 function renderChatRail(src) {
@@ -3609,11 +3576,7 @@ function renderChatRail(src) {
 	const cfg = src.settings;
 
 	const prevBox = h('div', { class: 'chat-preview-box bg-' + S.chatBg },
-		h('div', { class: 'chat-preview-scale' },
-			h('div', { id: 'chatPrevRoot', class: 'chat-prev-root' },
-				h('div', { id: 'list' }),
-			),
-		),
+		h('img', { id: 'chatPrevImg', class: 'chat-prev-img', alt: 'Made-up chat in this chat’s look' }),
 	);
 
 	const bgs = [['stream', 'Stream'], ['dark', 'Dark'], ['checker', 'Grid'], ['light', 'Light']];
@@ -3628,10 +3591,6 @@ function renderChatRail(src) {
 		},
 	});
 
-	const animBtn = h('button', {
-		type: 'button', class: 'small ghost', text: '▶ Animate',
-		onclick: () => updateChatPreview(true),
-	});
 
 	const testObsBtn = h('button', {
 		type: 'button', class: 'small' + (cfg.test ? ' on' : ''),
@@ -3652,10 +3611,9 @@ function renderChatRail(src) {
 				h('div', { class: 'stage-sub', text: src.meta?.status || 'Live preview' }),
 			),
 			bgBtn,
-			animBtn,
 		),
 		h('div', { class: 'stage-foot', style: { justifyContent: 'space-between' } },
-			h('span', { class: 'muted small num', text: `${cfg.width || 450} × ${cfg.height || 700} px` }),
+			h('span', { class: 'muted small num', text: `${cfg.width || 440} × ${cfg.height || 720} px` }),
 			testObsBtn,
 		),
 	);
@@ -3667,7 +3625,7 @@ function renderChatRail(src) {
 			if (acct.twitch_missing || acct.kick_missing || acct.youtube_missing) right = h('span', { class: 'nav-dot warn' });
 			else if (acct.signed_in) right = h('span', { class: 'nav-dot' });
 		}
-		if (sec.id === 'hold' && src.settings.automod_hold) {
+		if (sec.id === 'hold' && chatCfg(src).automod_hold) {
 			const waits = acct.signed_in && acct.automod_state === 'running';
 			right = h('span', { class: 'nav-dot' + (waits ? '' : ' warn'), title: waits ? 'Waits for Auto mod' : 'Auto mod isn’t running: messages show at once' });
 		}
@@ -3700,7 +3658,7 @@ function renderChatContent(src) {
 }
 
 function buildChatChannelsSection(src) {
-	const cfg = src.settings;
+	const cfg = src.settings, look = chatCfg(src);
 	const acct = S.data.account;
 
 	const twIn = h('input', {
@@ -3716,18 +3674,18 @@ function buildChatChannelsSection(src) {
 		oninput: () => patchSource(src.name, { kick: kkIn.value }),
 	});
 	const wIn = h('input', {
-		type: 'number', min: 50, max: 8192, value: Number(cfg.width) || 450,
+		type: 'number', min: 50, max: 8192, value: Number(cfg.width) || 440,
 		onchange: () => {
-			const v = clamp(Number(wIn.value) || 450, 50, 8192);
+			const v = clamp(Number(wIn.value) || 440, 50, 8192);
 			wIn.value = v;
 			patchSource(src.name, { width: v }, { immediate: true });
 			renderChatRail(src);
 		},
 	});
 	const hIn = h('input', {
-		type: 'number', min: 50, max: 8192, value: Number(cfg.height) || 700,
+		type: 'number', min: 50, max: 8192, value: Number(cfg.height) || 720,
 		onchange: () => {
-			const v = clamp(Number(hIn.value) || 700, 50, 8192);
+			const v = clamp(Number(hIn.value) || 720, 50, 8192);
 			hIn.value = v;
 			patchSource(src.name, { height: v }, { immediate: true });
 			renderChatRail(src);
@@ -3748,8 +3706,8 @@ function buildChatChannelsSection(src) {
 				cfg.youtube !== false, (v) => patchSource(src.name, { youtube: v }, { immediate: true })),
 			makeToggleRow('Show test messages in OBS', 'Sample lines in OBS, to position and size it.',
 				!!cfg.test, (v) => { patchSource(src.name, { test: v }, { immediate: true }); renderChatRail(src); }),
-			makeToggleRow('Load recent Twitch history', 'Shows the last few messages when OBS starts.',
-				!!cfg.history, (v) => patchSource(src.name, { history: v }, { immediate: true })),
+			makeToggleRow('Load recent history', 'Shows the channel’s last few messages when OBS starts (Twitch, Kick and YouTube).',
+				!!look.history, (v) => patchLook(src, { history: v }, { immediate: true })),
 		),
 	);
 
@@ -3765,28 +3723,28 @@ function buildChatChannelsSection(src) {
 			makeSegRow('Direction', null, [
 				['up', 'Bottom up'],
 				['down', 'Top down'],
-			], cfg.order || 'up', (v) => patchSource(src.name, { order: v }, { immediate: true })),
+			], look.order || 'up', (v) => patchLook(src, { order: v }, { immediate: true })),
 			makeSegRow('Alignment', null, [
 				['left', 'Left'],
 				['right', 'Right'],
-			], cfg.align || 'left', (v) => patchSource(src.name, { align: v }, { immediate: true })),
+			], look.align || 'left', (v) => patchLook(src, { align: v }, { immediate: true })),
 			makeSegRow('Animation', null, [
 				['slide', 'Slide'],
 				['fade', 'Fade'],
 				['pop', 'Pop'],
 				['none', 'None'],
-			], cfg.anim || 'slide', (v) => { patchSource(src.name, { anim: v }, { immediate: true }); updateChatPreview(true); }),
+			], look.anim || 'slide', (v) => { patchLook(src, { anim: v }, { immediate: true }); }),
 			makeSliderRow('Max messages', 'The oldest go when there are more.', {
-				value: Number(cfg.max ?? 30), min: 1, max: 200, step: 1,
+				value: Number(look.max ?? 14), min: 1, max: 100, step: 1,
 				format: (v) => String(v),
 				parse: (t) => (/^\d+$/.test(t) ? Number(t) : NaN),
-				onChange: (v, imm) => patchSource(src.name, { max: v }, { immediate: imm }),
+				onChange: (v, imm) => patchLook(src, { max: v }, { immediate: imm }),
 			}),
 			makeSliderRow('Fade out after', null, {
-				value: Number(cfg.fade ?? 30), min: 0, max: 600, step: 1,
+				value: Number(look.fade ?? 0), min: 0, max: 600, step: 1,
 				format: (v) => (v === 0 ? 'Never' : v < 60 ? `${v} s` : `${Math.floor(v / 60)} min${v % 60 ? ` ${v % 60} s` : ''}`),
 				parse: parseSeconds,
-				onChange: (v, imm) => patchSource(src.name, { fade: v }, { immediate: imm }),
+				onChange: (v, imm) => patchLook(src, { fade: v }, { immediate: imm }),
 			}),
 		),
 	);
@@ -3804,7 +3762,19 @@ function buildChatChannelsSection(src) {
 }
 
 function buildChatTextSection(src) {
-	const cfg = src.settings;
+	const cfg = chatCfg(src);
+
+	const custom = cfg.theme === 'custom';
+	const themeCard = h('div', { class: 'card' },
+		h('div', { class: 'card-hd' }, h('h3', { text: 'Look' }), null),
+		h('div', { class: 'card-body' },
+			makeSegRow('Style', 'Paper and Ink are chips with a brush-pen name. Custom is your font, colors and background.', [
+				['paper', 'Paper'],
+				['ink', 'Ink'],
+				['custom', 'Custom'],
+			], cfg.theme || 'paper', (v) => { patchLook(src, { theme: v }, { immediate: true }); renderChatContent(src); }),
+		),
+	);
 
 	const textCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
@@ -3812,22 +3782,22 @@ function buildChatTextSection(src) {
 			null,
 		),
 		h('div', { class: 'card-body' },
-			makeFontRow('Font', null, cfg.font, (f, imm) => {
-				patchSource(src.name, { font: f }, { immediate: imm });
+			makeFontRow('Font', custom ? null : 'Paper and Ink draw names with a brush and text in Segoe UI: only the size counts there.',
+				{ face: cfg.font || 'Segoe UI', size: cfg.size || 22, flags: (cfg.bold ? 1 : 0) | (cfg.italic ? 2 : 0) },
+				(f, imm) => patchLook(src, { font: f.face, size: f.size, bold: !!(f.flags & 1), italic: !!(f.flags & 2) }, { immediate: imm })),
+			!custom ? null : makeColorRow('Message color', null, cfg.text_color ?? 0xFFDEE4EC, {
+				onChange: (v, imm) => patchLook(src, { text_color: v }, { immediate: imm }),
 			}),
-			makeColorRow('Message color', null, cfg.text_color ?? 0xFFDEE4EC, {
-				onChange: (v, imm) => patchSource(src.name, { text_color: v }, { immediate: imm }),
-			}),
-			makeSliderRow('Outline', null, {
+			!custom ? null : makeSliderRow('Outline', null, {
 				value: Number(cfg.outline ?? 3), min: 0, max: 8, step: 1,
 				format: (v) => (v === 0 ? 'Off' : `${v} px`),
-				onChange: (v, imm) => patchSource(src.name, { outline: v }, { immediate: imm }),
+				onChange: (v, imm) => patchLook(src, { outline: v }, { immediate: imm }),
 			}),
-			makeColorRow('Outline color', null, cfg.outline_color ?? 0xFF050303, {
-				onChange: (v, imm) => patchSource(src.name, { outline_color: v }, { immediate: imm }),
+			!custom ? null : makeColorRow('Outline color', null, cfg.outline_color ?? 0xFF050303, {
+				onChange: (v, imm) => patchLook(src, { outline_color: v }, { immediate: imm }),
 			}),
-			makeToggleRow('Drop shadow', null,
-				cfg.shadow !== false, (v) => patchSource(src.name, { shadow: v }, { immediate: true })),
+			!custom ? null : makeToggleRow('Drop shadow', null,
+				cfg.shadow !== false, (v) => patchLook(src, { shadow: v }, { immediate: true })),
 		),
 	);
 
@@ -3840,20 +3810,20 @@ function buildChatTextSection(src) {
 			makeSegRow('Name colors', null, [
 				['twitch', 'Chatter colors'],
 				['one', 'One color'],
-			], cfg.name_colors || 'twitch', (v) => patchSource(src.name, { name_colors: v }, { immediate: true })),
+			], cfg.name_colors || 'twitch', (v) => patchLook(src, { name_colors: v }, { immediate: true })),
 			makeColorRow('Name color', 'For “One color”, and chatters without a color.', cfg.name_color ?? 0xFFDBC1A6, {
-				onChange: (v, imm) => patchSource(src.name, { name_color: v }, { immediate: imm }),
+				onChange: (v, imm) => patchLook(src, { name_color: v }, { immediate: imm }),
 			}),
 			makeToggleRow('Keep dark names readable', 'Brightens chatter colors too dark to read.',
-				cfg.readable !== false, (v) => patchSource(src.name, { readable: v }, { immediate: true })),
+				cfg.readable !== false, (v) => patchLook(src, { readable: v }, { immediate: true })),
 			makeToggleRow('Badges', null,
-				cfg.badges !== false, (v) => patchSource(src.name, { badges: v }, { immediate: true })),
+				cfg.badges !== false, (v) => patchLook(src, { badges: v }, { immediate: true })),
 			makeToggleRow('Pronouns', 'From alejo.io, on Twitch.',
-				!!cfg.pronouns, (v) => patchSource(src.name, { pronouns: v }, { immediate: true })),
+				!!cfg.pronouns, (v) => patchLook(src, { pronouns: v }, { immediate: true })),
 			makeToggleRow('Colon after name', null,
-				!!cfg.colon, (v) => patchSource(src.name, { colon: v }, { immediate: true })),
+				!!cfg.colon, (v) => patchLook(src, { colon: v }, { immediate: true })),
 			makeToggleRow('Name on its own line', null,
-				!!cfg.name_line, (v) => patchSource(src.name, { name_line: v }, { immediate: true })),
+				!!cfg.name_line, (v) => patchLook(src, { name_line: v }, { immediate: true })),
 		),
 	);
 
@@ -3864,13 +3834,15 @@ function buildChatTextSection(src) {
 				null,
 			),
 		),
+		buildLookSourceCard(src),
+		themeCard,
 		textCard,
 		namesCard,
 	];
 }
 
 function buildChatBgSection(src) {
-	const cfg = src.settings;
+	const cfg = chatCfg(src);
 
 	const card = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
@@ -3882,29 +3854,31 @@ function buildChatBgSection(src) {
 				['none', 'None'],
 				['box', 'Per message'],
 				['panel', 'Whole panel'],
-			], cfg.bg || 'none', (v) => patchSource(src.name, { bg: v }, { immediate: true })),
+			], cfg.bg || 'none', (v) => patchLook(src, { bg: v }, { immediate: true })),
 			makeColorRow('Color & opacity', null, cfg.bg_color ?? 0xB0140F0F, {
 				withAlpha: true,
-				onChange: (v, imm) => patchSource(src.name, { bg_color: v }, { immediate: imm }),
+				onChange: (v, imm) => patchLook(src, { bg_color: v }, { immediate: imm }),
 			}),
 			makeSliderRow('Corner radius', null, {
-				value: Number(cfg.radius ?? 8), min: 0, max: 32, step: 1,
+				value: Number(cfg.radius ?? 8), min: 0, max: 60, step: 1,
 				format: (v) => `${v} px`,
-				onChange: (v, imm) => patchSource(src.name, { radius: v }, { immediate: imm }),
+				onChange: (v, imm) => patchLook(src, { radius: v }, { immediate: imm }),
 			}),
 			makeSliderRow('Padding', null, {
-				value: Number(cfg.padding ?? 8), min: 0, max: 32, step: 1,
+				value: Number(cfg.padding ?? 8), min: 0, max: 60, step: 1,
 				format: (v) => `${v} px`,
-				onChange: (v, imm) => patchSource(src.name, { padding: v }, { immediate: imm }),
+				onChange: (v, imm) => patchLook(src, { padding: v }, { immediate: imm }),
 			}),
 			makeSliderRow('Message gap', null, {
-				value: Number(cfg.gap ?? 6), min: 0, max: 32, step: 1,
+				value: Number(cfg.gap ?? 6), min: 0, max: 60, step: 1,
 				format: (v) => `${v} px`,
-				onChange: (v, imm) => patchSource(src.name, { gap: v }, { immediate: imm }),
+				onChange: (v, imm) => patchLook(src, { gap: v }, { immediate: imm }),
 			}),
 		),
 	);
 
+	const note = cfg.theme === 'custom' ? null : h('div', { class: 'info-box' },
+		'Paper and Ink draw their own chips. Background, corners and padding are for the Custom style (Text & Names → Look).');
 	return [
 		h('div', { class: 'sec-head' },
 			h('div', {},
@@ -3912,12 +3886,13 @@ function buildChatBgSection(src) {
 				null,
 			),
 		),
+		note,
 		card,
 	];
 }
 
 function buildChatEmotesSection(src) {
-	const cfg = src.settings;
+	const cfg = chatCfg(src);
 
 	const emotesCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
@@ -3926,18 +3901,18 @@ function buildChatEmotesSection(src) {
 		),
 		h('div', { class: 'card-body' },
 			makeToggleRow('7TV emotes', null,
-				cfg.emotes_7tv !== false, (v) => patchSource(src.name, { emotes_7tv: v }, { immediate: true })),
+				cfg.emotes_7tv !== false, (v) => patchLook(src, { emotes_7tv: v }, { immediate: true })),
 			makeToggleRow('BetterTTV emotes', null,
-				cfg.emotes_bttv !== false, (v) => patchSource(src.name, { emotes_bttv: v }, { immediate: true })),
+				cfg.emotes_bttv !== false, (v) => patchLook(src, { emotes_bttv: v }, { immediate: true })),
 			makeToggleRow('FrankerFaceZ emotes', null,
-				cfg.emotes_ffz !== false, (v) => patchSource(src.name, { emotes_ffz: v }, { immediate: true })),
+				cfg.emotes_ffz !== false, (v) => patchLook(src, { emotes_ffz: v }, { immediate: true })),
 			makeSliderRow('Emote size', 'Relative to the font size.', {
 				value: Number(cfg.emote_scale ?? 100), min: 50, max: 200, step: 5,
 				format: (v) => `${v}%`,
-				onChange: (v, imm) => patchSource(src.name, { emote_scale: v }, { immediate: imm }),
+				onChange: (v, imm) => patchLook(src, { emote_scale: v }, { immediate: imm }),
 			}),
 			makeToggleRow('Bigger emote-only messages', null,
-				cfg.big_emotes !== false, (v) => patchSource(src.name, { big_emotes: v }, { immediate: true })),
+				cfg.big_emotes !== false, (v) => patchLook(src, { big_emotes: v }, { immediate: true })),
 		),
 	);
 
@@ -3948,23 +3923,23 @@ function buildChatEmotesSection(src) {
 		),
 		h('div', { class: 'card-body' },
 			makeToggleRow('Role stripe', 'Beside broadcaster, mod and VIP messages.',
-				cfg.roles !== false, (v) => patchSource(src.name, { roles: v }, { immediate: true })),
+				cfg.roles !== false, (v) => patchLook(src, { roles: v }, { immediate: true })),
 			makeColorRow('Role stripe color', null, cfg.role_color ?? 0xFF3C48E0, {
-				onChange: (v, imm) => patchSource(src.name, { role_color: v }, { immediate: imm }),
+				onChange: (v, imm) => patchLook(src, { role_color: v }, { immediate: imm }),
 			}),
 			makeToggleRow('Highlight mentions', 'Messages that @mention you.',
-				cfg.mentions !== false, (v) => patchSource(src.name, { mentions: v }, { immediate: true })),
+				cfg.mentions !== false, (v) => patchLook(src, { mentions: v }, { immediate: true })),
 			makeColorRow('Mention color', 'Also used for the First tag.', cfg.mention_color ?? 0xFF3CB4F0, {
-				onChange: (v, imm) => patchSource(src.name, { mention_color: v }, { immediate: imm }),
+				onChange: (v, imm) => patchLook(src, { mention_color: v }, { immediate: imm }),
 			}),
 			makeToggleRow('Highlighted messages', 'Twitch’s “Highlight my message” reward.',
-				cfg.highlights !== false, (v) => patchSource(src.name, { highlights: v }, { immediate: true })),
+				cfg.highlights !== false, (v) => patchLook(src, { highlights: v }, { immediate: true })),
 			makeToggleRow('First-time chatter tag', null,
-				cfg.first !== false, (v) => patchSource(src.name, { first: v }, { immediate: true })),
+				cfg.first !== false, (v) => patchLook(src, { first: v }, { immediate: true })),
 			makeToggleRow('Show what replies reply to', null,
-				cfg.replies !== false, (v) => patchSource(src.name, { replies: v }, { immediate: true })),
+				cfg.replies !== false, (v) => patchLook(src, { replies: v }, { immediate: true })),
 			makeToggleRow('Color /me messages', 'In the chatter’s name color.',
-				cfg.me_color !== false, (v) => patchSource(src.name, { me_color: v }, { immediate: true })),
+				cfg.me_color !== false, (v) => patchLook(src, { me_color: v }, { immediate: true })),
 		),
 	);
 
@@ -3995,7 +3970,7 @@ function goToSource(kind, section) {
 }
 
 function buildChatHoldSection(src) {
-	const cfg = src.settings;
+	const cfg = chatCfg(src);
 	const acct = S.data.account;
 	const on = !!cfg.automod_hold;
 	const hasPet = S.data.sources.some((x) => x.kind === 'pet');
@@ -4027,7 +4002,7 @@ function buildChatHoldSection(src) {
 			makeToggleRow('Wait for Auto mod',
 				'New messages stay off stream until Auto mod has checked them, so what it deletes never shows. Adds a short delay, about a second.',
 				on, (v) => {
-					patchSource(src.name, { automod_hold: v }, { immediate: true });
+					patchLook(src, { automod_hold: v }, { immediate: true });
 					renderChatRail(src);
 					renderChatContent(src);
 				}),
@@ -4054,20 +4029,20 @@ function buildChatHoldSection(src) {
 }
 
 function buildChatFiltersSection(src) {
-	const cfg = src.settings;
+	const cfg = chatCfg(src);
 
 	const usersIn = h('textarea', {
 		rows: 2,
 		value: cfg.hide_users ?? S.data.default_bots ?? '',
 		placeholder: 'nightbot, streamelements, fossabot…',
-		oninput: () => patchSource(src.name, { hide_users: usersIn.value }),
+		oninput: () => patchLook(src, { hide_users: usersIn.value }),
 	});
 
 	const wordsIn = h('textarea', {
 		rows: 2,
 		value: cfg.words || '',
 		placeholder: 'word1, word2, phrase…',
-		oninput: () => patchSource(src.name, { words: wordsIn.value }),
+		oninput: () => patchLook(src, { words: wordsIn.value }),
 	});
 
 	const filtersCard = h('div', { class: 'card' },
@@ -4084,54 +4059,21 @@ function buildChatFiltersSection(src) {
 							type: 'button', class: 'small ghost', text: 'Restore default bots',
 							onclick: () => {
 								usersIn.value = S.data.default_bots || '';
-								patchSource(src.name, { hide_users: usersIn.value }, { immediate: true });
+								patchLook(src, { hide_users: usersIn.value }, { immediate: true });
 							},
 						}),
 					),
 				), 'stack',
 			),
 			makeToggleRow('Hide !commands', null,
-				cfg.hide_commands !== false, (v) => patchSource(src.name, { hide_commands: v }, { immediate: true })),
+				cfg.hide_commands !== false, (v) => patchLook(src, { hide_commands: v }, { immediate: true })),
 			makeToggleRow('Hide messages with links', null,
-				!!cfg.hide_links, (v) => patchSource(src.name, { hide_links: v }, { immediate: true })),
+				!!cfg.hide_links, (v) => patchLook(src, { hide_links: v }, { immediate: true })),
 			makeRow('Blocked words', 'Comma-separated.', wordsIn, 'stack'),
 			makeSegRow('When a blocked word appears', null, [
 				['hide', 'Hide message'],
-				['censor', 'Censor word'],
-			], cfg.words_mode || 'hide', (v) => patchSource(src.name, { words_mode: v }, { immediate: true })),
-		),
-	);
-
-	const cssIn = h('textarea', {
-		class: 'css-editor',
-		value: cfg.css || '',
-		spellcheck: false,
-		placeholder: '/* Example:\n.msg { letter-spacing: 0.01em; }\n.name { text-transform: uppercase; }\n*/',
-		oninput: () => patchSource(src.name, { css: cssIn.value }),
-	});
-
-	const chips = h('div', { class: 'class-ref' }, ...CSS_CLASSES.map((sel) => h('code', {
-		text: sel,
-		title: 'Click to insert selector',
-		onclick: () => {
-			const ins = `${sel} {  }\n`;
-			const pos = cssIn.selectionStart ?? cssIn.value.length;
-			cssIn.value = cssIn.value.slice(0, pos) + ins + cssIn.value.slice(pos);
-			cssIn.focus();
-			cssIn.setSelectionRange(pos + sel.length + 3, pos + sel.length + 3);
-			patchSource(src.name, { css: cssIn.value });
-		},
-	})));
-
-	const cssCard = h('div', { class: 'card' },
-		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Custom CSS' }),
-			null,
-		),
-		h('div', { class: 'card-body' },
-			makeRow('Stylesheet', 'Click a class below to insert it.',
-				h('div', { style: { width: '100%' } }, cssIn, chips), 'stack',
-			),
+				['mask', 'Turn into ***'],
+			], cfg.words_mode === 'censor' ? 'mask' : (cfg.words_mode || 'hide'), (v) => patchLook(src, { words_mode: v }, { immediate: true })),
 		),
 	);
 
@@ -4143,7 +4085,6 @@ function buildChatFiltersSection(src) {
 			),
 		),
 		filtersCard,
-		cssCard,
 	];
 }
 
@@ -4426,7 +4367,7 @@ async function start() {
 		$('#emptyState').hidden = false;
 		$('#emptyState').replaceChildren(h('div', { class: 'empty-box' },
 			h('h2', { text: 'Open Settings from OBS' }),
-			h('p', { text: 'Open your OBSPETS or OBSPETS Chat source properties in OBS and click “Open settings” (or Tools → OBSPETS: Settings).' }),
+			h('p', { text: 'Open your OBSPETS or Sintools Chat source properties in OBS and click “Open settings” (or Tools → OBSPETS: Settings).' }),
 		));
 		return;
 	}

@@ -129,10 +129,25 @@ static bool find_home(obs_scene_t *scene, obs_source_t *self, Home &h, int depth
 	return ctx.found;
 }
 
+// The scene on the program (going out, or about to in a transition), from libobs, which locks it.
+// Not obs_frontend_get_current_scene(): this runs on the graphics thread (PetSource::tick), and the
+// frontend's getter reads OBS's window state without a lock, which the UI thread changes on every
+// scene switch and Studio Mode transition (a race on a scene being freed crashes OBS).
+static obs_source_t *program_scene()
+{
+	obs_source_t *out = obs_get_output_source(0);
+	if (out && obs_source_get_type(out) == OBS_SOURCE_TYPE_TRANSITION) {
+		obs_source_t *s = obs_transition_get_active_source(out);
+		obs_source_release(out);
+		return s;
+	}
+	return out;
+}
+
 static Home home_of(obs_source_t *self)
 {
 	Home h;
-	obs_source_t *cur = obs_frontend_get_current_scene();
+	obs_source_t *cur = program_scene();
 	obs_scene_t *top = obs_scene_from_source(cur);
 	if (top && !find_home(top, self, h, 0)) {
 		h.scene = top;
@@ -426,7 +441,7 @@ void scan_scene(PetSource &ps)
 		if (v.have_chat) {
 			v.chat_name = chat_name;
 			obs_source_t *cs = obs_sceneitem_get_source(chat_item);
-			if (ChatSource *c = ChatSource::from(cs)) {
+			if (auto c = ChatSource::from(cs)) {
 				v.kind = ChatKind::Ours;
 				v.have_seq = c->layout(v.top, v.page_h, v.seq);
 				v.hide = c->hidden();
@@ -2974,11 +2989,11 @@ bool with_chat(Pet &d, const std::function<void(ChatSource &)> &f)
 	if (d.chat_kind != ChatKind::Ours || d.chat_name.empty())
 		return false;
 	obs_source_t *s = obs_get_source_by_name(d.chat_name.c_str());
-	ChatSource *c = ChatSource::from(s);
+	auto c = ChatSource::from(s);
 	if (c)
 		f(*c);
 	obs_source_release(s);
-	return c != nullptr;
+	return c.has_value();
 }
 
 void set_label(Pet &d, const std::string &user, const std::string &color, const std::string *rest, double life)

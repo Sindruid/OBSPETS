@@ -1,11 +1,11 @@
-// A tiny HTTP server on 127.0.0.1 for OBSPETS Chat pages. A browser source can't call into a plugin
-// any other way: the plugin talks to a page with obs-browser's `javascript_event`, and the page
-// answers here (where its messages are, the message the pet is about to yank).
+// A tiny HTTP server on 127.0.0.1 for OBSPETS' own pages: the settings page and the character
+// editor (data/settings/, data/editor/), and the address sindruid.com sends the browser back to
+// after a sign-in. (It's named for OBSPETS Chat's old browser page, which it served too; Sintools
+// Chat draws natively now and needs no page.)
 //
-// It serves the page itself (data/chat/) and hands every request with a path under /chat/api/ to
-// chat_api() (chat-source.cpp). Those need the per-run key the page got in its URL, so another web
-// page open on this PC can't talk to it. One thread accepts; each connection gets a short-lived
-// thread of its own (Chromium opens spare connections it may never use).
+// Every request under /settings/api/ or /editor/api/ needs the per-run key the page got in its URL,
+// so another web page open on this PC can't talk to it. One thread accepts; each connection gets a
+// short-lived thread of its own (Chromium opens spare connections it may never use).
 #pragma once
 
 #include <map>
@@ -31,8 +31,6 @@ struct HttpResp {
 	std::string location;   // a redirect (302)
 };
 
-// chat-source.cpp: every /chat/api/... request with the right key (any thread)
-HttpResp chat_api(const HttpReq &r);
 // hub.cpp: GET /streamtools/signed-in, where sindruid.com sends the browser after Twitch, Kick or
 // YouTube. No key: what proves it is the sign-in this OBS started is the code, and the secret it adds.
 HttpResp signin_return(const HttpReq &r);

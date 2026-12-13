@@ -3,6 +3,7 @@
 #include <util/platform.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <random>
 
@@ -198,17 +199,27 @@ static std::wstring explorer_folder(IDispatch *d)
 
 // Windows won't let OBS (not the app in front: the browser is) put a window it opens in front, so
 // Explorer opens behind the editor. Wait for the Explorer window showing `folder`, then bring it up.
+// Its threads are counted, so the plugin isn't unloaded under one (util_stop).
+static std::atomic<int> bringers{0};
+static std::atomic<bool> bring_stop{false};
+
 static void bring_explorer_forward(const std::string &folder)
 {
+	if (bring_stop)
+		return;
 	std::wstring want = widen(folder);
 	std::replace(want.begin(), want.end(), L'/', L'\\');
 	while (want.size() > 3 && want.back() == L'\\')
 		want.pop_back();
+	bringers++;
 	std::thread([want] {
+		struct Done {
+			~Done() { bringers--; }
+		} done;
 		if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
 			return;
 		HWND found = nullptr;
-		for (int tries = 0; tries < 50 && !found; tries++) {   // up to 5 s: a new Explorer window takes a moment
+		for (int tries = 0; tries < 50 && !found && !bring_stop; tries++) {   // up to 5 s: a new Explorer window takes a moment
 			Sleep(100);
 			IShellWindows *sw = nullptr;
 			if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&sw))))
@@ -256,6 +267,13 @@ static void bring_explorer_forward(const std::string &folder)
 		if (GetForegroundWindow() != found)
 			FlashWindow(found, TRUE);   // (still not let in front: at least its taskbar button blinks)
 	}).detach();
+}
+
+void util_stop()
+{
+	bring_stop = true;
+	for (int i = 0; i < 50 && bringers > 0; i++)   // (each checks bring_stop every 100 ms)
+		std::this_thread::sleep_for(std::chrono::milliseconds(100));
 }
 
 void open_url(const std::string &url)

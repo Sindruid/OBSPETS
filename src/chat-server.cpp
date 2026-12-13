@@ -1,4 +1,4 @@
-// The loopback HTTP server for OBSPETS Chat pages (see chat-server.hpp).
+// The loopback HTTP server for OBSPETS' pages (see chat-server.hpp).
 #include <winsock2.h>
 #include <ws2tcpip.h>
 using sock_t = SOCKET;
@@ -38,18 +38,14 @@ const char *SERVER_FILE = "server.json";   // the port and key, for the next OBS
 
 const size_t MAX_HEAD = 32 * 1024;
 const size_t MAX_BODY = 24 * 1024 * 1024;        // a character's sprite sheet or a sound from the editor
-const size_t MAX_CHAT_BODY = 8 * 1024 * 1024;    // a chat page's report (a yanked line's picture at most)
 const size_t MAX_SETTINGS_BODY = 1 * 1024 * 1024;
 
-// The pages' files: only these, from the plugin's data/chat/, data/editor/ and data/settings/.
+// The pages' files: only these, from the plugin's data/editor/, data/settings/ and data/update/.
 // (The editor's script and styles load into the settings page; its index.html only sends an old
 // /editor/ link there.)
 struct File {
 	const char *dir, *name, *type;
 } FILES[] = {
-	{"chat", "index.html", "text/html; charset=utf-8"},
-	{"chat", "chat.js", "text/javascript; charset=utf-8"},
-	{"chat", "chat.css", "text/css; charset=utf-8"},
 	{"editor", "index.html", "text/html; charset=utf-8"},
 	{"editor", "editor.js", "text/javascript; charset=utf-8"},
 	{"editor", "hat-fit.js", "text/javascript; charset=utf-8"},
@@ -197,8 +193,6 @@ HttpResp route(const HttpReq &r)
 	// when the editor had its own) left open while OBSPETS updates; it reloads into the settings page.
 	if (r.path == "/settings/api/self-update" || r.path == "/editor/api/self-update")
 		return updater_api(r, r.path[1] == 's' ? "settings" : "editor");
-	if (r.path.rfind("/chat/api/", 0) == 0)
-		return chat_api(r);
 	if (r.path.rfind("/editor/api/", 0) == 0)
 		return editor_api(r);
 	if (r.path.rfind("/settings/api/", 0) == 0)
@@ -287,9 +281,8 @@ void serve(sock_t s)
 		respond(s, HttpResp{403, "text/plain; charset=utf-8", "Open this from 127.0.0.1."});
 		return;
 	}
-	bool chat = r.path.rfind("/chat/api/", 0) == 0, editor = r.path.rfind("/editor/api/", 0) == 0,
-	     settings = r.path.rfind("/settings/api/", 0) == 0;
-	if ((chat || editor || settings) && !key_ok(r.q("k"))) {
+	bool editor = r.path.rfind("/editor/api/", 0) == 0, settings = r.path.rfind("/settings/api/", 0) == 0;
+	if ((editor || settings) && !key_ok(r.q("k"))) {
 		respond(s, HttpResp{403, "application/json; charset=utf-8", "{\"error\":\"key\"}"});
 		return;
 	}
@@ -297,7 +290,7 @@ void serve(sock_t s)
 		respond(s, HttpResp{405, "text/plain", "method"});
 		return;
 	}
-	if (len > (editor ? MAX_BODY : chat ? MAX_CHAT_BODY : settings ? MAX_SETTINGS_BODY : 0)) {
+	if (len > (editor ? MAX_BODY : settings ? MAX_SETTINGS_BODY : 0)) {
 		respond(s, HttpResp{413, "text/plain", "too big"});
 		return;
 	}
