@@ -137,7 +137,7 @@ struct Sample {
 };
 const Sample SAMPLES[] = {
 	{"Nightowl", "#1E90FF", "", "hello chat!", "", 0},
-	{"pixelpanda", "#FF4500", "subscriber/12", "Kappa that transition is so clean", "25:0-4", 0},
+	{"pixelpanda", "#FF4500", "subscriber/12", "Kappa that play was so clean", "25:0-4", 0},
 	{"cozy_cactus", "#9ACD32", "", "first time here, hi everyone!", "", 1},
 	{"ModMatt", "#8A2BE2", "moderator/1", "welcome! enjoy the stream", "", 3},
 	{"toastyboi", "#DAA520", "subscriber/3", "\x01" "ACTION grabs a snack and settles in\x01", "", 0},
@@ -145,7 +145,7 @@ const Sample SAMPLES[] = {
 	{"quietfern", "#2E8B57", "", "hey @%me how's your day going?", "", 4},
 	{"Nightowl", "#1E90FF", "", "LUL LUL", "425618:0-2,4-6", 0},
 	{"pixelpanda", "#FF4500", "subscriber/12",
-	 "a long one to see how wrapping looks: the ink wipe into gameplay is crazy smooth, how long did that take to make?", "", 0},
+	 "been lurking all week and this is the comfiest stream around, so glad I found it. how long have you been streaming?", "", 0},
 	{"%me", "#B22222", "broadcaster/1", "thanks for hanging out, gg", "", 0},
 };
 
