@@ -126,31 +126,99 @@ QPainterPath rrect(QRectF r, qreal tl, qreal tr, qreal br, qreal bl)
 	return p;
 }
 
-// three box blurs of an 8-bit mask: close to a gaussian of sigma ~ radius (CSS blur radius / 2)
+// `img`'s alpha, moved by `off`, as an 8-bit mask. Whole-pixel moves of premultiplied ARGB (every
+// shadow the chat draws) are a byte copy: the same bytes drawing it with QPainter gives, at a tenth of
+// the cost.
+static QImage alpha_moved(const QImage &img, QPointF off)
+{
+	QImage m(img.size(), QImage::Format_Alpha8);
+	m.fill(0);
+	const int dx = (int)std::lround(off.x()), dy = (int)std::lround(off.y());
+	if (img.format() == QImage::Format_ARGB32_Premultiplied && dx == off.x() && dy == off.y()) {
+		const int w = img.width(), h = img.height();
+		for (int y = std::max(0, dy); y < std::min(h, h + dy); y++) {
+			const QRgb *src = reinterpret_cast<const QRgb *>(img.constScanLine(y - dy));
+			uint8_t *dst = m.scanLine(y);
+			for (int x = std::max(0, dx); x < std::min(w, w + dx); x++)
+				dst[x] = (uint8_t)qAlpha(src[x - dx]);
+		}
+	} else {
+		QPainter p(&m);
+		p.drawImage(off, img);
+	}
+	return m;
+}
+
+// The mask in color `c` (premultiplied): each of the 256 levels worked out once.
+static QImage tinted(const QImage &m, QColor c)
+{
+	QRgb lut[256];
+	for (int v = 0; v < 256; v++) {
+		float a = v / 255.f * c.alphaF();
+		lut[v] = qRgba(qRound(c.red() * a), qRound(c.green() * a), qRound(c.blue() * a), qRound(a * 255));
+	}
+	QImage out(m.size(), QImage::Format_ARGB32_Premultiplied);
+	for (int y = 0; y < m.height(); y++) {
+		const uint8_t *s = m.constScanLine(y);
+		auto *d = reinterpret_cast<QRgb *>(out.scanLine(y));
+		for (int x = 0; x < m.width(); x++)
+			d[x] = lut[s[x]];
+	}
+	return out;
+}
+
+// three box blurs of an 8-bit mask: close to a gaussian of sigma ~ radius (CSS blur radius / 2).
+// Each blur is a running sum along the rows, then down the columns (all the columns at once, a row at
+// a time); sum / window comes from a table.
 void blur_mask(QImage &m, int sigma)
 {
 	if (sigma <= 0)
 		return;
-	int r = std::max(1, (int)std::lround(std::sqrt(12.0 * sigma * sigma / 3 + 1) / 2));
-	int w = m.width(), h = m.height();
-	std::vector<uint8_t> tmp(std::max(w, h));
-	auto pass = [&](uint8_t *base, int n, int stride) {
-		int sum = 0, win = 2 * r + 1;
-		auto px = [&](int i) { return i < 0 || i >= n ? 0 : base[i * stride]; };
-		for (int i = -r; i <= r; i++)
-			sum += px(i);
-		for (int i = 0; i < n; i++) {
-			tmp[i] = (uint8_t)(sum / win);
-			sum += px(i + r + 1) - px(i - r);
-		}
-		for (int i = 0; i < n; i++)
-			base[i * stride] = tmp[i];
-	};
+	const int r = std::max(1, (int)std::lround(std::sqrt(12.0 * sigma * sigma / 3 + 1) / 2));
+	const int w = m.width(), h = m.height(), win = 2 * r + 1;
+	std::vector<uint8_t> div((size_t)255 * win + 1);
+	for (size_t v = 0; v < div.size(); v++)
+		div[v] = (uint8_t)(v / win);
+	std::vector<uint8_t> tmp(w), out((size_t)w * h);
+	std::vector<int> col(w);
 	for (int k = 0; k < 3; k++) {
+		for (int y = 0; y < h; y++) {
+			uint8_t *row = m.scanLine(y);
+			int sum = 0;
+			for (int i = 0; i <= std::min(r, w - 1); i++)
+				sum += row[i];
+			for (int i = 0; i < w; i++) {
+				tmp[i] = div[sum];
+				if (i + r + 1 < w)
+					sum += row[i + r + 1];
+				if (i - r >= 0)
+					sum -= row[i - r];
+			}
+			std::copy(tmp.begin(), tmp.end(), row);
+		}
+		std::fill(col.begin(), col.end(), 0);
+		for (int i = 0; i <= std::min(r, h - 1); i++) {
+			const uint8_t *row = m.constScanLine(i);
+			for (int x = 0; x < w; x++)
+				col[x] += row[x];
+		}
+		for (int y = 0; y < h; y++) {
+			uint8_t *o = &out[(size_t)y * w];
+			for (int x = 0; x < w; x++)
+				o[x] = div[col[x]];
+			if (y + r + 1 < h) {
+				const uint8_t *in = m.constScanLine(y + r + 1);
+				for (int x = 0; x < w; x++)
+					col[x] += in[x];
+			}
+			if (y - r >= 0) {
+				const uint8_t *gone = m.constScanLine(y - r);
+				for (int x = 0; x < w; x++)
+					col[x] -= gone[x];
+			}
+		}
 		for (int y = 0; y < h; y++)
-			pass(m.scanLine(y), w, 1);
-		for (int x = 0; x < w; x++)
-			pass(m.bits() + x, h, (int)m.bytesPerLine());
+			std::copy_n(&out[(size_t)y * w], w, m.scanLine(y));
 	}
 }
 
@@ -166,58 +234,22 @@ QImage shadow(const QPainterPath &path, QSize size, QPointF off, int blur, QColo
 		p.fillPath(path, Qt::black);
 	}
 	blur_mask(m, blur / 2);
-	QImage out(size, QImage::Format_ARGB32_Premultiplied);
-	for (int y = 0; y < size.height(); y++) {
-		const uint8_t *s = m.constScanLine(y);
-		auto *d = reinterpret_cast<QRgb *>(out.scanLine(y));
-		for (int x = 0; x < size.width(); x++) {
-			float a = s[x] / 255.f * c.alphaF();
-			d[x] = qRgba(qRound(c.red() * a), qRound(c.green() * a), qRound(c.blue() * a), qRound(a * 255));
-		}
-	}
-	return out;
+	return tinted(m, c);
 }
 
 QImage shadow_of(const QImage &img, QPointF off, int blur, QColor c)
 {
-	QImage m(img.size(), QImage::Format_Alpha8);
-	m.fill(0);
-	{
-		QPainter p(&m);
-		p.drawImage(off, img);
-	}
+	QImage m = alpha_moved(img, off);
 	blur_mask(m, std::max(1, blur / 2));
-	QImage out(img.size(), QImage::Format_ARGB32_Premultiplied);
-	for (int y = 0; y < img.height(); y++) {
-		const uint8_t *s = m.constScanLine(y);
-		auto *d = reinterpret_cast<QRgb *>(out.scanLine(y));
-		for (int x = 0; x < img.width(); x++) {
-			float a = s[x] / 255.f * c.alphaF();
-			d[x] = qRgba(qRound(c.red() * a), qRound(c.green() * a), qRound(c.blue() * a), qRound(a * 255));
-		}
-	}
-	return out;
+	return tinted(m, c);
 }
 
 // CSS text-shadow for a layer: its own alpha, moved and blurred, under it
 QImage with_text_shadow(const QImage &img, QPointF off, int blur, QColor c)
 {
-	QImage m(img.size(), QImage::Format_Alpha8);
-	m.fill(0);
-	{
-		QPainter p(&m);
-		p.drawImage(off, img);
-	}
+	QImage m = alpha_moved(img, off);
 	blur_mask(m, std::max(1, blur / 2));
-	QImage out(img.size(), QImage::Format_ARGB32_Premultiplied);
-	for (int y = 0; y < img.height(); y++) {
-		const uint8_t *s = m.constScanLine(y);
-		auto *d = reinterpret_cast<QRgb *>(out.scanLine(y));
-		for (int x = 0; x < img.width(); x++) {
-			float a = s[x] / 255.f * c.alphaF();
-			d[x] = qRgba(qRound(c.red() * a), qRound(c.green() * a), qRound(c.blue() * a), qRound(a * 255));
-		}
-	}
+	QImage out = tinted(m, c);
 	QPainter p(&out);
 	p.drawImage(0, 0, img);
 	return out;

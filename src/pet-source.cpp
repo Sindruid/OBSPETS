@@ -10,6 +10,7 @@
 #include <graphics/vec2.h>
 #include <graphics/vec4.h>
 #include <util/platform.h>
+#include <util/threading.h>
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -305,37 +306,43 @@ static gs_texture_t *hat_texture(const Pack &P, uint32_t &w, uint32_t &h)
 	w = h = 0;
 	if (P.hat.image.empty())
 		return nullptr;
-	if (!hat_pixel_art(P.hat.size)) {
-		gs_color_format fmt = GS_UNKNOWN;
-		uint32_t cx = 0, cy = 0, W = 0, H = 0;
-		uint8_t *px = gs_create_texture_file_data(P.hat.image.c_str(), &fmt, &cx, &cy);
-		gs_texture_t *t = nullptr;
-		if (px && (fmt == GS_RGBA || fmt == GS_BGRA) && cx && cy && cx <= 2048 && cy <= 2048) {
-			auto levels = hat_mips(px, cx, cy, W, H);
-			std::vector<const uint8_t *> ptrs;
-			for (auto &l : levels)
-				ptrs.push_back(l.data());
-			obs_enter_graphics();
-			t = gs_texture_create(W, H, fmt, (uint32_t)ptrs.size(), ptrs.data(), 0);
-			obs_leave_graphics();
-		}
-		bfree(px);
-		if (t) {
-			w = cx;
-			h = cy;
-			return t;
-		}
+	// (the file is read outside the graphics lock: raid visitors' hats load on a thread of their own)
+	gs_color_format fmt = GS_UNKNOWN;
+	uint32_t cx = 0, cy = 0;
+	uint8_t *px = gs_create_texture_file_data(P.hat.image.c_str(), &fmt, &cx, &cy);
+	gs_texture_t *t = nullptr;
+	if (px && !hat_pixel_art(P.hat.size) && (fmt == GS_RGBA || fmt == GS_BGRA) && cx && cy && cx <= 2048 && cy <= 2048) {
+		uint32_t W = 0, H = 0;
+		auto levels = hat_mips(px, cx, cy, W, H);
+		std::vector<const uint8_t *> ptrs;
+		for (auto &l : levels)
+			ptrs.push_back(l.data());
+		obs_enter_graphics();
+		t = gs_texture_create(W, H, fmt, (uint32_t)ptrs.size(), ptrs.data(), 0);
+		obs_leave_graphics();
 	}
-	obs_enter_graphics();
-	gs_texture_t *t = gs_texture_create_from_file(P.hat.image.c_str());
+	if (!t && px) {   // pixel art, or a fine hat that can't have mipmaps: the picture as it is
+		obs_enter_graphics();
+		t = gs_texture_create(cx, cy, fmt, 1, (const uint8_t **)&px, 0);
+		obs_leave_graphics();
+	}
+	bfree(px);
 	if (t) {
-		w = gs_texture_get_width(t);
-		h = gs_texture_get_height(t);
-	}
-	obs_leave_graphics();
-	if (!t)
+		w = cx;
+		h = cy;
+	} else {
 		warn("%s: the hat's picture didn't load: %s", P.name.c_str(), P.hat.image.c_str());
+	}
 	return t;
+}
+
+// every sound file a character can play (its own, and the default ones it falls back on)
+static std::vector<std::string> sound_files(const Pack &P)
+{
+	std::set<std::string> all;
+	for (auto &[role, r] : P.sounds)
+		all.insert(r.files.begin(), r.files.end());
+	return {all.begin(), all.end()};
 }
 
 void Pet::use_pack(const std::string &dir)
@@ -468,7 +475,7 @@ void PetSource::reload_pack(const std::string &id)
 			p->pack_key.clear();
 			p->update(s.get());
 		}
-		o.sheets.clear();   // (raid visitors load it afresh; ones on screen keep theirs)
+		o.drop_sheets();   // (raid visitors load it afresh; ones on screen keep theirs)
 		o.profile_changed();
 		o.status_dirty_ = true;
 	});
@@ -774,6 +781,8 @@ void Pet::update(obs_data_t *s)
 		clips.clear();
 		PackPtr had = pack;
 		use_pack(pack_path(s, slot));
+		Mixer *m = mixer ? mixer : ears;
+		sound_keep = pack && m ? preload_wavs(sound_files(*pack), m->rate()) : nullptr;
 		// a character swapped in while it runs starts afresh (the old one's timers are in its units)
 		if (had && pack != had && started) {
 			mode = Mode::Ground;
@@ -1083,8 +1092,14 @@ PetSource::~PetSource()
 		std::lock_guard<std::mutex> g(g_pets_mu);
 		g_pets.erase(this);
 	}
+	{
+		std::lock_guard<std::mutex> g(loads_.mu);   // (the visitors' loader: it ends after the sheet it's on)
+		loads_.quit = true;
+	}
+	if (loads_.thread.joinable())
+		loads_.thread.join();
 	guests.clear();   // (before the pets: they use the first one's effect; then their sheets)
-	sheets.clear();
+	drop_sheets();
 	{
 		std::lock_guard<std::mutex> g(pets_mu_);
 		pets.clear();
@@ -1704,15 +1719,13 @@ void PetSource::alert(const Alert &a0, bool test)
 	}
 }
 
-// A visitor's character sheet, loaded once and kept for the next raid (nullptr: it won't load).
-SheetPtr PetSource::sheet_for(const std::string &dir)
+// A visitor's character sheet (nullptr: it won't load). On the visitors' loader thread (want_sheet):
+// the textures are made under the graphics lock, the pack and the picture's pixels outside it.
+static SheetPtr load_sheet(const std::string &dir)
 {
-	auto it = sheets.find(dir);
-	if (it != sheets.end())
-		return it->second;
 	std::string err;
 	SheetPtr sh;
-	uint64_t t0 = os_gettime_ns();   // (on the graphics thread: the log says how long a first raid's loading takes)
+	uint64_t t0 = os_gettime_ns();   // (the log says how long a first raid's loading takes)
 	if (PackPtr P = load_pack(dir, err)) {
 		if (gs_texture_t *t = sheet_texture(P->sheet, P->look)) {
 			sh = std::make_shared<Sheet>();
@@ -1723,6 +1736,13 @@ SheetPtr PetSource::sheet_for(const std::string &dir)
 			sh->w = gs_texture_get_width(t);
 			sh->h = gs_texture_get_height(t);
 			obs_leave_graphics();
+			obs_audio_info oai;   // (the Mixer's rate)
+			uint32_t rate = obs_get_audio_info(&oai) && oai.samples_per_sec ? oai.samples_per_sec : 48000;
+			for (auto &f : sound_files(*P)) {
+				std::string e;   // (one that won't load says so when it's played)
+				if (ClipPtr c = load_wav(f, rate, e))
+					sh->sounds.push_back(std::move(c));
+			}
 		} else {
 			err = "the sprite sheet didn't load: " + P->sheet;
 		}
@@ -1731,8 +1751,70 @@ SheetPtr PetSource::sheet_for(const std::string &dir)
 		warn("a raid visitor didn't come (%s): %s", dir.c_str(), err.c_str());
 	else
 		info("raid visitor %s loaded in %.1f ms", sh->pack->name.c_str(), (os_gettime_ns() - t0) / 1e6);
-	sheets[dir] = sh;   // (one that failed isn't tried again at every raid)
 	return sh;
+}
+
+void PetSource::want_sheet(const std::string &dir)
+{
+	if (sheets.count(dir))
+		return;
+	std::lock_guard<std::mutex> g(loads_.mu);
+	if (loads_.quit || !loads_.asked.insert(dir).second)
+		return;
+	loads_.todo.push_back(dir);
+	if (loads_.running)
+		return;   // (it takes this one before it stops)
+	if (loads_.thread.joinable())
+		loads_.thread.join();   // (the last one ran out of sheets: it has let go of mu and is ending)
+	loads_.running = true;
+	loads_.thread = std::thread([this] {
+		os_set_thread_name("obspets: raid visitors");
+		std::unique_lock<std::mutex> lk(loads_.mu);
+		while (!loads_.quit && !loads_.todo.empty()) {
+			std::string dir = loads_.todo.front();
+			loads_.todo.pop_front();
+			int gen = loads_.gen;
+			lk.unlock();
+			SheetPtr sh = load_sheet(dir);
+			lk.lock();
+			if (gen == loads_.gen) {
+				loads_.done.emplace_back(dir, std::move(sh));
+			} else if (sh) {   // dropped while it loaded: it goes (its textures need the graphics lock, not mu)
+				lk.unlock();
+				sh.reset();
+				lk.lock();
+			}
+		}
+		loads_.running = false;
+	});
+}
+
+void PetSource::take_sheets()
+{
+	std::vector<std::pair<std::string, SheetPtr>> got;
+	{
+		std::lock_guard<std::mutex> g(loads_.mu);
+		if (loads_.done.empty())
+			return;
+		got.swap(loads_.done);
+		for (auto &d : got)
+			loads_.asked.erase(d.first);
+	}
+	for (auto &d : got)
+		sheets[d.first] = std::move(d.second);   // (one that failed isn't tried again at every raid)
+}
+
+void PetSource::drop_sheets()
+{
+	std::vector<std::pair<std::string, SheetPtr>> old;
+	{
+		std::lock_guard<std::mutex> g(loads_.mu);
+		loads_.gen++;
+		loads_.todo.clear();
+		loads_.asked.clear();
+		old.swap(loads_.done);
+	}
+	sheets.clear();   // (outside mu, like `old`: a sheet's textures go under the graphics lock)
 }
 
 // One visitor for every `per` raiders, up to `max` on screen (a raid during a party tops it up).
@@ -1774,6 +1856,8 @@ void PetSource::start_party(int n)
 	if (guests_due.empty())
 		guest_t = 0.9;   // (they come in once the pets have noticed)
 	guests_due.insert(guests_due.end(), bag.begin(), bag.begin() + want);
+	for (auto it = bag.begin(); it != bag.begin() + want; ++it)
+		want_sheet(*it);   // (in the order they come in: the first one's sheet is there first)
 	if (guests.empty())
 		guest_dir = raid.side == "left" ? -1 : raid.side == "right" ? 1 : (rnd(0, 1) < 0.5 ? -1 : 1);
 	info("a raid of %d: %d visitor%s coming", n, want, want == 1 ? "" : "s");
@@ -1781,12 +1865,16 @@ void PetSource::start_party(int n)
 
 void PetSource::tick_guests(double dt)
 {
+	take_sheets();
 	if (!guests_due.empty()) {
 		guest_t -= dt;
-		if (guest_t <= 0) {
-			std::string dir = guests_due.front();
+		auto it = guest_t <= 0 ? sheets.find(guests_due.front()) : sheets.end();
+		if (guest_t <= 0 && it == sheets.end()) {
+			want_sheet(guests_due.front());   // (still loading: the visitor comes in once it's there)
+		} else if (guest_t <= 0) {
+			SheetPtr sh = it->second;
 			guests_due.erase(guests_due.begin());
-			if (SheetPtr sh = sheet_for(dir)) {
+			if (sh) {
 				Data s(obs_source_get_settings(source));
 				auto g = std::make_unique<Pet>(this, sh, s.get());
 				g->on_stage = true;

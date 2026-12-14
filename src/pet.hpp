@@ -24,6 +24,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace obspet {
@@ -146,6 +147,7 @@ struct Sheet {
 	PackPtr pack;
 	gs_texture_t *tex = nullptr, *hat = nullptr;
 	uint32_t w = 0, h = 0, hat_w = 0, hat_h = 0;
+	std::vector<ClipPtr> sounds;   // keeps the character's sounds decoded (each visitor plays clips of its own)
 	~Sheet();
 };
 using SheetPtr = std::shared_ptr<Sheet>;
@@ -237,6 +239,7 @@ struct Pet {
 	Mixer *mixer = nullptr;                  // the stream's side: the source's audio
 	Mixer *ears = nullptr;                   // the streamer's side (nullptr: none)
 	std::map<std::string, ClipPtr> clips;    // decoded sounds by path (nullptr: won't play)
+	std::shared_ptr<WavKeep> sound_keep;     // its character's sounds, decoded ahead (preload_wavs)
 	MoodProfile mood;
 	std::vector<std::string> ignore_own;     // its own "never react to" list (the chat's hidden chatters join it)
 	std::string chat_hide;                   // its OBSPETS Chat's hidden chatters, as last merged
@@ -498,8 +501,22 @@ struct PetSource : PetClient {
 	std::vector<std::string> guests_due;        // pack folders of visitors still to come in, in order
 	double guest_t = 0;                         // until the next one comes in
 	int guest_n = 0, guest_dir = 1;             // how many came in this raid, and from which side the next
-	std::map<std::string, SheetPtr> sheets;     // visitors' sheets by pack folder
-	SheetPtr sheet_for(const std::string &dir);
+	std::map<std::string, SheetPtr> sheets;     // visitors' sheets by pack folder (nullptr: it won't load)
+	// A sheet takes a few ms to load (up to ~25), so they load on a thread of their own from the
+	// moment a raid is announced, and a visitor comes in once its sheet is there: the graphics
+	// thread never waits for one. The thread stops when it runs out of sheets to load.
+	struct SheetLoads {
+		std::mutex mu;
+		std::deque<std::string> todo;                         // pack folders still to load, in order
+		std::set<std::string> asked;                          // in todo, being loaded, or in done
+		std::vector<std::pair<std::string, SheetPtr>> done;   // loaded, for tick_guests to take
+		int gen = 0;                                          // up one when the sheets are dropped
+		bool running = false, quit = false;
+		std::thread thread;
+	} loads_;
+	void want_sheet(const std::string &dir);   // loads it on that thread, unless it's there or on its way
+	void take_sheets();                        // the loaded ones into `sheets`
+	void drop_sheets();                        // every sheet, and the ones on their way (a character changed)
 	void start_party(int n);
 	void tick_guests(double dt);
 	// the highest head (screen y) of every pet and visitor standing between x0 and x1 (floor level: none)

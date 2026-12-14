@@ -306,6 +306,46 @@ static void rect(Pet &d, double x, double y, double w, double h, float r, float 
 	gs_matrix_pop();
 }
 
+// Rects of one colour as one draw (OBS's immediate vertex buffer) instead of a draw each: the same
+// pixels as rect(), which puts the same whole-pixel corners through the matrix instead. Nothing
+// else may draw while one is open.
+struct Rects {
+	Pet &d;
+	vec4 c{};
+	int n = 0;   // vertices so far (0: none open)
+	explicit Rects(Pet &dd) : d(dd) {}
+	~Rects() { flush(); }
+	Rects(const Rects &) = delete;
+	Rects &operator=(const Rects &) = delete;
+	void add(double x, double y, double w, double h, float r, float g, float b, float a)
+	{
+		if (n && (c.x != r || c.y != g || c.z != b || c.w != a || n + 6 > 510))   // (the buffer holds 512)
+			flush();
+		if (!n) {
+			vec4_set(&c, r, g, b, a);
+			gs_render_start(false);
+		}
+		float X = (float)std::floor(x + 0.5), Y = (float)std::floor(y + 0.5);
+		float W = (float)std::max(1.0, std::floor(w + 0.5)), H = (float)std::max(1.0, std::floor(h + 0.5));
+		gs_vertex2f(X, Y);
+		gs_vertex2f(X + W, Y);
+		gs_vertex2f(X, Y + H);
+		gs_vertex2f(X + W, Y);
+		gs_vertex2f(X + W, Y + H);
+		gs_vertex2f(X, Y + H);
+		n += 6;
+	}
+	void flush()
+	{
+		if (!n)
+			return;
+		n = 0;
+		gs_effect_set_vec4(d.p_color, &c);
+		while (gs_effect_loop(d.effect, "Solid"))
+			gs_render_stop(GS_TRIS);
+	}
+};
+
 // a glyph centered on x with its bottom on y, `px` screen pixels per glyph pixel, over a soft shadow
 static void draw_glyph(Pet &d, const Glyph &g, double x, double y, double px, const Rgb &c, double a, double *ox0 = nullptr,
 		       double *oy0 = nullptr, double *opx = nullptr)
@@ -313,10 +353,13 @@ static void draw_glyph(Pet &d, const Glyph &g, double x, double y, double px, co
 	px = std::max(1.0, std::floor(px + 0.5));
 	double x0 = std::floor(x - g.w * px / 2 + 0.5), y0 = std::floor(y - g.h * px + 0.5);
 	double sh = std::max(1.0, std::floor(px / 2));
-	for (auto &r : g.runs)
-		rect(d, x0 + r[0] * px + sh, y0 + r[1] * px + sh, r[2] * px, px, 0, 0, 0, (float)(a * 0.4));
-	for (auto &r : g.runs)
-		rect(d, x0 + r[0] * px, y0 + r[1] * px, r[2] * px, px, c.r, c.g, c.b, (float)a);
+	{
+		Rects rs(d);   // (two draws: the shadow, then the glyph)
+		for (auto &r : g.runs)
+			rs.add(x0 + r[0] * px + sh, y0 + r[1] * px + sh, r[2] * px, px, 0, 0, 0, (float)(a * 0.4));
+		for (auto &r : g.runs)
+			rs.add(x0 + r[0] * px, y0 + r[1] * px, r[2] * px, px, c.r, c.g, c.b, (float)a);
+	}
 	if (ox0)
 		*ox0 = x0, *oy0 = y0, *opx = px;
 }

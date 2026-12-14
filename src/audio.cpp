@@ -3,17 +3,20 @@
 
 #include <media-io/audio-resampler.h>
 #include <util/platform.h>
+#include <util/threading.h>
 #include <obs.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <deque>
+#include <map>
 
 namespace obspet {
 
 // ------------------------------------------------------------------ .wav
 
-ClipPtr load_wav(const std::string &path, uint32_t rate, std::string &err)
+static std::shared_ptr<const Samples> decode_wav(const std::string &path, uint32_t rate, std::string &err)
 {
 	FILE *f = os_fopen(path.c_str(), "rb");
 	if (!f) {
@@ -92,7 +95,7 @@ ClipPtr load_wav(const std::string &path, uint32_t rate, std::string &err)
 		l[i] = sample(p);
 		r[i] = chans > 1 ? sample(p + step) : l[i];
 	}
-	auto c = std::make_shared<Clip>();
+	auto c = std::make_shared<Samples>();
 	if (src_rate == rate || frames == 0) {
 		c->l = std::move(l);
 		c->r = std::move(r);
@@ -124,6 +127,87 @@ ClipPtr load_wav(const std::string &path, uint32_t rate, std::string &err)
 		return nullptr;
 	}
 	return c;
+}
+
+// every file's samples while a clip of them is held, by path and rate
+static std::mutex g_wavs_mu;
+static std::map<std::pair<std::string, uint32_t>, std::weak_ptr<const Samples>> g_wavs;
+
+ClipPtr load_wav(const std::string &path, uint32_t rate, std::string &err)
+{
+	auto key = std::make_pair(path, rate);
+	std::shared_ptr<const Samples> s;
+	{
+		std::lock_guard<std::mutex> g(g_wavs_mu);
+		auto it = g_wavs.find(key);
+		if (it != g_wavs.end())
+			s = it->second.lock();
+	}
+	if (!s) {
+		s = decode_wav(path, rate, err);
+		if (!s)
+			return nullptr;
+		std::lock_guard<std::mutex> g(g_wavs_mu);
+		for (auto it = g_wavs.begin(); it != g_wavs.end();)   // (the ones nothing holds any more)
+			it = it->second.expired() ? g_wavs.erase(it) : std::next(it);
+		g_wavs[key] = s;
+	}
+	return std::make_shared<const Clip>(std::move(s));
+}
+
+// the files preload_wavs was given, read on a thread that stops when it runs out of them
+static struct {
+	std::mutex mu;
+	std::deque<std::pair<std::string, std::weak_ptr<WavKeep>>> todo;
+	uint32_t rate = 0;
+	bool running = false, quit = false;
+	std::thread thread;
+} g_load;
+
+std::shared_ptr<WavKeep> preload_wavs(std::vector<std::string> paths, uint32_t rate)
+{
+	auto keep = std::make_shared<WavKeep>();
+	std::lock_guard<std::mutex> g(g_load.mu);
+	if (g_load.quit || paths.empty() || !rate)
+		return keep;
+	for (auto &p : paths)
+		g_load.todo.emplace_back(std::move(p), keep);
+	g_load.rate = rate;   // (OBS's: the same for every pet)
+	if (g_load.running)
+		return keep;   // (it takes these before it stops)
+	if (g_load.thread.joinable())
+		g_load.thread.join();   // (the last one ran out of files: it has let go of mu and is ending)
+	g_load.running = true;
+	g_load.thread = std::thread([] {
+		os_set_thread_name("obspets: sounds");
+		std::unique_lock<std::mutex> lk(g_load.mu);
+		while (!g_load.quit && !g_load.todo.empty()) {
+			auto [path, wk] = std::move(g_load.todo.front());
+			g_load.todo.pop_front();
+			uint32_t rate = g_load.rate;
+			lk.unlock();
+			if (auto keep = wk.lock()) {   // (none for a pet that has gone, or changed character)
+				std::string err;
+				if (ClipPtr c = load_wav(path, rate, err))
+					keep->clips.push_back(std::move(c));
+				// (one that won't load says so when it's played)
+			}
+			lk.lock();
+		}
+		g_load.running = false;
+	});
+	return keep;
+}
+
+void stop_wav_loader()
+{
+	{
+		std::lock_guard<std::mutex> g(g_load.mu);
+		g_load.quit = true;
+		g_load.todo.clear();
+	}
+	if (g_load.thread.joinable())
+		g_load.thread.join();
 }
 
 // ------------------------------------------------------------------ the mixer

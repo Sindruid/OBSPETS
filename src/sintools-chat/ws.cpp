@@ -76,6 +76,8 @@ void WebSocket::Impl::run()
 	std::wstring wurl = st::widen(url);
 	if (wurl.rfind(L"wss://", 0) == 0)
 		wurl.replace(0, 3, L"https");
+	else if (wurl.rfind(L"ws://", 0) == 0) // (plain: a local test server, SINTOOLS_CHAT_IRC)
+		wurl.replace(0, 2, L"http");
 	bool ok = WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc);
 	if (ok) {
 		std::lock_guard<std::mutex> g(m);
@@ -90,7 +92,8 @@ void WebSocket::Impl::run()
 			if (connect) {
 				std::wstring p = std::wstring(path) + extra;
 				request = WinHttpOpenRequest(connect, L"GET", p.c_str(), nullptr, WINHTTP_NO_REFERER,
-							     WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+							     WINHTTP_DEFAULT_ACCEPT_TYPES,
+							     uc.nScheme == INTERNET_SCHEME_HTTP ? 0 : WINHTTP_FLAG_SECURE);
 			}
 			if (request)
 				ok = WinHttpSetOption(request, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0);

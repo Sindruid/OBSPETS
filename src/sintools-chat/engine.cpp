@@ -959,23 +959,38 @@ void each_ui(const std::function<void(Ui &)> &fn)
 
 // ------------------------------------------------------------------ the graphics side
 
+// An animated emote's frames as textures, each made the first time it shows: making all of a
+// 200-frame emote's at once took ~7 ms of one frame, and a line in a busy chat is gone before
+// most of them ever show.
 struct AnimTex {
 	std::shared_ptr<const Anim> anim;
-	std::vector<gs_texture_t *> tex;
+	std::vector<gs_texture_t *> tex;   // by frame (nullptr: not made yet, or it won't be)
+	std::vector<bool> tried;
+	explicit AnimTex(std::shared_ptr<const Anim> a)
+		: anim(std::move(a)), tex(anim->frames.size(), nullptr), tried(anim->frames.size(), false)
+	{
+	}
 	~AnimTex()
 	{
 		for (auto *t : tex)
-			gs_texture_destroy(t);
+			if (t)
+				gs_texture_destroy(t);
 	}
-	gs_texture_t *at(uint64_t now) const
+	gs_texture_t *at(uint64_t now)
 	{
 		if (tex.empty())
 			return nullptr;
-		if (anim->loop_ms <= 0 || tex.size() < 2)
-			return tex[0];
-		int t = (int)(now % (uint64_t)anim->loop_ms);
-		int i = (int)(std::upper_bound(anim->ends_ms.begin(), anim->ends_ms.end(), t) - anim->ends_ms.begin());
-		return tex[std::min<size_t>(i, tex.size() - 1)];
+		size_t i = 0;
+		if (anim->loop_ms > 0 && tex.size() >= 2) {
+			int t = (int)(now % (uint64_t)anim->loop_ms);
+			i = std::min<size_t>(std::upper_bound(anim->ends_ms.begin(), anim->ends_ms.end(), t) - anim->ends_ms.begin(),
+					     tex.size() - 1);
+		}
+		if (!tried[i]) {
+			tried[i] = true;
+			tex[i] = gfx::upload(anim->frames[(int)i]);
+		}
+		return tex[i];
 	}
 };
 
@@ -1057,7 +1072,15 @@ struct ChatSrc {
 	float panel_op = 0;
 	uint64_t panel_t = 0;     // the last frame (its fade)
 	std::array<float, 4> panel_r{}; // x, y, w, h: where the messages were last
-	std::string pub_sig;
+	// what publish last told pets: each line (its id, where it ends up, struck, yanked) and the size
+	struct PubKey {
+		QString id;
+		int y;
+		bool struck, yank;
+		bool operator==(const PubKey &o) const { return y == o.y && struck == o.struck && yank == o.yank && id == o.id; }
+	};
+	std::vector<PubKey> pub_key, pub_key_now; // (two, swapped: no allocating at every frame)
+	int pub_w = -1, pub_h = -1;
 
 	ChatSrc(obs_data_t *s, obs_source_t *src, bool legacy_) : self(src), legacy(legacy_)
 	{
@@ -1123,11 +1146,7 @@ struct ChatSrc {
 	{
 		if (auto t = anims[a.get()].lock())
 			return t;
-		auto t = std::make_shared<AnimTex>();
-		t->anim = a;
-		for (const QImage &f : a->frames)
-			if (gs_texture_t *x = gfx::upload(f))
-				t->tex.push_back(x);
+		auto t = std::make_shared<AnimTex>(a);   // (its frames are made as they show: AnimTex::at)
 		anims[a.get()] = t;
 		return t;
 	}
@@ -1393,15 +1412,14 @@ struct ChatSrc {
 	// where the lines are, for pets (only when it changed)
 	void publish(int W, int H, bool down, bool right, int side, int edge, int pad, long long added)
 	{
-		std::string sig;
-		sig.reserve(lines.size() * 24);
+		pub_key_now.clear();
 		for (GLine &l : lines)
-			sig += l.meta.id.toStdString() + ":" + std::to_string((int)l.y_to) + (l.meta.struck ? "s" : "") +
-			       (l.yank_req ? "y" : "") + ",";
-		sig += std::to_string(W) + "x" + std::to_string(H);
-		if (sig == pub_sig && !added)
+			pub_key_now.push_back({l.meta.id, (int)l.y_to, l.meta.struck, l.yank_req != 0});
+		if (pub_key_now == pub_key && W == pub_w && H == pub_h && !added)
 			return;
-		pub_sig = sig;
+		pub_key.swap(pub_key_now);
+		pub_w = W;
+		pub_h = H;
 		std::vector<Pub> pub;
 		pub.reserve(lines.size());
 		for (GLine &l : lines) {

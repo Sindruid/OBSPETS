@@ -168,6 +168,7 @@ void obs_module_unload(void)
 	chat_unload();
 	chat_server::stop();
 	unwatch_monitor_capture();
+	stop_wav_loader();
 	util_stop();
 	obs_log(LOG_INFO, "unloaded");
 }

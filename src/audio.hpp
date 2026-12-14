@@ -18,15 +18,33 @@
 
 namespace obspet {
 
-// A sound decoded to stereo float at OBS's sample rate.
-struct Clip {
+// A sound decoded to stereo float at OBS's sample rate: decoded once and shared by every clip of
+// that file (load_wav).
+struct Samples {
 	std::vector<float> l, r;
+};
+// One pet's handle on a sound. The Mixer stops a sound by its clip, so each pet has clips of its
+// own, even of the same file.
+struct Clip {
+	explicit Clip(std::shared_ptr<const Samples> s) : samples(std::move(s)), l(samples->l), r(samples->r) {}
+	std::shared_ptr<const Samples> samples;
+	const std::vector<float> &l, &r;
 };
 using ClipPtr = std::shared_ptr<const Clip>;
 
-// A .wav file (PCM 8/16/24/32-bit or 32-bit float, any rate, mono or more channels) -> the clip,
-// or nullptr with `err` saying why.
+// A .wav file (PCM 8/16/24/32-bit or 32-bit float, any rate, mono or more channels) -> a new clip
+// of it, or nullptr with `err` saying why. Any thread. The file is read only when no clip of it is
+// held anywhere (preload_wavs holds them).
 ClipPtr load_wav(const std::string &path, uint32_t rate, std::string &err);
+
+// Reads and decodes these files on a thread of its own, so that the graphics thread doesn't when
+// they first play: opening a file can take ~5 ms (Windows Defender looks at it first). The holder
+// keeps them decoded; once it's dropped, they go too (unless a clip of them is still held).
+struct WavKeep {
+	std::vector<ClipPtr> clips;   // (that thread fills it)
+};
+std::shared_ptr<WavKeep> preload_wavs(std::vector<std::string> paths, uint32_t rate);
+void stop_wav_loader();   // module unload
 
 // Mixes whatever is playing and hands it to OBS in 10 ms blocks, on its own thread, all the time
 // (silence between sounds keeps OBS's timing for the source steady).

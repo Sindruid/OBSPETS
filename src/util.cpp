@@ -283,6 +283,10 @@ void open_url(const std::string &url)
 	for (unsigned char c : url)
 		if (c < 0x20 || c == 0x7f)
 			return;   // (no address has these)
+	if (getenv("OBSPET_NO_BROWSER")) {   // (tests: tools/perf drives the settings page's API instead)
+		info("not opening %s (OBSPET_NO_BROWSER)", url.substr(0, url.find('?')).c_str());
+		return;
+	}
 	ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
