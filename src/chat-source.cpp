@@ -137,7 +137,10 @@ void ChatSource::checked_all(const std::vector<std::string> &msg_ids)
 void ChatSource::youtube_all(const char *event, obs_data_t *payload)
 {
 	const char *json = payload ? obs_data_get_json(payload) : "{}";
-	ov::broadcast(strcmp(event, "obspet_yt_gone") == 0 ? "youtube_gone" : "youtube", json ? json : "{}");
+	ov::broadcast(strcmp(event, "obspet_yt_gone") == 0	 ? "youtube_gone"
+		      : strcmp(event, "obspet_yt_follow") == 0 ? "youtube_follow"
+							       : "youtube",
+		      json ? json : "{}");
 }
 
 // ------------------------------------------------------------------ what OBSPETS tells the engine
@@ -166,6 +169,8 @@ std::string account_json(const HubStatus &st)
 	s("yt_login", st.yt_login);
 	s("yt_name", st.yt_name);
 	s("yt_state", st.youtube_chat.empty() ? std::string() : st.youtube_chat);
+	if (!st.yt_login.empty()) // (new subscribers come as "youtube_follow" broadcasts too: Sintools needn't look)
+		obs_data_set_bool(o.get(), "yt_follows", true);
 	// "Wait for Auto mod" holds a platform's lines back only while Auto mod checks that platform
 	bool running = st.automod_state == "running";
 	Data am = data_new();

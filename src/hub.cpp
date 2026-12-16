@@ -2990,7 +2990,7 @@ void Hub::yt_new_subscribers(bool first)
 	}
 	Data d = data_json(out);
 	obs_data_array_t *items = d ? obs_data_get_array(d.get(), "items") : nullptr;
-	std::vector<std::string> fresh;
+	std::vector<std::pair<std::string, std::string>> fresh; // name, channel id
 	{
 		std::lock_guard<std::mutex> g(m_);
 		bool learning = first || yt_subs_.empty();
@@ -3000,7 +3000,7 @@ void Hub::yt_new_subscribers(bool first)
 			std::string cid = sn ? str(sn.get(), "channelId") : "";
 			if (cid.empty() || !yt_subs_.insert(cid).second || learning)
 				continue;
-			fresh.push_back(str(sn.get(), "title"));
+			fresh.emplace_back(str(sn.get(), "title"), cid);
 		}
 		if (yt_subs_.size() > 5000)
 			yt_subs_.clear();
@@ -3010,9 +3010,15 @@ void Hub::yt_new_subscribers(bool first)
 	for (auto it = fresh.rbegin(); it != fresh.rend(); ++it) {
 		HubEvent e;
 		e.kind = "follow";
-		e.user = *it;
-		info("YouTube: follow (subscriber) from %s", it->c_str());
+		e.user = it->first;
+		info("YouTube: follow (subscriber) from %s", it->first.c_str());
 		broadcast(e);
+		// ... and to Sintools (its Activity dock and Goals), which leaves YouTube to OBSPETS
+		Data f = data_new();
+		obs_data_set_string(f.get(), "user", it->first.c_str());
+		obs_data_set_string(f.get(), "uid", it->second.c_str());
+		obs_data_set_double(f.get(), "ts", wall() * 1000);
+		ChatSource::youtube_all("obspet_yt_follow", f.get());
 	}
 }
 
