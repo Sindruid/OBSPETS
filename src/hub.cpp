@@ -1078,6 +1078,10 @@ void Hub::delete_message(const std::string &msg_id)
 						    "", nullptr);
 		if (st == 204 || st == 200 || st == 404) {   // (404: it was gone already)
 			info("deleted a spam message from %s chat", pname(pf).c_str());
+			// YouTube doesn't always send the delete back to the channel that made it: strike it in
+			// every chat now (a second strike, when it does, changes nothing)
+			if (pf == "youtube")
+				yt_strike(msg_id, "");
 			automod_done(msg_id, 1, "");
 			return;
 		}
@@ -1244,6 +1248,25 @@ void Hub::mark_gone(const std::string &id, const std::string &user)
 	lines_.erase(std::remove_if(lines_.begin(), lines_.end(), [&](const Line &l) { return hit(l.id, l.user); }), lines_.end());
 	for (auto &mid : gone_)
 		yanked_.erase(mid);
+}
+
+void Hub::yt_strike(const std::string &mid, const std::string &user_id)
+{
+	if (mid.empty() && user_id.empty())
+		return;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		yt_recent_.erase(std::remove_if(yt_recent_.begin(), yt_recent_.end(),
+						[&](const std::string &l) {
+							return (!mid.empty() && l.find("\"id\":\"" + mid + "\"") != std::string::npos) ||
+							       (!user_id.empty() && l.find("\"uid\":\"" + user_id + "\"") != std::string::npos);
+						}),
+				 yt_recent_.end());
+	}
+	Data ev = data_new();
+	obs_data_set_string(ev.get(), "id", mid.c_str());
+	obs_data_set_string(ev.get(), "uid", user_id.c_str());
+	ChatSource::youtube_all("obspet_yt_gone", ev.get());
 }
 
 // ------------------------------------------------------------------ the channel-point rewards
@@ -3075,19 +3098,7 @@ void Hub::yt_item(obs_data_t *it, bool old)
 	auto gone = [&](const std::string &mid, const std::string &user, const std::string &user_id) {
 		if (!mid.empty() || !user.empty())
 			mark_gone(mid, user);
-		{
-			std::lock_guard<std::mutex> g(m_);
-			yt_recent_.erase(std::remove_if(yt_recent_.begin(), yt_recent_.end(),
-							[&](const std::string &l) {
-								return (!mid.empty() && l.find("\"id\":\"" + mid + "\"") != std::string::npos) ||
-								       (!user_id.empty() && l.find("\"uid\":\"" + user_id + "\"") != std::string::npos);
-							}),
-					 yt_recent_.end());
-		}
-		Data ev = data_new();
-		obs_data_set_string(ev.get(), "id", mid.c_str());
-		obs_data_set_string(ev.get(), "uid", user_id.c_str());
-		ChatSource::youtube_all("obspet_yt_gone", ev.get());
+		yt_strike(mid, user_id);
 	};
 
 	HubEvent e;

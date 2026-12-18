@@ -313,6 +313,9 @@ private:
 	void kick_event(const std::string &event, const std::string &data);
 	// A message (id), everything a chatter said (user), or all of chat (both empty) was deleted.
 	void mark_gone(const std::string &id, const std::string &user);
+	// A YouTube message (mid) or all of a viewer's (user_id) is gone: off the recent lines, and struck
+	// in every chat in OBS. (m_ not held)
+	void yt_strike(const std::string &mid, const std::string &user_id);
 	Reward look_reward(const std::string &pf, const std::string &title, RewardLook *look = nullptr);
 	void make_reward(const std::string &kind, const std::string &pf, const std::string &title, long long cost);
 
