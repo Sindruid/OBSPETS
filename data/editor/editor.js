@@ -3996,7 +3996,7 @@ function mslider(label, hint, min, max, step, value, fmt, on, show) {
 	return mrow(label, hint, r, v);
 }
 function mtoggle(label, hint, on, set) {
-	return mrow(label, hint, h('span', { class: 'toggle' },
+	return mrow(label, hint, h('label', { class: 'toggle' },
 		h('input', { type: 'checkbox', checked: on, disabled: !S.editable, 'aria-label': label, onchange: (e) => set(e.target.checked) }),
 		h('span', { class: 'toggle-track' })));
 }
