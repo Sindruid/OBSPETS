@@ -2415,8 +2415,27 @@ void Hub::mood_tick()
 				break;
 			}
 	bool remove = del && viewer && !viewer->id.empty() && !viewer->platform.empty() && !viewer->trusted && prof.allow_delete;
+	// The viewer's other lines go too. sindruid.com confirms a delete by judging the viewer's last few
+	// lines together (spammers split one pitch over several: "Hey king, how's your day?" / "Make your
+	// stream fire with <site>" / "To stop receiving messages, type !noads"), so all of those are the
+	// spam, not just the newest. Only lines that were sent with this question (none newer, which no
+	// check has judged), from the last few minutes.
+	std::vector<Line> also;
+	if (remove) {
+		static const size_t CONFIRM_LINES = 5;   // (as many as src/mood.js's CONFIRM_LINES judges)
+		std::lock_guard<std::mutex> g(m_);
+		std::vector<const Line *> mine;
+		for (auto &l : lines_)
+			if (l.at <= asked && lower(l.user) == lower(viewer->user) && l.platform == viewer->platform)
+				mine.push_back(&l);
+		if (mine.size() > CONFIRM_LINES)
+			mine.erase(mine.begin(), mine.end() - CONFIRM_LINES);
+		for (const Line *l : mine)
+			if (!l->id.empty() && l->id != viewer->id && !l->trusted && asked - l->at <= 300 && !gone_.count(l->id))
+				also.push_back(*l);
+	}
 	for (auto &b : batch)
-		if (!remove || b.id != viewer->id)
+		if (!remove || (b.id != viewer->id && std::none_of(also.begin(), also.end(), [&](const Line &a) { return a.id == b.id; })))
 			passed.push_back(b.id);
 	if (remove)
 		kind = "yank";
@@ -2433,6 +2452,8 @@ void Hub::mood_tick()
 		// deleted while the model thought about it (a mod was quicker): never put it back on screen
 		if (viewer && !viewer->id.empty() && gone_.count(viewer->id) && !ours_.count(viewer->id)) {
 			info("mood: %s at a message that was deleted meanwhile: skipped", kind.c_str());
+			for (auto &l : also)   // (a mod is on it: a chat waiting for Auto mod isn't kept waiting for these)
+				passed.push_back(l.id);
 			return;
 		}
 		// Auto mod's delete: ripped out on stream this time, or it just goes (Pet's "how often")
@@ -2446,24 +2467,36 @@ void Hub::mood_tick()
 			last_react_at_ = asked;
 		}
 		if (remove) {
-			yanked_[viewer->id] = viewer->platform;
-			// (flagged again after a delete that didn't work: the same entry)
-			if (std::none_of(automod_log_.begin(), automod_log_.end(), [&](const AutomodEntry &e) { return e.id == viewer->id; })) {
-				AutomodEntry e;
-				e.at = (double)time(nullptr);
-				e.platform = viewer->platform;
-				e.user = viewer->user;
-				e.text = viewer->text;
-				e.id = viewer->id;
-				automod_log_.push_back(e);
-				while (automod_log_.size() > 50)
-					automod_log_.pop_front();
-			}
+			auto caught = [&](const Line &l) {
+				yanked_[l.id] = l.platform;
+				// (flagged again after a delete that didn't work: the same entry)
+				if (std::none_of(automod_log_.begin(), automod_log_.end(), [&](const AutomodEntry &e) { return e.id == l.id; })) {
+					AutomodEntry e;
+					e.at = (double)time(nullptr);
+					e.platform = l.platform;
+					e.user = l.user;
+					e.text = l.text;
+					e.id = l.id;
+					automod_log_.push_back(e);
+					while (automod_log_.size() > 50)
+						automod_log_.pop_front();
+				}
+			};
+			for (auto &l : also)
+				caught(l);
+			caught(*viewer);
 		}
 	}
 	int score = mood_score(kind, obs_data_has_user_value(d.get(), "score") ? obs_data_get_int(d.get(), "score") : -1);
 	info("mood: %s, worth %d%s%s%s", kind.c_str(), score, viewer ? ", at " : "", viewer ? viewer->user.c_str() : "", remove ? " (deleting it)" : "");
 	if (remove) {
+		// the rest of the pitch just goes, in every Sintools Chat and on the platform (the pet rips one)
+		if (!also.empty())
+			info("Auto mod: deleting %zu more line(s) from %s", also.size(), viewer->user.c_str());
+		for (auto &l : also) {
+			ChatSource::strike_all(l.id, prof.hide_deletes, false);
+			delete_message(l.id);
+		}
 		// Auto mod deletes it now, not when the pet gets there: nobody else in chat should read it
 		// any longer than it takes to catch. An Sintools Chat keeps the line, crossed out (or its
 		// text a bar: hide_deletes), for the pet to rip out (told first, so it never drops it on
