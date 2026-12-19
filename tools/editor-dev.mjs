@@ -14,7 +14,8 @@ import { fakeUpdater } from './fake-updater.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import os from 'node:os';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -23,6 +24,7 @@ const SETTINGS = path.join(root, 'data', 'settings');
 const BUILTIN = [path.join(root, 'data', 'packs'), path.resolve(root, '..', '..', 'sources', 'pet', 'packs')];
 const USER = path.resolve(process.argv[2] || path.join(root, '.editor-dev'));
 const PORT = 8798, KEY = 'dev';
+const WINGS_EXE = path.join(root, 'build_x64', 'RelWithDebInfo', 'wings-preview.exe');
 const SOUNDS = path.join(root, 'data', 'sounds');   // the plugin's sound sets: <set>/<role>/*.wav
 const HATS = path.join(root, 'data', 'hats'), MY_HATS = path.join(USER, '.hats');   // the plugin's hats, and yours
 fs.mkdirSync(USER, { recursive: true });
@@ -386,6 +388,20 @@ async function api(what, q, req) {
 }
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+// /settings/api/wings as src/settings.cpp answers it, drawn by the real wings.hpp ({} without the exe)
+function wingsOf(q) {
+	if (!fs.existsSync(WINGS_EXE)) return {};
+	const tmp = path.join(os.tmpdir(), `wings-${process.pid}.rgba`);
+	try {
+		const out = execFileSync(WINGS_EXE, [q.get('style') || 'dragon', q.get('color') || '5f8fbf', q.get('edge') || 'auto', q.get('span') || '24', tmp]).toString().trim().split(/\s+/);
+		const [w, h, fw, fh, rx, ry, n] = out.map(Number);
+		const glides = ['dragon', 'feather'].includes(q.get('style'));
+		return { w, h, fw, fh, rx, ry, n, flaps: n - 3, glide: n - 3, fold1: n - 2, fold2: n - 1, glides, rgba: fs.readFileSync(tmp).toString('base64') };
+	} catch {
+		return {};
+	}
+}
+
 createServer(async (req, res) => {
 	const u = new URL(req.url, 'http://x');
 	try {
@@ -397,6 +413,10 @@ createServer(async (req, res) => {
 			return res.end(Buffer.isBuffer(out) ? out : JSON.stringify(out));
 		}
 		if (u.pathname === '/settings/api/ping') return res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
+		if (u.pathname === '/settings/api/wings') {   // the built-in wings, from tools/wings-preview.exe (if it's built)
+			res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+			return res.end(JSON.stringify(wingsOf(u.searchParams)));
+		}
 		if (u.pathname === '/settings/api/state' || u.pathname === '/settings/api/fonts') {   // (just enough for the page)
 			res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
 			return res.end(JSON.stringify(u.pathname.endsWith('fonts') ? { fonts: [] } : {

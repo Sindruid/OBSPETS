@@ -737,8 +737,9 @@ static void draw_hat(Pet &d, const Cell &cell, double left, double top, double w
 
 // A wing (wings.hpp), joined to its back: row 0 the near one (over the pet), 1 the far one (behind it,
 // a little forward and up). Pixel for pixel with the pet, with the frame's squash and bob. The sprite
-// is drawn at (left, top), w x h.
-static void draw_wing(Pet &d, int row, double left, double top, double w, double h)
+// is drawn at (left, top), w x h. mirror: the other side's wing of a pair (fly.pair), its root and
+// its drawing turned round about the pet's middle.
+static void draw_wing(Pet &d, int row, double left, double top, double w, double h, bool mirror = false)
 {
 	const wings::Strip &m = d.wing_meta;
 	const Flight &f = d.fl;
@@ -750,12 +751,14 @@ static void draw_wing(Pet &d, int row, double left, double top, double w, double
 	// the root, in the cell's pixels from its top-left
 	double cx = P.cw / 2.0 + (P.faces_left ? -d.fly.at_x : d.fly.at_x), cy = P.ch - P.feet - d.fly.at_y;
 	bool flip = (d.face < 0) != P.faces_left;   // (as the pet is drawn)
+	if (mirror)
+		flip = !flip;
 	double X = left + (flip ? P.cw - cx : cx) * kx, Y = top + cy * ky;
 	if (row == 1) {
 		X += d.face * 1 * kx;
 		Y -= 1 * ky;
 	}
-	bool wflip = d.face < 0;   // (the wings are drawn for a pet facing right)
+	bool wflip = (d.face < 0) != mirror;   // (the wings are drawn for a pet facing right)
 	double ax = wflip ? m.fw - m.rx : m.rx;
 	vec4 v;
 	vec4_set(&v, (float)(fi * m.fw), (float)(row * m.fh), (float)m.fw, (float)m.fh);
@@ -988,7 +991,10 @@ void Pet::render()
 	double bb = bobbing ? std::sin(bob / 0.24 * 3.14159265358979) * 1.5 * S : 0;
 	double left = std::floor(x - w / 2 + jx + 0.5), top = std::floor(y - h - bb - stunt.lift - fl.bob + P.feet * px * stunt.scale + 0.5);
 	bool winged = fl.open > 0 && !stunt.solid;
-	if (winged)
+	if (winged && fly.pair) {   // one out to each side, both behind it (a character that faces you)
+		draw_wing(*this, 0, left, top, w, h);
+		draw_wing(*this, 0, left, top, w, h, true);
+	} else if (winged)
 		draw_wing(*this, 1, left, top, w, h);   // the far wing, behind it
 	vec4 v;
 	vec4_set(&v, (float)(cell.col * P.cw), (float)(cell.row * P.ch), (float)P.cw, (float)P.ch);
@@ -1014,7 +1020,7 @@ void Pet::render()
 	while (gs_effect_loop(effect, "Sprite"))
 		gs_draw_sprite(nullptr, 0, 1, 1);
 	gs_matrix_pop();
-	if (winged)
+	if (winged && !fly.pair)
 		draw_wing(*this, 0, left, top, w, h);   // the near wing, over it
 	if (card == 1)
 		draw_hat(*this, cell, left, top, w, h, flip);

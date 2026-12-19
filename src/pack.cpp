@@ -694,7 +694,7 @@ std::shared_ptr<Pack> load_pack(const std::string &dir_in, std::string &err)
 	lua_pop(s, 1);
 
 	// flying: fly = { wings = "dragon", color = "#rrggbb", edge = "#rrggbb", size = 1, often = 0.35,
-	// high = 0.5, secs = 8, jumps = true, flap = 1, at = { x, y } } (or fly = true: all the defaults)
+	// high = 0.5, secs = 8, jumps = true, flap = 1, at = { x, y }, pair = false } (or fly = true: all the defaults)
 	{
 		int ft = l.field(T, "fly");
 		if (ft == LUA_TBOOLEAN) {
@@ -739,6 +739,10 @@ std::shared_ptr<Pack> load_pack(const std::string &dir_in, std::string &err)
 			l.field(t, "jumps");
 			if (lua_type(s, -1) == LUA_TBOOLEAN)
 				f.jumps = lua_toboolean(s, -1);
+			lua_pop(s, 1);
+			l.field(t, "pair");
+			if (lua_type(s, -1) == LUA_TBOOLEAN)
+				f.pair = lua_toboolean(s, -1);
 			lua_pop(s, 1);
 			if (l.field(t, "at") == LUA_TTABLE) {
 				double x = 0, y = 0;
@@ -974,10 +978,10 @@ std::string fly_json(const Pack &P)
 	}
 	snprintf(b, sizeof b,
 		 "{\"on\":%s,\"wings\":\"%s\",\"color\":\"%s\",\"edge\":\"%s\",\"size\":%g,\"often\":%g,\"high\":%g,\"secs\":%g,"
-		 "\"jumps\":%s,\"flap\":%g,\"at\":%s,\"pose\":%s,\"body\":%g,\"own\":%s}",
+		 "\"jumps\":%s,\"flap\":%g,\"at\":%s,\"pair\":%s,\"pose\":%s,\"body\":%g,\"own\":%s}",
 		 f.on ? "true" : "false", f.wings.c_str(), f.color.c_str(), f.edge.c_str(), f.size, f.often, f.high, f.secs,
 		 f.jumps ? "true" : "false", f.flap,
-		 f.has_at ? ("[" + std::to_string(f.at_x) + "," + std::to_string(f.at_y) + "]").c_str() : "null",
+		 f.has_at ? ("[" + std::to_string(f.at_x) + "," + std::to_string(f.at_y) + "]").c_str() : "null", f.pair ? "true" : "false",
 		 P.own_poses.count("fly") ? "true" : "false", std::max(P.half * 1.3, P.top), own.c_str());
 	return b;
 }

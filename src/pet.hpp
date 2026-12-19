@@ -188,6 +188,7 @@ struct FlyRules {
 	double flap = 1;               // how fast it flaps, times the wings' own speed
 	bool jumps = true;             // its jumps are flown
 	double at_x = 0, at_y = 0;     // where the wings join its back: sprite px forward of its middle, up from its feet
+	bool pair = false;             // a wing out to each side (the second one mirrored), both behind it
 };
 // How it gets about on its feet: its character's `move` and speeds, or this pet's own (read_move)
 struct MoveRules {

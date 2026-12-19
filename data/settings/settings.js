@@ -1785,7 +1785,7 @@ const WING_NAMES = { dragon: 'dragon wings', bat: 'bat wings', feather: 'feather
 // as src/wings.hpp has them: each style's own color, and how many flaps a second
 const WING_COLORS = { dragon: '#5f8fbf', bat: '#4a3b45', feather: '#f3efe6', fairy: '#a8e6ff', own: '#ffffff', none: '#ffffff' };
 const WING_HZ = { dragon: 1.5, bat: 3.4, feather: 2.3, fairy: 9, own: 2, none: 1.2 };
-const FLY_DEFAULTS = { on: false, wings: 'dragon', color: '', edge: '', size: 1, often: 0.35, high: 0.5, secs: 8, jumps: true, flap: 1, at: null, pose: false, body: 15, own: null };
+const FLY_DEFAULTS = { on: false, wings: 'dragon', color: '', edge: '', size: 1, often: 0.35, high: 0.5, secs: 8, jumps: true, flap: 1, at: null, pair: false, pose: false, body: 15, own: null };
 const MOVE_DEFAULTS = { jump: 1, hops: 1, climbs: 1, runs: 1 };
 const FLY_TEXT_KEYS = ['fly', 'fly_jumps'];
 const FLY_NUM_KEYS = ['fly_often', 'fly_high', 'fly_secs'];
@@ -1882,7 +1882,8 @@ function drawFlyingPet(c, srcName, slot, t) {
 	const cells = pose?.cells?.length ? pose.cells : [info.anims.idle.cells[0]];
 	const [col, row] = cells[Math.floor(t * (pose?.fps || 10)) % cells.length];
 	const floorY = c.height - 8;
-	const dx = Math.round(c.width / 2 - (cw * scale) / 2 + reach * scale * 0.25);
+	const pair = !!f.pf.pair;   // a wing out to each side, both behind it (centered: they reach both ways)
+	const dx = Math.round(c.width / 2 - (cw * scale) / 2 + (pair ? 0 : reach * scale * 0.25));
 	const dy = Math.round(floorY - ch * scale + feet * scale - reach * scale * 0.35 - bob);
 	ctx.fillStyle = 'rgba(0,0,0,0.3)';
 	ctx.beginPath();
@@ -1892,14 +1893,27 @@ function drawFlyingPet(c, srcName, slot, t) {
 	const left = info.faces === 'left';   // (it flies facing right here: one drawn facing left is turned round)
 	const X = dx + (cw / 2 + at[0]) * scale, Y = dy + (ch - feet - at[1]) * scale;
 	const fi = strip?.ready ? Math.floor(ph * strip.flaps) % strip.flaps : 0;
-	const wing = (r, ox, oy) => {
+	const wing = (r, ox, oy, mirror = false) => {
 		if (!strip?.ready) return;
+		const T = Math.round(Y + oy * scale - strip.ry * scale);
+		if (mirror) {   // the other side's: its root and drawing turned round about the pet's middle
+			const X2 = dx + (cw / 2 - at[0]) * scale, L = Math.round(X2 - (strip.fw - strip.rx) * scale);
+			ctx.save();
+			ctx.translate(L + strip.fw * scale, T);
+			ctx.scale(-1, 1);
+			ctx.drawImage(strip.canvas, fi * strip.fw, r * strip.fh, strip.fw, strip.fh, 0, 0, strip.fw * scale, strip.fh * scale);
+			ctx.restore();
+			return;
+		}
 		ctx.drawImage(strip.canvas, fi * strip.fw, r * strip.fh, strip.fw, strip.fh,
-			Math.round(X + ox * scale - strip.rx * scale), Math.round(Y + oy * scale - strip.ry * scale), strip.fw * scale, strip.fh * scale);
+			Math.round(X + ox * scale - strip.rx * scale), T, strip.fw * scale, strip.fh * scale);
 	};
 	ctx.save();
 	ctx.imageSmoothingEnabled = false;
-	wing(1, 1, -1);
+	if (pair) {
+		wing(0, 0, 0);
+		wing(0, 0, 0, true);
+	} else wing(1, 1, -1);
 	if (left) {
 		ctx.save();
 		ctx.translate(dx * 2 + cw * scale, 0);
@@ -1909,7 +1923,7 @@ function drawFlyingPet(c, srcName, slot, t) {
 	} else {
 		ctx.drawImage(entry.canvas, col * cw, row * ch, cw, ch, dx, dy, cw * scale, ch * scale);
 	}
-	wing(0, 0, 0);
+	if (!pair) wing(0, 0, 0);
 	ctx.restore();
 }
 

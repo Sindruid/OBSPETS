@@ -101,6 +101,7 @@ struct Fly {
 	double flap = 1;                // how fast it flaps, times the wings' own speed
 	bool has_at = false;            // `at` given: where the wings join its back
 	double at_x = 0, at_y = 0;      // ... in sprite px, forward of its middle and up from its feet
+	bool pair = false;              // one wing out to each side, both behind its body (a character that faces you)
 	// wings = "own": its own drawing. image: the frames side by side (full path), one wing each,
 	// drawn for a pet facing right; frames: how many; glide: the one held while gliding (-1: none);
 	// joint: the pixel of a frame that sits on its back; behind: a darker copy behind it too

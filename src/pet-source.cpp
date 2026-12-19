@@ -792,6 +792,7 @@ static void read_fly(Pet &d, obs_data_t *s)
 	// where the wings join its back: pack.lua's fly.at, else over its shoulders
 	r.at_x = pf.has_at ? pf.at_x : d.pack ? d.pack->head * 0.12 : 0;
 	r.at_y = pf.has_at ? pf.at_y : d.pack ? d.pack->top * 0.74 : 11;
+	r.pair = pf.pair;
 	d.fly = r;
 }
 

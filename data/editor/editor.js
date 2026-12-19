@@ -3685,6 +3685,7 @@ function flyFrom(f) {
 		size: clamp(luaNum(f.size, 1), 0.4, 2.5), often: clamp(luaNum(f.often, 0.35), 0, 1), high: clamp(luaNum(f.high, 0.5), 0, 1),
 		secs: clamp(luaNum(f.secs, 8), 2, 120), jumps: f.jumps !== false, flap: clamp(luaNum(f.flap, 1), 0.25, 4),
 		at: Array.isArray(f.at) && f.at.length === 2 ? [luaNum(f.at[0]), luaNum(f.at[1])] : null,
+		pair: f.pair === true,
 		own: o ? {
 			frames: n,
 			glide: Number.isInteger(+o.glide) && +o.glide >= 0 && +o.glide < n ? +o.glide : -1,
@@ -3702,6 +3703,7 @@ function flyLua(f0) {
 	if (f.edge) s += `, edge = ${luaStr(f.edge)}`;
 	s += `, size = ${round2(f.size)}, often = ${round2(f.often)}, high = ${round2(f.high)}, secs = ${round1(f.secs)}, jumps = ${f.jumps}, flap = ${round2(f.flap)}`;
 	if (f.at) s += `, at = { ${round1(f.at[0])}, ${round1(f.at[1])} }`;
+	if (f.pair) s += ', pair = true';   // one wing out to each side
 	if (own) {
 		const [jx, jy] = wingJoint();
 		// its own wings: one wing's frames side by side, the frame held gliding (from 1), the pixel on its back
@@ -3809,12 +3811,13 @@ function wingStrip(k = S.pack.fly?.wings) {
 }
 
 // one wing on the stage: the cell's top-left at (ox, oy), z screen px a pixel, facing dir (1: right).
+// mirror: the other side's wing of a pair (fly.pair), turned round about the pet's middle.
 // -> where its root is on the stage
-function drawWing(x, st, fi, row, ox, oy, z, dir) {
+function drawWing(x, st, fi, row, ox, oy, z, dir, mirror = false) {
 	const { cw, ch } = cellSize(), feet = bodyNow().feet, left = S.pack.faces === 'left';
 	const [ax0, ay0] = wingAt();
 	const cx = cw / 2 + (left ? -ax0 : ax0), cy = ch - feet - ay0;
-	const flip = (dir < 0) !== left;
+	const flip = ((dir < 0) !== left) !== mirror;
 	let X = ox + (flip ? cw - cx : cx) * z, Y = oy + cy * z;
 	const root = { X, Y };
 	if (!st?.ready) return root;
@@ -3822,7 +3825,7 @@ function drawWing(x, st, fi, row, ox, oy, z, dir) {
 		X += dir * z;
 		Y -= z;
 	}
-	const wflip = dir < 0, ax = wflip ? st.fw - st.rx : st.rx;
+	const wflip = (dir < 0) !== mirror, ax = wflip ? st.fw - st.rx : st.rx;
 	const L = Math.round(X - ax * z), T = Math.round(Y - st.ry * z);
 	x.save();
 	x.imageSmoothingEnabled = false;
@@ -3843,6 +3846,21 @@ function drawPetDir(x, k, i, ox, oy, z, dir) {
 	x.scale(-1, 1);
 	drawPet(x, k, i, ox, oy, z, cw, ch);
 	x.restore();
+}
+// the wings and the pet between them: the far wing behind it and the near one over it, or a pair
+// (fly.pair) both behind it. -> the root of the wing that's dragged
+function drawWinged(x, st, fi, ox, oy, z, dir, pet) {
+	let root;
+	if (st && S.pack.fly?.pair) {
+		root = drawWing(x, st, fi, 0, ox, oy, z, dir);
+		drawWing(x, st, fi, 0, ox, oy, z, dir, true);
+		pet();
+	} else if (st) {
+		drawWing(x, st, fi, 1, ox, oy, z, dir);
+		pet();
+		root = drawWing(x, st, fi, 0, ox, oy, z, dir);
+	} else pet();
+	return root;
 }
 const wingFrame = (st, t, open = 1, gliding = false, up = 1) => !st ? 0 : open < 0.5 ? st.fold1 : open < 0.9 ? st.fold2 : gliding ? st.glide
 	: Math.floor(((t * wingStyle(S.pack.fly.wings).hz * (S.pack.fly.flap || 1) * up) % 1) * st.flaps) % st.flaps;
@@ -3889,9 +3907,7 @@ function drawMoveStage(x, t, W, H, ground) {
 		const oy = stand - y * z, ox = W / 2 - (cw * z) / 2;
 		const st = winged ? wingStrip() : null, open = air < 0 ? 0 : Math.min(1, air * 6);
 		const fi = wingFrame(st, t, open, false, 1.2);
-		if (st && open >= 0.12) drawWing(x, st, fi, 1, ox, oy, z, dir);
-		if (f) drawPetDir(x, f[0], f[1], ox, oy, z, dir);
-		if (st && open >= 0.12) drawWing(x, st, fi, 0, ox, oy, z, dir);
+		drawWinged(x, open >= 0.12 ? st : null, fi, ox, oy, z, dir, () => f && drawPetDir(x, f[0], f[1], ox, oy, z, dir));
 		label = `A hop · ${Math.round(mv.jump * 100)}% as high as most pets${winged ? ', flown' : ''}`;
 	} else {
 		// flying: hovering over the floor, flapping (now and then a glide, if its wings can)
@@ -3908,9 +3924,8 @@ function drawMoveStage(x, t, W, H, ground) {
 		const oy = Math.round(stand - (lift + bob) * z), ox = W / 2 - (cw * z) / 2;
 		shadow(W / 2, Math.max(0.45, 1 - lift / 90));
 		const pose = frameNow('fly', t);
-		drawWing(x, st, fi, 1, ox, oy, z, dir);
-		if (pose) drawPetDir(x, pose[0], pose[1], ox, oy, z, dir);
-		const root = drawWing(x, st, fi, 0, ox, oy, z, dir);
+		const root = drawWinged(x, st, fi, ox, oy, z, dir, () => pose && drawPetDir(x, pose[0], pose[1], ox, oy, z, dir))
+			|| drawWing(x, null, fi, 0, ox, oy, z, dir);
 		if (S.editable && f.wings !== 'none') {   // where they join its back: drag to move
 			const X = Math.round(root.X) + 0.5, Y = Math.round(root.Y) + 0.5;
 			x.save();
@@ -4125,7 +4140,9 @@ function renderFly() {
 			show();
 			touch();
 		};
-		rows.append(mrow('Where they attach', 'Drag the wings on the preview, or nudge them here. Forward is the way it faces.',
+		rows.append(mtoggle('Both sides', 'One wing out to the left and one to the right, both behind its body: for a character drawn facing you.', f.pair,
+			(v) => { f.pair = v; setMoveShow('fly'); touch(true); }));
+		rows.append(mrow('Where they attach', f.pair ? 'Drag the wings on the preview, or nudge them here. The other wing mirrors it.' : 'Drag the wings on the preview, or nudge them here. Forward is the way it faces.',
 			h('div', { class: 'nudge' },
 				h('button', { type: 'button', text: '←', title: 'Back', disabled: ro, onclick: nudge(-1, 0) }),
 				h('button', { type: 'button', text: '→', title: 'Forward', disabled: ro, onclick: nudge(1, 0) }),
@@ -4273,7 +4290,7 @@ function ownWingRows(f, touch) {
 			h('div', { class: 'muted small', style: 'margin-top:6px' }, 'Joint: ', jval)),
 		h('div', { class: 'row-ctrl' }, jc)));
 	out.push(mrow('Held while gliding', 'The frame it holds its wings out in, gliding down.', glideSel));
-	out.push(mtoggle('A second wing behind it', 'The same drawing, a bit darker, behind its body: its other wing.', o.behind, (v) => { o.behind = v; touch(); }));
+	if (!f.pair) out.push(mtoggle('A second wing behind it', 'The same drawing, a bit darker, behind its body: its other wing.', o.behind, (v) => { o.behind = v; touch(); }));
 	return out;
 }
 
