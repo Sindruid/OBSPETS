@@ -622,15 +622,15 @@ void PetSource::defaults(obs_data_t *s)
 		}
 		obs_data_set_default_int(s, slot_key("weight", i).c_str(), 5);
 		obs_data_set_default_bool(s, slot_key("hat", i).c_str(), true);
-		// flying (read_fly): "" / -1 is its character's own, so a new character brings its own way of flying
+		// movement (read_move, read_fly; OBSPETS Settings, Movement): "" / -1 is its character's own, so a
+		// new character brings its own way of moving. How its wings look is the character's alone.
 		obs_data_set_default_string(s, slot_key("fly", i).c_str(), "");        // "", "on", "off"
-		obs_data_set_default_string(s, slot_key("fly_wings", i).c_str(), "");  // dragon, bat, feather, fairy, none
-		obs_data_set_default_string(s, slot_key("fly_color", i).c_str(), "");  // #rrggbb
-		obs_data_set_default_string(s, slot_key("fly_edge", i).c_str(), "");   // #rrggbb, or "auto" (a darker color)
 		obs_data_set_default_string(s, slot_key("fly_jumps", i).c_str(), "");  // "", "on", "off"
-		for (const char *k : {"fly_size", "fly_often", "fly_high", "fly_flap"})   // percent
+		for (const char *k : {"fly_often", "fly_high"})   // percent
 			obs_data_set_default_int(s, slot_key(k, i).c_str(), -1);
 		obs_data_set_default_int(s, slot_key("fly_secs", i).c_str(), -1);
+		for (const char *k : {"move_walk", "move_run", "move_jump", "move_hops", "move_climbs", "move_runs"})   // percent
+			obs_data_set_default_int(s, slot_key(k, i).c_str(), -1);
 		for (auto &r : REACTS)
 			obs_data_set_default_bool(s, do_key(r.id, i).c_str(), true);
 	}
@@ -746,10 +746,13 @@ static bool hex_u32(std::string h, uint32_t &out)
 	return true;
 }
 
-// How this pet flies (FlyRules): its character's `fly` (pack.lua), with anything its settings change.
-// "fly" turns it on or off for any character ("": as its character does); every other key left at
-// "" or -1 is its character's own (or the built-in default, for a character with no `fly`). A raid
-// visitor flies as its character does.
+static std::string hat_sig(const std::string &path);
+
+// How this pet flies (FlyRules): its character's `fly` (pack.lua), with how much and how it flies
+// changed by its settings. "fly" turns it on or off for any character ("": as its character does);
+// every other key left at "" or -1 is its character's own (or the built-in default, for a character
+// with no `fly`). Its wings are its character's: those are set in Characters. A raid visitor flies as
+// its character does.
 static void read_fly(Pet &d, obs_data_t *s)
 {
 	static const Fly none;
@@ -762,26 +765,28 @@ static void read_fly(Pet &d, obs_data_t *s)
 	FlyRules r;
 	std::string mode = text("fly");
 	r.on = mode == "on" || (mode != "off" && pf.on);
-	std::string w = text("fly_wings");
-	r.look.style = wings::style_of(w.empty() ? pf.wings : w);
-	std::string col = text("fly_color"), edge = text("fly_edge");
-	if (col.empty())
-		col = pf.color;
-	if (edge.empty())
-		edge = pf.edge;
+	r.look.style = wings::style_of(pf.wings);
+	if (r.look.style == wings::Style::Own) {
+		if (pf.image.empty())
+			r.look.style = wings::Style::Dragon;
+		else   // (the file's contents too: the editor saves over it)
+			r.look.own = pf.image + "|" + std::to_string(pf.frames) + "|" + std::to_string(pf.glide) + "|" + std::to_string(pf.joint_x) +
+				     "|" + std::to_string(pf.joint_y) + "|" + (pf.behind ? "1" : "0") + "|" + hat_sig(pf.image);
+	}
+	std::string col = pf.color, edge = pf.edge;
 	if (!hex_u32(col, r.look.color))
 		r.look.color = wings::default_color(r.look.style);
 	r.look.edge_auto = !hex_u32(edge, r.look.edge);
 	if (r.look.edge_auto)
 		r.look.edge = 0;
 	// the span: about its height, or a bit more than its length, times "size"
-	double size = pct("fly_size", pf.size, 0.4, 2.5, 0.01);
+	double size = pf.size;
 	double body = d.pack ? std::max(d.pack->half * 1.3, d.pack->top) : 15;
 	r.look.span = std::round(std::clamp(body * size, 6.0, 140.0));
 	r.often = pct("fly_often", pf.often, 0, 1, 0.01);
 	r.high = pct("fly_high", pf.high, 0, 1, 0.01);
 	r.secs = pct("fly_secs", pf.secs, 2, 120, 1);
-	r.flap = pct("fly_flap", pf.flap, 0.25, 4, 0.01);
+	r.flap = pf.flap;
 	std::string j = text("fly_jumps");
 	r.jumps = j.empty() ? pf.jumps : j == "on";
 	// where the wings join its back: pack.lua's fly.at, else over its shoulders
@@ -790,11 +795,39 @@ static void read_fly(Pet &d, obs_data_t *s)
 	d.fly = r;
 }
 
+// How this pet gets about on its feet (MoveRules): its character's `move`, or its own settings
+// (move_*, percent; -1: its character's). A raid visitor moves as its character does.
+static void read_move(Pet &d, obs_data_t *s)
+{
+	static const Move none;
+	const Move &pm = d.pack ? d.pack->move : none;
+	auto pct = [&](const char *base, double dflt, double lo, double hi) {
+		long long v = d.guest ? -1 : obs_data_get_int(s, d.k(base).c_str());
+		return v < 0 ? dflt : std::clamp(v * 0.01, lo, hi);
+	};
+	MoveRules m;
+	m.walk = pct("move_walk", 1, 0.25, 3);
+	m.run = pct("move_run", 1, 0.25, 3);
+	m.jump = pct("move_jump", pm.jump, 0.3, 2.5);
+	m.hops = pct("move_hops", pm.hops, 0, 3);
+	m.climbs = pct("move_climbs", pm.climbs, 0, 3);
+	m.runs = pct("move_runs", pm.runs, 0, 3);
+	d.mv = m;
+}
+
+wings::Strip own_wing_strip(const Pack &P)
+{
+	const Fly &f = P.fly;
+	m3d::Image img;
+	rgba_file(f.image, img);
+	return wings::from_frames(img, f.frames, f.glide, f.joint_x, f.joint_y, f.behind);
+}
+
 void make_wings(Pet &d)
 {
 	if (!d.fly.on || (d.wing_made && d.wing_drawn == d.fly.look))
 		return;
-	wings::Strip st = wings::make(d.fly.look);
+	wings::Strip st = d.fly.look.style == wings::Style::Own && d.pack ? own_wing_strip(*d.pack) : wings::make(d.fly.look);
 	gs_texture_t *t = nullptr;
 	obs_enter_graphics();
 	if (!st.empty()) {
@@ -837,6 +870,7 @@ void Pet::update_guest(obs_data_t *s)
 	}
 	wont.clear();
 	read_fly(*this, s);
+	read_move(*this, s);
 	make_wings(*this);
 }
 
@@ -902,6 +936,7 @@ void Pet::update(obs_data_t *s)
 	}
 	S = px * unit;   // motion unit: one pixel of a 32 px tall pet, on screen
 	read_fly(*this, s);
+	read_move(*this, s);
 	make_wings(*this);
 	floor_px = (double)obs_data_get_int(s, "floor");
 	perch_name = trim(str(s, "perch"));
@@ -2018,6 +2053,10 @@ void PetSource::test(const std::string &what, const std::string &pack_id)
 		} else if (what.rfind("mood:", 0) == 0) {
 			if (Pet *p = o.pick(what == "mood:automod" ? "yank" : what.substr(5)))
 				to.push_back(p);
+		} else if (what == "fly") {   // every pet on screen that flies takes off
+			for (Pet *p : o.stage())
+				if (p->fly.on)
+					to.push_back(p);
 		} else if (what == "toy") {   // one ball, to the pet that has one already or whose turn it is
 			o.give_toy("inkwell", "#a6c1db");
 			return;
@@ -2037,7 +2076,10 @@ void PetSource::test(const std::string &what, const std::string &pack_id)
 		}
 		for (Pet *pp : to) {
 			Pet &p = *pp;
-			if (what.rfind("mood:", 0) == 0) {
+			if (what == "fly") {
+				if (p.fly.on && can_fly(p) && !p.in_stunt())
+					take_off(p);
+			} else if (what.rfind("mood:", 0) == 0) {
 				bool automod = what == "mood:automod";
 				o.act_out(p, automod ? "yank" : what.substr(5), automod ? "v1ewb0t_4u" : "inkwell",
 					  automod ? "best viewers and followers on streamboost dot shop" : "this pet is overrated", automod);

@@ -126,6 +126,7 @@ const TESTS = [
 		['mood:show_off', 'Shows off'], ['mood:play', 'Plays'], ['mood:zoomies', 'Zoomies'], ['mood:vibe', 'Bobs to music'],
 		['mood:beg', 'Begs'], ['mood:sleepy', 'Naps'], ['mood:judge', 'Unimpressed'], ['mood:angry', 'Angry'],
 		['mood:scared', 'Scared'], ['mood:swat_chat', 'Swats the chat']]],
+	['Moves', [['fly', 'Takes off (if it flies)']]],
 ];
 
 // ------------------------------------------------------------------ little helpers
@@ -213,6 +214,10 @@ const S = {
 	hatImg: null,              // the open character's hat picture (as drawn, before `mirror`)
 	hatDirty: false,           // hat.png needs writing (or removing)
 	hatSel: 'idle', hatFrame: -1,   // the Hat view: the animation shown, and the frame held (-1: playing)
+	wingImg: null,             // its own wings (wings.png): one wing's frames side by side
+	wingVer: 0, wingDirty: false,   // (wings.png changed / needs writing, or removing)
+	wingHold: null,            // the Movement view: its own wing frame held on the preview (null: flapping)
+	moveShow: 'walk', wingDrag: false, showAt: null,
 };
 
 function blankPack(name) {
@@ -557,6 +562,7 @@ function buildLua(where, cw, ch) {
 	const cols = COLORS.filter((c) => p.colors[c.k]).map((c) => `${c.k} = ${luaStr(p.colors[c.k])}`);
 	if (cols.length) L.push(`\tcolors = { ${cols.join(', ')} },`);
 	L.push(...hatLua(where));
+	L.push(...moveLua(p.move));
 	L.push(...flyLua(p.fly));
 	L.push('}');
 	return L.join('\n') + '\n';
@@ -612,6 +618,11 @@ async function save() {
 				S.hatDirty = false;
 				if (hatOn()) await put(id, 'hat.png', await blobOf(hatWorn()));
 				else await post('del', { id, path: 'hat.png' });
+			}
+			if (S.wingDirty) {   // (kept while another style is picked: back to its own, it's still there)
+				S.wingDirty = false;
+				if (S.wingImg) await put(id, 'wings.png', await blobOf(S.wingImg));
+				else await post('del', { id, path: 'wings.png' });
 			}
 			await put(id, 'pack.lua', buildLua(b.where, b.cw, b.ch));
 			await put(id, 'pack.json', JSON.stringify(S.pack, null, '\t'));
@@ -700,6 +711,10 @@ async function openPack(id) {
 	S.hatDirty = false;
 	S.hatSel = 'idle';
 	S.hatFrame = -1;
+	S.wingImg = null;
+	S.wingVer++;
+	S.wingDirty = false;
+	S.wingHold = null;
 	if (info.editor && info.user) {
 		S.editable = true;
 		S.pack = Object.assign(blankPack(info.name || id), info.editor);
@@ -717,6 +732,14 @@ async function openPack(id) {
 				S.hatImg = S.pack.hat.mirror ? mirrored(c) : c;   // (saved as worn)
 			} catch {
 				S.pack.hat.on = false;
+			}
+		}
+		if (S.pack.fly?.own) {
+			try {
+				S.wingImg = await imageFrom(await (await api('file', { id, path: 'wings.png' })).blob());
+			} catch {
+				S.pack.fly.own = null;
+				if (S.pack.fly.wings === 'own') S.pack.fly.wings = 'dragon';
 			}
 		}
 		await loadSource(id);
@@ -743,7 +766,16 @@ async function convert(info) {
 	for (const k of ['hue', 'saturation', 'contrast', 'lightness', 'tint_amount']) if (info[k] != null && Number.isFinite(+info[k])) p[k] = +info[k];
 	if (HEX6.test(info.tint || '')) p.tint = info.tint;
 	p.recolor = { ...(info.recolor || {}) };
-	if (info.fly?.on) p.fly = flyFrom(info.fly);
+	if (info.fly?.on || info.fly?.own) p.fly = flyFrom(info.fly);
+	if (info.move) p.move = { ...MOVE_DEFAULTS, ...info.move };
+	if (info.fly?.own) {
+		try {
+			S.wingImg = await imageFrom(await (await api('wings-of', { id: info.id })).blob());
+		} catch {
+			p.fly.own = null;
+			if (p.fly.wings === 'own') p.fly.wings = 'dragon';
+		}
+	}
 	let sheet;
 	try {
 		sheet = await imageFrom(await (await api('sheet', { id: info.id })).blob());
@@ -890,6 +922,8 @@ async function writeAll(id, sources) {
 	for (const k of keys) await put(id, `anims/${k}.png`, await blobOf(S.strips[k]));
 	if (hatOn()) await put(id, 'hat.png', await blobOf(hatWorn()));
 	S.hatDirty = false;
+	if (S.wingImg) await put(id, 'wings.png', await blobOf(S.wingImg));
+	S.wingDirty = false;
 	for (const [role, v] of Object.entries(S.pack.sounds)) {
 		if (!Array.isArray(v)) continue;
 		const names = [];
@@ -1116,6 +1150,7 @@ async function exportPack() {
 		const b = buildSheet();
 		for (const k of slotsDrawn()) await add(`anims/${k}.png`, await blobOf(S.strips[k]));
 		if (hatOn()) await add('hat.png', await blobOf(hatWorn()));
+		if (S.wingImg) await add('wings.png', await blobOf(S.wingImg));
 		const sounds = await currentSounds();
 		const pack = JSON.parse(JSON.stringify(S.pack));
 		delete pack.source;   // the artist's whole sheet stays on this PC: only the frames in use travel
@@ -1176,6 +1211,16 @@ async function importZip(file) {
 				const c = await imageFrom(new Blob([e.data]));
 				S.hatImg = pack.hat.mirror ? mirrored(c) : c;
 			} else pack.hat.on = false;
+		}
+		S.wingImg = null;
+		S.wingVer++;
+		if (pack.fly?.own) {
+			const e = get('wings.png');
+			if (e) S.wingImg = await imageFrom(new Blob([e.data]));
+			else {
+				pack.fly.own = null;
+				if (pack.fly.wings === 'own') pack.fly.wings = 'dragon';
+			}
 		}
 		const sounds = {};
 		for (const [role, v] of Object.entries(pack.sounds)) {
@@ -2680,6 +2725,7 @@ function drawStage(t) {
 	x.fillRect(0, ground, W, H - ground);
 	$('#stageEmpty').hidden = !S.pack || has('idle');
 	if (!S.pack || !has('idle')) return guideLabels(W, H, []);
+	if (S.tab === 'move') return drawMoveStage(x, t, W, H, ground);
 	const { cw, ch } = cellSize();
 	const m = bodyNow(), b = m.body, z = S.zoom;
 	const cx = W / 2;
@@ -2795,6 +2841,7 @@ function loop(now) {
 		if (S.pack) {
 			drawStage(t);
 			if (S.tab === 'anims' || S.tab === 'hat') for (const c of document.querySelectorAll(`#tab-${S.tab} canvas[data-thumb]`)) drawThumb(c, c.dataset.thumb, t);
+			if (S.tab === 'move') for (const c of document.querySelectorAll('#tab-move canvas[data-wing]')) drawWingTile(c, c.dataset.wing, t);
 		}
 		if (modalTick) modalTick();
 		fillRanges();
@@ -2842,6 +2889,7 @@ function renderAll() {
 	renderDetails();
 	renderColors();
 	renderHat();
+	renderMove();
 }
 
 function slotState(k) {
@@ -3238,22 +3286,6 @@ function renderDetails() {
 		fld('Swat reaches', () => b.paw[0], (v) => (p.body.paw = [v, (p.body.paw || b.paw)[1]])),
 		fld('Swat height', () => b.paw[1], (v) => (p.body.paw = [(p.body.paw || b.paw)[0], v])),
 		fld('Shadow (half)', () => b.shadow, setB('shadow')));
-	const sp = speedNow(m.ch);
-	const spf = (label, key) => {
-		const [r, v] = slider(1, Math.max(200, sp.def[key] * 3), 1, sp[key], (val) => {
-			p.speed = { ...(p.speed || {}), [key]: val };
-			changed(false);
-		}, (val) => `${val} px/s`);
-		r.disabled = ro;
-		return field(label, r, v);
-	};
-	$('#speedFields').replaceChildren(spf('Walking', 'walk'), spf('Running', 'run'));
-	$('#speedReset').disabled = ro;
-	$('#speedReset').onclick = () => {
-		p.speed = null;
-		changed(false);
-		renderDetails();
-	};
 	$('#cellInfo').textContent = has('idle')
 		? `Every frame sits in a ${m.cw} × ${m.ch} px box. Motion is tuned for a 32 px tall pet and scales with this height.`
 		: '';
@@ -3619,28 +3651,780 @@ function drawHat(ctx, k, i, x, y, z) {
 	ctx.restore();
 }
 
-// pack.lua's hat: every cell's head, one animation to a line
-// How it flies (pack.lua's `fly`, see data/packs/README.md): kept as pack.lua had it. The editor has
-// no controls for it; each pet's settings change it (OBSPETS Settings, Pets, Flying).
-const FLY_WINGS = ['dragon', 'bat', 'feather', 'fairy', 'none'];
+// ------------------------------------------------------------------ the Movement view
+//
+// How it gets around: pack.json's `speed` (walking and running), `move` (how high it jumps, and how
+// often it hops, climbs onto things and runs) and `fly`: whether it flies, how much, and its wings.
+// Its wings are a style the plugin draws (/settings/api/wings, as on stream), or its own drawing:
+// wings.png, one wing's frames side by side, drawn for a pet facing right, with fly.own saying how
+// many frames there are, which one it holds while gliding, and the pixel that sits on its back.
+// The preview plays what's being changed: walking, running, a jump, or flying (drag the wings there).
+
+const WING_STYLES = [
+	{ k: 'dragon', name: 'Dragon', color: '#5f8fbf', hz: 1.5 },
+	{ k: 'bat', name: 'Bat', color: '#4a3b45', hz: 3.4 },
+	{ k: 'feather', name: 'Feathered', color: '#f3efe6', hz: 2.3 },
+	{ k: 'fairy', name: 'Fairy', color: '#a8e6ff', hz: 9 },
+	{ k: 'own', name: 'Your own', hz: 2 },
+	{ k: 'none', name: 'No wings', hz: 1.2 },
+];
+const FLY_WINGS = WING_STYLES.map((w) => w.k);
+const BUILT_WINGS = WING_STYLES.filter((w) => w.k !== 'own' && w.k !== 'none');
+const wingStyle = (k) => WING_STYLES.find((w) => w.k === k) || WING_STYLES[0];
+const MOVE_DEFAULTS = { jump: 1, hops: 1, climbs: 1, runs: 1 };
+const MOVE_SHOWS = [['walk', 'Walk'], ['run', 'Run'], ['jump', 'Jump'], ['fly', 'Fly']];
+
 function flyFrom(f) {
+	f = f && typeof f === 'object' ? f : {};
+	const o = f.own && typeof f.own === 'object' ? f.own : null;
+	const n = o ? clamp(Math.round(luaNum(o.frames, 1)), 1, 24) : 1;
 	return {
+		on: f.on !== false,
 		wings: FLY_WINGS.includes(f.wings) ? f.wings : 'dragon',
 		color: HEX6.test(f.color || '') ? f.color : '', edge: HEX6.test(f.edge || '') ? f.edge : '',
-		size: luaNum(f.size, 1), often: luaNum(f.often, 0.35), high: luaNum(f.high, 0.5), secs: luaNum(f.secs, 8),
-		jumps: f.jumps !== false, flap: luaNum(f.flap, 1),
+		size: clamp(luaNum(f.size, 1), 0.4, 2.5), often: clamp(luaNum(f.often, 0.35), 0, 1), high: clamp(luaNum(f.high, 0.5), 0, 1),
+		secs: clamp(luaNum(f.secs, 8), 2, 120), jumps: f.jumps !== false, flap: clamp(luaNum(f.flap, 1), 0.25, 4),
 		at: Array.isArray(f.at) && f.at.length === 2 ? [luaNum(f.at[0]), luaNum(f.at[1])] : null,
+		own: o ? {
+			frames: n,
+			glide: Number.isInteger(+o.glide) && +o.glide >= 0 && +o.glide < n ? +o.glide : -1,
+			joint: Array.isArray(o.joint) && o.joint.length === 2 ? [luaNum(o.joint[0]), luaNum(o.joint[1])] : null,
+			behind: o.behind !== false,
+		} : null,
 	};
 }
 function flyLua(f0) {
 	if (!f0) return [];
 	const f = flyFrom(f0);
-	let s = `\tfly = { wings = ${luaStr(f.wings)}`;
+	const own = f.wings === 'own' && f.own && S.wingImg;
+	let s = `\tfly = { ${f.on ? '' : 'on = false, '}wings = ${luaStr(f.wings === 'own' && !own ? 'dragon' : f.wings)}`;
 	if (f.color) s += `, color = ${luaStr(f.color)}`;
 	if (f.edge) s += `, edge = ${luaStr(f.edge)}`;
 	s += `, size = ${round2(f.size)}, often = ${round2(f.often)}, high = ${round2(f.high)}, secs = ${round1(f.secs)}, jumps = ${f.jumps}, flap = ${round2(f.flap)}`;
 	if (f.at) s += `, at = { ${round1(f.at[0])}, ${round1(f.at[1])} }`;
-	return [s + ' },'];
+	if (own) {
+		const [jx, jy] = wingJoint();
+		// its own wings: one wing's frames side by side, the frame held gliding (from 1), the pixel on its back
+		s += `,\n\t\timage = "wings.png", frames = ${f.own.frames}${f.own.glide >= 0 ? `, glide = ${f.own.glide + 1}` : ''}, joint = { ${round1(jx)}, ${round1(jy)} }, behind = ${f.own.behind},\n\t`;
+	}
+	return [s + (own ? '},' : ' },')];
+}
+const moveNow = () => ({ ...MOVE_DEFAULTS, ...(S.pack.move || {}) });
+function moveLua(m0) {
+	const m = { ...MOVE_DEFAULTS, ...(m0 || {}) };
+	if (Object.keys(MOVE_DEFAULTS).every((k) => +m[k] === MOVE_DEFAULTS[k])) return [];
+	return [`\tmove = { jump = ${round2(luaNum(m.jump, 1))}, hops = ${round2(luaNum(m.hops, 1))}, climbs = ${round2(luaNum(m.climbs, 1))}, runs = ${round2(luaNum(m.runs, 1))} },   -- 1: as most pets`];
+}
+
+// ---- its wings, ready to draw: { canvas, fw, fh, rx, ry, flaps, glide, fold1, fold2, glides }
+// (row 0 the near wing, row 1 the far one, as the plugin has them)
+
+const flyOn = () => !!S.pack?.fly?.on;
+const wingSpan = () => {
+	const b = bodyNow().body;
+	return Math.round(clamp(Math.max(b.half * 1.3, b.top) * (S.pack.fly?.size || 1), 6, 140));
+};
+function wingAtAuto() {
+	const b = bodyNow().body;
+	return [Math.round(b.head * 0.12), Math.round(b.top * 0.74)];
+}
+const wingAt = () => S.pack.fly?.at || wingAtAuto();
+const wingColor = (k = S.pack.fly?.wings) => (S.pack.fly?.wings === k && S.pack.fly?.color) || wingStyle(k).color || '#ffffff';
+
+const wingCache = new Map();
+function builtinWings(style, color, edge, span) {
+	const key = [style, color, edge || 'auto', span].join('|');
+	let e = wingCache.get(key);
+	if (e) return e;
+	e = { ready: false };
+	wingCache.set(key, e);
+	const q = new URLSearchParams({ k: KEY, style, color: color.slice(1), edge: edge ? edge.slice(1) : 'auto', span });
+	fetch(`/settings/api/wings?${q}`).then((r) => r.json()).then((r) => {
+		if (!r.n) return;
+		const bin = atob(r.rgba), px = new Uint8ClampedArray(bin.length);
+		for (let i = 0; i < bin.length; i++) px[i] = bin.charCodeAt(i);
+		const c = canvas(r.w, r.h);
+		ctx2d(c).putImageData(new ImageData(px, r.w, r.h), 0, 0);
+		Object.assign(e, { ready: true, canvas: c, fw: r.fw, fh: r.fh, rx: r.rx, ry: r.ry, flaps: r.flaps || 8,
+			glide: r.glide ?? 8, fold1: r.fold1 ?? 9, fold2: r.fold2 ?? 10, glides: !!r.glides });
+	}).catch(() => wingCache.delete(key));
+	return e;
+}
+// where its own wings join its back, in a frame's pixels: as set, or the bottom right of what's drawn
+function wingJoint() {
+	const o = S.pack.fly?.own;
+	if (o?.joint) return o.joint;
+	return S.wingImg && o ? jointGuess(S.wingImg, o.frames, o.glide) : [0, 0];
+}
+function jointGuess(img, n, glide) {
+	const fw = Math.floor(img.width / n), f = glide >= 0 ? glide : 0;
+	const d = ctx2d(img).getImageData(f * fw, 0, fw, img.height).data;
+	let best = null, score = -1;
+	for (let y = 0; y < img.height; y++)
+		for (let x = 0; x < fw; x++)
+			if (d[(y * fw + x) * 4 + 3] > 40 && x + y > score) {
+				score = x + y;
+				best = [x + 1, y + 1];
+			}
+	return best || [fw, img.height];
+}
+let ownMemo = null;
+function ownWings() {
+	const o = S.pack.fly?.own, img = S.wingImg;
+	if (!o || !img) return null;
+	const [rx, ry] = wingJoint();
+	const key = [S.wingVer, o.frames, o.glide, rx, ry, o.behind].join('|');
+	if (ownMemo?.img === img && ownMemo.key === key) return ownMemo.st;
+	const n = o.frames, fw = Math.floor(img.width / n), fh = img.height, N = n + 3;
+	const c = canvas(fw * N, fh * 2), x = ctx2d(c);
+	x.imageSmoothingEnabled = false;
+	const held = o.glide >= 0 && o.glide < n ? o.glide : 0;
+	const put = (fi, src, k) => {
+		x.save();
+		x.beginPath();
+		x.rect(fi * fw, 0, fw, fh);
+		x.clip();
+		x.translate(fi * fw + rx, ry);
+		x.scale(k, k);
+		x.drawImage(img, src * fw, 0, fw, fh, -rx, -ry, fw, fh);
+		x.restore();
+	};
+	for (let i = 0; i < n; i++) put(i, i, 1);
+	put(n, held, 1);
+	put(n + 1, held, 0.4);
+	put(n + 2, held, 0.72);
+	if (o.behind) {   // the far wing: the same, a bit darker
+		const d = x.getImageData(0, 0, fw * N, fh);
+		for (let i = 0; i < d.data.length; i += 4) for (let k = 0; k < 3; k++) d.data[i + k] = Math.round(d.data[i + k] * 0.68);
+		x.putImageData(d, 0, fh);
+	}
+	const st = { ready: true, canvas: c, fw, fh, rx, ry, flaps: n, glide: n, fold1: n + 1, fold2: n + 2, glides: o.glide >= 0 && o.glide < n };
+	ownMemo = { img, key, st };
+	return st;
+}
+function wingStrip(k = S.pack.fly?.wings) {
+	if (!S.pack.fly || k === 'none') return null;
+	if (k === 'own') return ownWings();
+	return builtinWings(k, wingColor(k), S.pack.fly.wings === k ? S.pack.fly.edge : '', wingSpan());
+}
+
+// one wing on the stage: the cell's top-left at (ox, oy), z screen px a pixel, facing dir (1: right).
+// -> where its root is on the stage
+function drawWing(x, st, fi, row, ox, oy, z, dir) {
+	const { cw, ch } = cellSize(), feet = bodyNow().feet, left = S.pack.faces === 'left';
+	const [ax0, ay0] = wingAt();
+	const cx = cw / 2 + (left ? -ax0 : ax0), cy = ch - feet - ay0;
+	const flip = (dir < 0) !== left;
+	let X = ox + (flip ? cw - cx : cx) * z, Y = oy + cy * z;
+	const root = { X, Y };
+	if (!st?.ready) return root;
+	if (row === 1) {
+		X += dir * z;
+		Y -= z;
+	}
+	const wflip = dir < 0, ax = wflip ? st.fw - st.rx : st.rx;
+	const L = Math.round(X - ax * z), T = Math.round(Y - st.ry * z);
+	x.save();
+	x.imageSmoothingEnabled = false;
+	if (wflip) {
+		x.translate(L + st.fw * z, T);
+		x.scale(-1, 1);
+	} else x.translate(L, T);
+	x.drawImage(st.canvas, fi * st.fw, row * st.fh, st.fw, st.fh, 0, 0, st.fw * z, st.fh * z);
+	x.restore();
+	return root;
+}
+// a frame of the pet facing dir (1: right), whichever way it's drawn
+function drawPetDir(x, k, i, ox, oy, z, dir) {
+	const { cw, ch } = cellSize();
+	if ((dir < 0) === (S.pack.faces === 'left')) return drawPet(x, k, i, ox, oy, z, cw, ch);
+	x.save();
+	x.translate(ox * 2 + cw * z, 0);
+	x.scale(-1, 1);
+	drawPet(x, k, i, ox, oy, z, cw, ch);
+	x.restore();
+}
+const wingFrame = (st, t, open = 1, gliding = false, up = 1) => !st ? 0 : open < 0.5 ? st.fold1 : open < 0.9 ? st.fold2 : gliding ? st.glide
+	: Math.floor(((t * wingStyle(S.pack.fly.wings).hz * (S.pack.fly.flap || 1) * up) % 1) * st.flaps) % st.flaps;
+const moveShowNow = () => (S.moveShow === 'fly' && !flyOn() ? 'walk' : S.moveShow);
+const stageDir = () => (S.pack.faces === 'left' ? -1 : 1) * (S.turn ? -1 : 1);
+
+function drawMoveStage(x, t, W, H, ground) {
+	const { cw, ch } = cellSize(), m = bodyNow(), z = S.zoom, unit = ch / 32, show = moveShowNow();
+	const shadow = (cx, k = 1) => {
+		const s = m.body.shadow * k;
+		x.fillStyle = 'rgba(0,0,0,.34)';
+		x.fillRect(cx - s * z, ground - z, s * 2 * z, z);
+	};
+	const stand = ground - (ch - m.feet) * z;
+	let label = '';
+	if (show === 'walk' || show === 'run') {
+		// back and forth across the stage at its speed (as fast as on stream, at this zoom)
+		const sp = speedNow(ch)[show], v = Math.max(1, sp) * z;
+		const A = Math.max(10, W / 2 - (cw * z) / 2 - 12), P = (4 * A) / v, u = (t % P) / P;
+		const pos = u < 0.5 ? -A + 4 * A * u : A - 4 * A * (u - 0.5), dir = u < 0.5 ? 1 : -1;
+		const r = resolveAnim(show) || 'idle', fps = S.pack.anims[r]?.fps || 8;
+		const cx = W / 2 + pos;
+		shadow(cx);
+		drawPetDir(x, r, Math.floor(t * fps) % geom(r).n, cx - (cw * z) / 2, stand, z, dir);
+		label = `${show === 'run' ? 'Running' : 'Walking'} · ${Math.round(sp)} px a second${r !== show ? ` (with its ${ANIMS.find((a) => a.k === r).name.toLowerCase()} animation)` : ''}`;
+	} else if (show === 'jump') {
+		// a hop on the spot, as it hops by itself (flown, wings out, if it flies its jumps)
+		const mv = moveNow(), winged = flyOn() && S.pack.fly.jumps;
+		let peak = 12 * unit * mv.jump, T = 0.4 + (peak * z) / 2400;
+		if (winged) {
+			peak = peak * 1.25 + 4 * unit;
+			T = T * 1.45 + 0.1;
+		}
+		const rest = 0.7, prep = 0.14, land = 0.24, c = t % (rest + prep + T + land), dir = stageDir();
+		let f = frameNow('idle', t), y = 0, air = -1;
+		if (c >= rest && c < rest + prep) f = frameNow('crouch', t);
+		else if (c >= rest + prep && c < rest + prep + T) {
+			air = c - rest - prep;
+			const p = air / T;
+			y = winged ? peak * Math.sin(Math.PI * p) : 4 * peak * p * (1 - p);
+			f = frameNow(winged ? 'fly' : p < 0.5 ? 'rise' : 'fall', t);
+		} else if (c >= rest + prep + T) f = frameNow('land', t);
+		shadow(W / 2, 1 - Math.min(0.5, y / 80));
+		const oy = stand - y * z, ox = W / 2 - (cw * z) / 2;
+		const st = winged ? wingStrip() : null, open = air < 0 ? 0 : Math.min(1, air * 6);
+		const fi = wingFrame(st, t, open, false, 1.2);
+		if (st && open >= 0.12) drawWing(x, st, fi, 1, ox, oy, z, dir);
+		if (f) drawPetDir(x, f[0], f[1], ox, oy, z, dir);
+		if (st && open >= 0.12) drawWing(x, st, fi, 0, ox, oy, z, dir);
+		label = `A hop · ${Math.round(mv.jump * 100)}% as high as most pets${winged ? ', flown' : ''}`;
+	} else {
+		// flying: hovering over the floor, flapping (now and then a glide, if its wings can)
+		const f = S.pack.fly, st = wingStrip(), dir = stageDir();
+		const hold = S.wingHold != null && f.wings === 'own' && st;
+		const gliding = !hold && !!st?.glides && t % 5 > 3.6;
+		const fi = hold ? Math.min(S.wingHold, st.flaps - 1) : wingFrame(st, t, 1, gliding);
+		const ph = (t * wingStyle(f.wings).hz * (f.flap || 1)) % 1;
+		const bob = gliding || hold ? 0 : -Math.cos(ph * 2 * Math.PI) * (f.wings === 'fairy' ? 0.5 : 1.3) * unit;
+		// as high as "How high" says, as long as its wingtips stay on the stage
+		const up = st?.ready ? (f.wings === 'own' ? st.ry : wingSpan() * 1.05) : wingSpan();
+		const room = Math.max(0, (stand - 10) / z - up + (ch - m.feet - wingAt()[1]) - 2);
+		const lift = Math.min(room, (8 + 40 * f.high) * unit);
+		const oy = Math.round(stand - (lift + bob) * z), ox = W / 2 - (cw * z) / 2;
+		shadow(W / 2, Math.max(0.45, 1 - lift / 90));
+		const pose = frameNow('fly', t);
+		drawWing(x, st, fi, 1, ox, oy, z, dir);
+		if (pose) drawPetDir(x, pose[0], pose[1], ox, oy, z, dir);
+		const root = drawWing(x, st, fi, 0, ox, oy, z, dir);
+		if (S.editable && f.wings !== 'none') {   // where they join its back: drag to move
+			const X = Math.round(root.X) + 0.5, Y = Math.round(root.Y) + 0.5;
+			x.save();
+			x.strokeStyle = S.wingDrag ? '#fbbf24' : 'rgba(251,191,36,.75)';
+			x.lineWidth = 1;
+			x.beginPath();
+			x.arc(X, Y, 5, 0, Math.PI * 2);
+			x.moveTo(X - 10, Y);
+			x.lineTo(X + 10, Y);
+			x.moveTo(X, Y - 10);
+			x.lineTo(X, Y + 10);
+			x.stroke();
+			x.restore();
+		}
+		label = f.wings === 'none' ? 'Flying (no wings: it floats)' : S.editable ? 'Flying · drag to move the wings (or the arrow keys)' : 'Flying';
+		if (f.wings === 'own' && !S.wingImg) label = 'Flying · add your wing frames below';
+	}
+	$('#playing').textContent = label;
+	guideLabels(W, H, []);
+}
+
+// the wing style tiles: each one flapping
+function drawWingTile(c, k, t) {
+	const x = ctx2d(c), W = c.width, H = c.height;
+	x.clearRect(0, 0, W, H);
+	if (!S.pack) return;
+	const st = k === 'own' ? ownWings() : k === 'none' ? null : builtinWings(k, wingColor(k), S.pack.fly?.wings === k ? S.pack.fly.edge || '' : '', 20);
+	if (!st?.ready) return;
+	const fi = Math.floor(((t * wingStyle(k).hz * 0.7) % 1) * st.flaps) % st.flaps;
+	if (!st.box) {   // (what any flap frame draws: the tile shows only that, big)
+		let x0 = st.fw, y0 = st.fh, x1 = 0, y1 = 0;
+		for (let i = 0; i < st.flaps; i++) {
+			const b = alphaBox(st.canvas, i * st.fw, 0, st.fw, st.fh);
+			if (!b) continue;
+			x0 = Math.min(x0, b.minX);
+			x1 = Math.max(x1, b.maxX + 1);
+			y0 = Math.min(y0, b.minY);
+			y1 = Math.max(y1, b.maxY + 1);
+		}
+		st.box = x1 > x0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : { x: 0, y: 0, w: st.fw, h: st.fh };
+	}
+	const b = st.box, s = Math.min((W - 4) / b.w, (H - 4) / b.h), z = s >= 1 ? Math.floor(s) : s;
+	x.imageSmoothingEnabled = false;
+	x.drawImage(st.canvas, fi * st.fw + b.x, b.y, b.w, b.h, Math.round((W - b.w * z) / 2), Math.round((H - b.h * z) / 2), b.w * z, b.h * z);
+}
+
+// ---- the view
+
+const oftenText = (v) => (v <= 0 ? 'Never' : v < 0.45 ? 'Rarely' : v < 0.85 ? 'Less than most' : v <= 1.15 ? 'Like most pets' : v < 2 ? 'Often' : 'All the time');
+const jumpText = (v) => (v < 0.6 ? 'Little hops' : v < 0.9 ? 'Low' : v <= 1.1 ? 'Like most pets' : v < 1.6 ? 'High' : 'Huge leaps');
+const flyOftenText = (v) => (v <= 0 ? 'Only when told to' : v < 0.2 ? 'Now and then' : v < 0.45 ? 'Often' : v < 0.75 ? 'A lot' : 'Most of the time');
+const flyHighText = (v) => (v < 0.25 ? 'Just off the floor' : v < 0.5 ? 'Low' : v < 0.8 ? 'High' : 'Up to the top');
+
+// a row: what it is and a hint on the left, the control on the right
+function mrow(label, hint, ...ctrl) {
+	return h('div', { class: 'row-item' },
+		h('div', {}, h('div', { class: 'row-label', text: label }), hint ? h('div', { class: 'row-hint', text: hint }) : null),
+		h('div', { class: 'row-ctrl mv-ctrl' }, ...ctrl));
+}
+// a slider row; show: what the preview plays while it's changed
+function mslider(label, hint, min, max, step, value, fmt, on, show) {
+	const [r, v] = slider(min, max, step, value, (n) => {
+		if (show && S.moveShow !== show) setMoveShow(show);
+		on(n);
+	}, fmt);
+	r.disabled = !S.editable;
+	r.setAttribute('aria-label', label);
+	return mrow(label, hint, r, v);
+}
+function mtoggle(label, hint, on, set) {
+	return mrow(label, hint, h('span', { class: 'toggle' },
+		h('input', { type: 'checkbox', checked: on, disabled: !S.editable, 'aria-label': label, onchange: (e) => set(e.target.checked) }),
+		h('span', { class: 'toggle-track' })));
+}
+function setMoveShow(k) {
+	S.moveShow = k;
+	for (const b of $('#moveShow').children) b.classList.toggle('on', b.dataset.v === moveShowNow());
+}
+
+function renderMove() {
+	if (!S.pack || !$('#tab-move')) return;
+	const p = S.pack, ro = !S.editable, ch = cellSize().ch;
+	const badge = $('#navMove');
+	badge.hidden = !flyOn();
+	badge.textContent = 'Flies';
+	$('#moveShow').replaceChildren(...MOVE_SHOWS.map(([k, name]) => h('button', {
+		type: 'button', text: name, 'data-v': k, class: moveShowNow() === k ? 'on' : '',
+		disabled: k === 'fly' && !flyOn(), title: k === 'fly' && !flyOn() ? 'Turn on “It can fly” first' : `The preview: ${name.toLowerCase()}`,
+		onclick: () => setMoveShow(k),
+	})));
+	if (!has('idle')) {
+		for (const id of ['#moveWalk', '#moveJump', '#flyBody']) $(id).replaceChildren(h('p', { class: 'muted card-pad', text: 'Add its idle animation first (Animations).' }));
+		return;
+	}
+
+	// walking and running
+	const sp = speedNow(ch), mv = moveNow();
+	const setSpeed = (k) => (n) => {
+		p.speed = { ...(p.speed || {}), [k]: n };
+		changed(false);
+	};
+	const setMove = (k) => (n) => {
+		p.move = { ...moveNow(), [k]: n };
+		changed(false);
+	};
+	$('#moveWalk').replaceChildren(
+		mslider('Walking speed', `How fast it walks, in its own pixels a second. Most pets its size: ${sp.def.walk}.`, 1, Math.max(200, sp.def.walk * 3), 1, Math.round(sp.walk),
+			(n) => `${Math.round(n)} px/s`, setSpeed('walk'), 'walk'),
+		mslider('Running speed', `Most pets its size: ${sp.def.run}.`, 1, Math.max(300, sp.def.run * 3), 1, Math.round(sp.run), (n) => `${Math.round(n)} px/s`, setSpeed('run'), 'run'),
+		mslider('How often it runs', 'Instead of walking, when it goes somewhere by itself.', 0, 300, 10, Math.round(mv.runs * 100),
+			(n) => oftenText(n / 100), (n) => setMove('runs')(n / 100), 'run'));
+	$('#walkReset').disabled = ro;
+	$('#walkReset').onclick = () => {
+		p.speed = null;
+		p.move = { ...moveNow(), runs: 1 };
+		changed(false);
+		renderMove();
+	};
+
+	// jumping
+	$('#moveJump').replaceChildren(
+		mslider('How high it jumps', 'Its hops, and its leaps onto things and down from them.', 30, 250, 5, Math.round(mv.jump * 100),
+			(n) => `${jumpText(n / 100)} · ${n}%`, (n) => setMove('jump')(n / 100), 'jump'),
+		mslider('Hops on the spot', 'A little jump now and then, for joy.', 0, 300, 10, Math.round(mv.hops * 100),
+			(n) => oftenText(n / 100), (n) => setMove('hops')(n / 100), 'jump'),
+		mslider('Climbs onto things', 'Jumps up onto the chat and ledges it finds, to sit there a while.', 0, 300, 10, Math.round(mv.climbs * 100),
+			(n) => oftenText(n / 100), (n) => setMove('climbs')(n / 100), 'jump'));
+	$('#jumpReset').disabled = ro;
+	$('#jumpReset').onclick = () => {
+		p.move = { ...moveNow(), jump: 1, hops: 1, climbs: 1 };
+		changed(false);
+		renderMove();
+	};
+
+	$('#moveNote').textContent = 'Every pet showing this character moves like this. In Sources, Movement, one pet can still walk, jump or fly more or less. Its wings are set only here.';
+	renderFly();
+}
+
+function renderFly() {
+	const p = S.pack, ro = !S.editable, on = flyOn();
+	const sw = $('#flyOn');
+	sw.checked = on;
+	sw.disabled = ro;
+	sw.onchange = () => {
+		p.fly = { ...flyFrom(p.fly), on: sw.checked };
+		S.moveShow = sw.checked ? 'fly' : 'walk';
+		changed(false);
+		renderMove();
+	};
+	const body = $('#flyBody');
+	if (!on) {
+		body.replaceChildren(h('div', { class: 'card-pad fly-off' },
+			h('p', { class: 'muted', text: 'Turn it on and it takes off now and then: wings out, a few laps of the screen, then down again. It flies its jumps too.' })));
+		return;
+	}
+	const f = p.fly = flyFrom(p.fly);
+	const touch = (rerender) => {
+		changed(false);
+		if (rerender) renderFly();
+	};
+	const parts = [];
+
+	// the wings: a style, or its own drawing
+	const tiles = h('div', { class: 'wing-tiles' }, ...WING_STYLES.map((w) => {
+		const c = canvas(32, 28);   // (shown twice as big: crisp pixels)
+		c.dataset.wing = w.k;
+		const empty = (w.k === 'own' && !S.wingImg) || w.k === 'none';
+		return h('div', {
+			class: 'hat-tile wing-tile' + (f.wings === w.k ? ' sel' : '') + (ro ? ' ro' : ''), role: 'button', tabindex: 0,
+			title: w.k === 'own' ? 'Wings you draw: a strip of frames, or a GIF' : w.k === 'none' ? 'It floats, with no wings' : `${w.name} wings`,
+			onclick: () => {
+				if (ro) return;
+				f.wings = w.k;
+				if (w.k === 'own' && !f.own && S.wingImg) f.own = { frames: 1, glide: -1, joint: null, behind: true };
+				S.moveShow = 'fly';
+				touch(true);
+				setMoveShow('fly');
+			},
+		}, empty ? h('div', { class: 'plus', text: w.k === 'own' ? '+' : '–' }) : c, h('span', { text: w.name }));
+	}));
+	parts.push(h('div', { class: 'card-pad' }, h('div', { class: 'fly-sub', text: 'Wings' }), tiles));
+
+	const rows = h('div', { class: 'card-body' });
+	if (BUILT_WINGS.some((w) => w.k === f.wings)) {
+		const main = h('input', { type: 'color', value: wingColor(), disabled: ro, title: 'The wings', 'aria-label': 'Wing color' });
+		const edge = h('input', { type: 'color', value: f.edge || '#2a2f3a', disabled: ro, title: 'Bones and feather lines', 'aria-label': 'Edge color' });
+		const auto = h('button', { type: 'button', class: 'small ghost' + (f.edge ? '' : ' on'), text: 'Auto edge', disabled: ro, title: 'A darker shade of the wing color' });
+		main.addEventListener('input', () => { f.color = main.value; touch(); });
+		edge.addEventListener('input', () => { f.edge = edge.value; auto.classList.remove('on'); touch(); });
+		auto.addEventListener('click', () => { f.edge = ''; auto.classList.add('on'); touch(); });
+		const reset = h('button', { type: 'button', class: 'small ghost', text: 'Reset', disabled: ro, title: `The ${wingStyle(f.wings).name.toLowerCase()} wings' own colors`,
+			onclick: () => { f.color = f.edge = ''; touch(true); } });
+		rows.append(
+			mrow('Colors', 'The wings, then their bones or feather lines.', h('label', { class: 'swatch' }, main), h('label', { class: 'swatch' }, edge), auto, reset),
+			mslider('Wing size', 'How big they are for its body.', 40, 250, 5, Math.round(f.size * 100), (n) => `${n}%`, (n) => { f.size = n / 100; touch(); }, 'fly'));
+	}
+	if (f.wings === 'own') rows.append(...ownWingRows(f, touch));
+	if (f.wings !== 'none') {
+		rows.append(mslider('Flap speed', 'How fast it beats them.', 25, 300, 5, Math.round(f.flap * 100), (n) => `${n}%`, (n) => { f.flap = n / 100; touch(); }, 'fly'));
+		// where they join its back (dragging on the preview does the same)
+		const at = h('span', { class: 'val' });
+		const show = () => {
+			const [ax, ay] = wingAt();
+			at.textContent = `${ax}, ${ay}${f.at ? '' : ' (auto)'}`;
+		};
+		S.showAt = show;
+		show();
+		const nudge = (dx, dy) => () => {
+			const [ax, ay] = wingAt();
+			f.at = [ax + dx, ay + dy];
+			setMoveShow('fly');
+			show();
+			touch();
+		};
+		rows.append(mrow('Where they attach', 'Drag the wings on the preview, or nudge them here. Forward is the way it faces.',
+			h('div', { class: 'nudge' },
+				h('button', { type: 'button', text: '←', title: 'Back', disabled: ro, onclick: nudge(-1, 0) }),
+				h('button', { type: 'button', text: '→', title: 'Forward', disabled: ro, onclick: nudge(1, 0) }),
+				h('button', { type: 'button', text: '↑', title: 'Up', disabled: ro, onclick: nudge(0, 1) }),
+				h('button', { type: 'button', text: '↓', title: 'Down', disabled: ro, onclick: nudge(0, -1) }),
+				at,
+				h('button', { type: 'button', class: 'ghost small', style: 'width:auto', text: 'Auto', disabled: ro || !f.at, title: 'Over its shoulders, measured from its body',
+					onclick: () => { f.at = null; touch(true); } }))));
+	}
+	rows.append(flyPoseRow());
+	parts.push(rows);
+
+	// how it flies
+	parts.push(h('div', { class: 'card-pad fly-sub-wrap' }, h('div', { class: 'fly-sub', text: 'How it flies' })));
+	parts.push(h('div', { class: 'card-body' },
+		mslider('How often', 'How much it takes off by itself, between its other doings.', 0, 100, 5, Math.round(f.often * 100),
+			(n) => flyOftenText(n / 100), (n) => { f.often = n / 100; touch(); }, 'fly'),
+		mslider('How high', 'How far up it goes, of the room over the floor.', 0, 100, 5, Math.round(f.high * 100),
+			(n) => flyHighText(n / 100), (n) => { f.high = n / 100; touch(); }, 'fly'),
+		mslider('Each flight', 'About how long it stays up. An alert or a chat reaction brings it down at once.', 3, 60, 1, Math.round(f.secs),
+			(n) => `about ${n} s`, (n) => { f.secs = n; touch(); }, 'fly'),
+		mtoggle('Flies instead of jumping', 'Hops, getting onto the chat or a ledge, and coming on and off screen: wings out.', f.jumps,
+			(v) => { f.jumps = v; setMoveShow('jump'); touch(); })));
+	body.replaceChildren(...parts);
+}
+
+// the frame it shows while flying: the "fly" pose (Animations), picked here too
+function flyPoseRow() {
+	const ro = !S.editable, p = S.pack.poses.fly || {};
+	const own = !!(p.own && S.strips.fly);
+	const opts = [h('option', { value: '', text: own ? 'Its own Fly pose' : 'Automatic (Rise pose)' })];
+	if (!own) for (const a of ANIMS) if (has(a.k)) opts.push(h('option', { value: a.k, text: `From ${a.name}` }));
+	const animSel = h('select', { disabled: ro || own, 'aria-label': 'Its body while flying' }, ...opts);
+	animSel.value = own ? '' : p.anim && has(p.anim) ? p.anim : '';
+	const frameSel = h('select', { disabled: ro, hidden: !animSel.value, 'aria-label': 'Which frame' });
+	if (animSel.value) {
+		for (let i = 0; i < geom(animSel.value).n; i++) frameSel.append(h('option', { value: i, text: `Frame ${i + 1}` }));
+		frameSel.value = String(clamp(p.frame | 0, 0, geom(animSel.value).n - 1));
+	}
+	animSel.addEventListener('change', () => {
+		if (animSel.value) S.pack.poses.fly = { anim: animSel.value, frame: 0 };
+		else delete S.pack.poses.fly;
+		setMoveShow('fly');
+		changed();
+		renderFly();
+	});
+	frameSel.addEventListener('change', () => {
+		S.pack.poses.fly.frame = +frameSel.value;
+		setMoveShow('fly');
+		changed();
+	});
+	const edit = h('button', { type: 'button', class: 'small ghost', text: own ? 'Change…' : 'Draw one…', disabled: ro,
+		title: 'Its own Fly pose, in Animations: legs tucked or stretched out', onclick: () => { setTab('anims'); select('fly'); } });
+	return mrow('Its body while flying', 'The frame (or short loop) it holds in the air, under its wings.', animSel, frameSel, edit);
+}
+
+// ---- its own wings
+
+function ownWingRows(f, touch) {
+	const ro = !S.editable, out = [];
+	if (!S.wingImg) {
+		const seed = h('select', { disabled: ro, 'aria-label': 'Style to start from' }, ...BUILT_WINGS.map((w) => h('option', { value: w.k, text: `${w.name} wings` })));
+		const drop = h('div', { class: 'wing-drop' + (ro ? ' ro' : '') },
+			h('div', { class: 'big', html: 'Drop <b>your wing frames</b> here' }),
+			h('div', { class: 'muted', text: 'One wing, drawn for a pet facing right, from the first frame of a flap to the last: a PNG strip, a GIF, or several frames at once. A darker copy goes behind its body by itself, as its other wing.' }),
+			h('div', { class: 'row' },
+				h('button', { type: 'button', class: 'primary', text: 'Choose an image…', disabled: ro, onclick: () => pick(importWings) }),
+				h('span', { class: 'muted small', text: 'or start from' }), seed,
+				h('button', { type: 'button', text: 'Copy its frames', disabled: ro, title: 'Those wings as your own frames, to change in any art program (Show file)', onclick: () => seedWings(seed.value) })));
+		if (!ro) dropTarget(drop, importWings);
+		out.push(h('div', { class: 'row-item stack' }, drop));
+		return out;
+	}
+	const o = f.own || (f.own = { frames: 1, glide: -1, joint: null, behind: true });
+	const n = o.frames, fw = Math.floor(S.wingImg.width / n), fh = S.wingImg.height;
+
+	// the joint: click where the wing meets its back
+	const jc = canvas(220, 170);
+	jc.className = 'wing-joint';
+	const jval = h('span', { class: 'val', text: wingJoint().join(', ') });
+	const drawJoint = () => {
+		const x = ctx2d(jc), held = S.wingHold ?? (o.glide >= 0 ? o.glide : 0);
+		for (let y = 0; y < jc.height; y += 10) for (let xx = 0; xx < jc.width; xx += 10) {
+			x.fillStyle = (xx / 10 + y / 10) % 2 ? '#1a1a1a' : '#141414';
+			x.fillRect(xx, y, 10, 10);
+		}
+		const s = Math.min((jc.width - 24) / fw, (jc.height - 24) / fh), z = s >= 1 ? Math.floor(s) : s;
+		const ox = Math.round((jc.width - fw * z) / 2), oy = Math.round((jc.height - fh * z) / 2);
+		x.imageSmoothingEnabled = false;
+		x.drawImage(S.wingImg, held * fw, 0, fw, fh, ox, oy, fw * z, fh * z);
+		const [jx, jy] = wingJoint(), X = Math.round(ox + jx * z) + 0.5, Y = Math.round(oy + jy * z) + 0.5;
+		x.strokeStyle = '#fbbf24';
+		x.beginPath();
+		x.arc(X, Y, 5, 0, Math.PI * 2);
+		x.moveTo(X - 10, Y);
+		x.lineTo(X + 10, Y);
+		x.moveTo(X, Y - 10);
+		x.lineTo(X, Y + 10);
+		x.stroke();
+		jc._map = { ox, oy, z };
+	};
+	const setJoint = (e) => {
+		if (ro) return;
+		const r = jc.getBoundingClientRect(), m = jc._map, k = jc.width / r.width;
+		const jx = clamp(Math.round(((e.clientX - r.left) * k - m.ox) / m.z), 0, fw), jy = clamp(Math.round(((e.clientY - r.top) * k - m.oy) / m.z), 0, fh);
+		const j = wingJoint();
+		if (j[0] === jx && j[1] === jy) return;
+		o.joint = [jx, jy];
+		jval.textContent = `${jx}, ${jy}`;
+		drawJoint();
+		setMoveShow('fly');
+		touch();
+	};
+	let dragging = false;
+	jc.addEventListener('pointerdown', (e) => { dragging = true; jc.setPointerCapture(e.pointerId); setJoint(e); });
+	jc.addEventListener('pointermove', (e) => dragging && setJoint(e));
+	jc.addEventListener('pointerup', () => (dragging = false));
+	drawJoint();
+
+	const frames = h('div', { class: 'frames wing-frames' }, ...[...Array(n).keys()].map((i) => {
+		const c = canvas(52, 52), x = ctx2d(c);
+		const s = Math.min(48 / fw, 48 / fh), z = s >= 1 ? Math.floor(s) : s;
+		x.imageSmoothingEnabled = false;
+		x.drawImage(S.wingImg, i * fw, 0, fw, fh, (52 - fw * z) / 2, (52 - fh * z) / 2, fw * z, fh * z);
+		return h('button', {
+			type: 'button', class: 'frame' + (S.wingHold === i ? ' sel' : ''), title: 'Click to hold this frame on the preview',
+			onclick: () => { S.wingHold = S.wingHold === i ? null : i; setMoveShow('fly'); renderFly(); },
+		}, c, h('span', { class: 'n', text: i + 1 }), i === o.glide ? h('span', { class: 'tag', text: 'glide' }) : null);
+	}));
+	const glideSel = h('select', { disabled: ro, 'aria-label': 'Held while gliding' },
+		h('option', { value: -1, text: 'None: it keeps flapping' }), ...[...Array(n).keys()].map((i) => h('option', { value: i, text: `Frame ${i + 1}` })));
+	glideSel.value = String(o.glide);
+	glideSel.addEventListener('change', () => { o.glide = +glideSel.value; touch(true); });
+
+	out.push(h('div', { class: 'row-item stack' },
+		h('div', {}, h('div', { class: 'row-label', text: `Your wing: ${n} frame${n === 1 ? '' : 's'}, ${fw} × ${fh} px` }),
+			h('div', { class: 'row-hint', text: 'One flap, start to end, drawn for a pet facing right. Click a frame to hold it on the preview.' })),
+		h('div', { class: 'row-ctrl wing-frames-row' }, frames,
+			ro ? null : h('button', { type: 'button', class: 'small', text: 'Replace…', onclick: () => pick(importWings) }),
+			ro ? null : h('button', { type: 'button', class: 'small ghost', text: 'Show file', title: 'Open its folder with wings.png selected, to edit in any art program', onclick: showWingsFile }),
+			ro ? null : h('button', { type: 'button', class: 'small ghost danger', text: 'Remove', onclick: removeWings }))));
+	out.push(h('div', { class: 'row-item' },
+		h('div', {}, h('div', { class: 'row-label', text: 'Where it joins the body' }),
+			h('div', { class: 'row-hint', text: 'Click the spot of your drawing that sits on its back. Then drag the wings on the preview to put that spot on its shoulders.' }),
+			h('div', { class: 'muted small', style: 'margin-top:6px' }, 'Joint: ', jval)),
+		h('div', { class: 'row-ctrl' }, jc)));
+	out.push(mrow('Held while gliding', 'The frame it holds its wings out in, gliding down.', glideSel));
+	out.push(mtoggle('A second wing behind it', 'The same drawing, a bit darker, behind its body: its other wing.', o.behind, (v) => { o.behind = v; touch(); }));
+	return out;
+}
+
+// frames picked for its own wings: the frame dialog, then the joint guessed
+async function importWings(files) {
+	if (!S.editable) return toast('Make your own copy first (the button at the top).', true);
+	let got;
+	try {
+		got = await readImages(files);
+	} catch (e) {
+		return toast(e.message, true);
+	}
+	const r = await frameDialog({ title: 'Your wing frames', src: got.sheet, frames: got.frames, fps: got.fps || 8 });
+	if (!r) return;
+	setWings(r.strip, r.frames, -1, null);
+	toast('Now click where the wing joins the body, then drag the wings on the preview onto its back.');
+}
+// a built-in style's frames (as drawn for it now) as its own: the flap, then its glide frame
+async function seedWings(style) {
+	if (!S.editable) return toast('Make your own copy first (the button at the top).', true);
+	const f0 = S.pack.fly || {};   // (in the colors picked for its wings, if any)
+	const e = builtinWings(style, f0.color || wingStyle(style).color, f0.edge || '', wingSpan());
+	for (let i = 0; i < 60 && !e.ready; i++) await new Promise((r) => setTimeout(r, 50));
+	if (!e.ready) return toast("Couldn't draw those wings. Is OBS still open?", true);
+	const src = [...Array(e.flaps).keys()];
+	if (e.glides) src.push(e.glide);
+	// cut to what's drawn in any of them, the root moved with it
+	let x0 = Math.floor(e.rx), y0 = Math.floor(e.ry), x1 = Math.ceil(e.rx) + 1, y1 = Math.ceil(e.ry) + 1;
+	for (const i of src) {
+		const b = alphaBox(e.canvas, i * e.fw, 0, e.fw, e.fh);
+		if (!b) continue;
+		x0 = Math.min(x0, b.minX);
+		x1 = Math.max(x1, b.maxX + 1);
+		y0 = Math.min(y0, b.minY);
+		y1 = Math.max(y1, b.maxY + 1);
+	}
+	const fw = x1 - x0, fh = y1 - y0, c = canvas(fw * src.length, fh), x = ctx2d(c);
+	src.forEach((s, i) => x.drawImage(e.canvas, s * e.fw + x0, y0, fw, fh, i * fw, 0, fw, fh));
+	setWings(c, src.length, e.glides ? src.length - 1 : -1, [Math.round(e.rx - x0), Math.round(e.ry - y0)]);
+	toast(`Copied the ${wingStyle(style).name.toLowerCase()} wings. Change them in any art program: Show file.`);
+}
+function setWings(strip, frames, glide, joint) {
+	S.wingImg = strip;
+	S.wingVer++;
+	S.wingDirty = true;
+	S.wingHold = null;
+	const f = S.pack.fly = flyFrom(S.pack.fly);
+	f.wings = 'own';
+	f.own = { frames, glide, joint: joint || jointGuess(strip, frames, glide), behind: f.own ? f.own.behind : true };
+	S.moveShow = 'fly';
+	changed(false);
+	renderFly();
+	setMoveShow('fly');
+}
+async function removeWings() {
+	if (!(await confirmBox('Remove your wings?', 'Your drawing goes, and it flies with dragon wings again. The last saved wings.png stays in its .history folder.', 'Remove'))) return;
+	S.wingImg = null;
+	S.wingVer++;
+	S.wingDirty = true;
+	S.wingHold = null;
+	S.pack.fly.wings = 'dragon';
+	S.pack.fly.own = null;
+	changed(false);
+	renderFly();
+}
+// wings.png selected in its folder, to edit elsewhere; coming back to the page takes the change
+let wingWatch = null;
+async function showWingsFile() {
+	try {
+		if (!(await ownFirst())) return;
+		clearTimeout(saveTimer);
+		await save();
+		const blob = await (await api('file', { id: S.id, path: 'wings.png' })).blob();
+		wingWatch = { id: S.id, sig: await fileSig(blob) };
+		await post('reveal', { id: S.id, path: 'wings.png' });
+		toast('Opened its folder with wings.png selected: the frames side by side. Edit it, save it, and come back: the editor picks up the change.');
+	} catch (e) {
+		toast("Couldn't show the file: " + e.message, true);
+	}
+}
+async function checkWings() {
+	const w = wingWatch;
+	if (!w || w.id !== S.id || !S.wingImg || saving) return;
+	let blob;
+	try {
+		blob = await (await api('file', { id: w.id, path: 'wings.png' })).blob();
+	} catch {
+		return;
+	}
+	const sig = await fileSig(blob);
+	if (sig === w.sig) return;
+	w.sig = sig;
+	let c;
+	try {
+		c = await imageFrom(blob);
+	} catch {
+		return toast("wings.png isn't a PNG the editor can read any more.", true);
+	}
+	const o = S.pack.fly.own, fw = Math.floor(S.wingImg.width / o.frames);
+	if (c.width !== S.wingImg.width && fw > 0 && c.width % fw === 0) o.frames = clamp(c.width / fw, 1, 24);
+	if (o.glide >= o.frames) o.glide = -1;
+	S.wingImg = c;
+	S.wingVer++;
+	changed(false);   // (pack.lua again; wings.png is already the new one)
+	renderFly();
+	toast('Took the new wings.png.');
+}
+window.addEventListener('focus', checkWings);
+
+// dragging the wings on the preview, and the arrow keys
+function wireMoveStage() {
+	const st = $('#stage');
+	let drag = null;
+	const can = () => S.tab === 'move' && S.pack && moveShowNow() === 'fly' && S.editable && S.pack.fly && S.pack.fly.wings !== 'none';
+	st.addEventListener('pointerdown', (e) => {
+		if (!can() || e.button !== 0) return;
+		const r = st.getBoundingClientRect();
+		drag = { x0: e.clientX, y0: e.clientY, at: [...wingAt()], k: st.width / r.width / S.zoom };
+		S.wingDrag = true;
+		st.setPointerCapture(e.pointerId);
+		st.classList.add('dragging');
+	});
+	st.addEventListener('pointermove', (e) => {
+		if (!drag) return;
+		const dx = Math.round((e.clientX - drag.x0) * drag.k) * stageDir(), dy = Math.round((e.clientY - drag.y0) * drag.k);
+		const next = [drag.at[0] + dx, drag.at[1] - dy], f = S.pack.fly;
+		if (f.at && f.at[0] === next[0] && f.at[1] === next[1]) return;
+		f.at = next;
+		S.showAt?.();
+		changed(false);
+	});
+	const end = () => {
+		if (!drag) return;
+		drag = null;
+		S.wingDrag = false;
+		st.classList.remove('dragging');
+		renderFly();
+	};
+	st.addEventListener('pointerup', end);
+	st.addEventListener('pointercancel', end);
+	document.addEventListener('keydown', (e) => {
+		if (!active || !can() || !$('#edModal').hidden || e.ctrlKey || e.altKey || e.metaKey) return;
+		if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && document.activeElement.type !== 'checkbox') return;
+		const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+		if (!d) return;
+		e.preventDefault();
+		const [ax, ay] = wingAt();
+		S.pack.fly.at = [ax + d[0] * stageDir(), ay + d[1]];
+		S.showAt?.();
+		changed(false);
+	});
 }
 
 function hatLua(where) {
@@ -4195,8 +4979,9 @@ async function dropPage(files) {
 function setTab(t) {
 	S.tab = t;
 	document.querySelectorAll('#edNav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-	for (const id of ['anims', 'sounds', 'details', 'colors', 'hat']) $('#tab-' + id).hidden = id !== t;
+	for (const id of ['anims', 'move', 'sounds', 'details', 'colors', 'hat']) $('#tab-' + id).hidden = id !== t;
 	if (t === 'details') renderDetails();
+	if (t === 'move') renderMove();
 	if (t === 'hat') renderHat();
 	$('#edApp').classList.toggle('hatview', t === 'hat');
 }
@@ -4258,6 +5043,7 @@ function wire() {
 	$('#trySel').replaceChildren(...TESTS.map(([g, items]) => h('optgroup', { label: g }, ...items.map(([v, t]) => h('option', { value: v, text: t })))));
 	$('#tryGo').addEventListener('click', tryIt);
 	wireHatStage();
+	wireMoveStage();
 	document.addEventListener('keydown', (e) => {
 		if (e.key !== 'Escape' || $('#edModal').hidden) return;
 		e.stopImmediatePropagation();
@@ -4324,7 +5110,7 @@ window.OBSPET_EDITOR = {
 	async show(id = '', tab = '') {
 		active = true;
 		const onTab = () => {
-			if (['anims', 'sounds', 'details', 'colors', 'hat'].includes(tab)) setTab(tab);
+			if (['anims', 'move', 'sounds', 'details', 'colors', 'hat'].includes(tab)) setTab(tab);
 			// "spin": Animations, with the spin reward's frame picked and in view
 			if (tab === 'spin') {
 				setTab('anims');

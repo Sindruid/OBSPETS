@@ -335,3 +335,25 @@
 	.ed .mbar { flex-direction: column; align-items: stretch; }
 	.ed .mfps { width: auto; }
 }
+
+/* ---- movement ---- */
+.ed #tab-move .sec-head { align-items: flex-end; }
+.ed .mv-ctrl { min-width: 0; }
+.ed .mv-ctrl input[type=range] { flex: 1; min-width: 150px; max-width: 280px; }
+.ed .mv-ctrl > .val { min-width: 128px; text-align: right; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ed .mv-ctrl select { min-width: 150px; max-width: 220px; }
+.ed .mv-ctrl button.on { color: var(--text); border-color: var(--accent); }
+.ed .fly-sub { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+.ed .fly-sub-wrap { padding-bottom: 0; border-top: 1px solid var(--line); }
+.ed .fly-off p { margin: 0; }
+.ed .wing-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.ed .wing-tile canvas { width: 64px; height: 56px; }
+.ed .wing-tile .plus { width: 64px; height: 56px; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 300; background: var(--well); }
+.ed .wing-drop { border: 1px dashed var(--line); background: var(--well); padding: 18px; display: flex; flex-direction: column; gap: 8px; }
+.ed .wing-drop .big { font-size: 15px; }
+.ed .wing-drop .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.ed .wing-drop.drop { border-color: var(--accent); background: var(--accent-dim); }
+.ed .wing-frames-row { flex-wrap: wrap; justify-content: flex-start; }
+.ed .wing-frames { margin: 0 8px 0 0; }
+.ed .wing-joint { display: block; width: 220px; height: 170px; image-rendering: pixelated; cursor: crosshair; border: 1px solid var(--line); }
+.ed.readonly .wing-joint, .ed .readonly .wing-joint { cursor: default; }

@@ -89,6 +89,7 @@
 
 			<nav id="edNav" class="rail-nav" aria-label="Character">
 				<button type="button" data-tab="anims" class="on"><span>Animations</span><span class="nav-badge" id="navAnims" hidden></span></button>
+				<button type="button" data-tab="move"><span>Movement</span><span class="nav-badge" id="navMove" hidden></span></button>
 				<button type="button" data-tab="sounds"><span>Sounds</span></button>
 				<button type="button" data-tab="details"><span>Details</span></button>
 				<button type="button" data-tab="colors"><span>Colors</span></button>
@@ -134,6 +135,32 @@
 				</section>
 			</div>
 
+			<div class="tab" id="tab-move" hidden>
+				<div class="sec-head">
+					<div>
+						<h2 class="sec-title">Movement</h2>
+						<p class="sec-sub">How it gets around: walking, jumping and flying. The preview plays what you're changing.</p>
+					</div>
+					<div class="seg" id="moveShow" role="radiogroup" aria-label="What the preview shows"></div>
+				</div>
+				<section class="card">
+					<div class="card-hd"><div><h3>Walking and running</h3></div><button id="walkReset" type="button" class="ghost small">Reset</button></div>
+					<div class="card-body" id="moveWalk"></div>
+				</section>
+				<section class="card">
+					<div class="card-hd"><div><h3>Jumping</h3></div><button id="jumpReset" type="button" class="ghost small">Reset</button></div>
+					<div class="card-body" id="moveJump"></div>
+				</section>
+				<section class="card" id="flyCard">
+					<div class="card-hd">
+						<div><h3>Flying</h3><span class="card-desc">Its wings come out only while it flies.</span></div>
+						<label class="toggle-label"><span>It can fly</span><span class="toggle"><input type="checkbox" id="flyOn"><span class="toggle-track"></span></span></label>
+					</div>
+					<div id="flyBody"></div>
+				</section>
+				<p class="muted small" id="moveNote"></p>
+			</div>
+
 			<div class="tab" id="tab-sounds" hidden>
 				<div class="sec-head">
 					<div>
@@ -158,7 +185,7 @@
 				<div class="sec-head">
 					<div>
 						<h2 class="sec-title">Details</h2>
-						<p class="sec-sub">Who it is, and how its body and movement work.</p>
+						<p class="sec-sub">Who it is, and how its body works. How it moves is under <b>Movement</b>.</p>
 					</div>
 				</div>
 				<section class="card">
@@ -193,13 +220,7 @@
 					</div>
 					<div class="card-pad"><div id="bodyFields" class="grid2"></div></div>
 				</section>
-				<section class="card">
-					<div class="card-hd"><h3>Movement</h3><button id="speedReset" type="button" class="ghost small">Reset</button></div>
-					<div class="card-pad">
-						<div id="speedFields" class="grid2"></div>
-						<p class="muted small" id="cellInfo"></p>
-					</div>
-				</section>
+				<p class="muted small" id="cellInfo"></p>
 			</div>
 
 			<div class="tab" id="tab-colors" hidden>

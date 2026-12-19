@@ -101,6 +101,22 @@ struct Fly {
 	double flap = 1;                // how fast it flaps, times the wings' own speed
 	bool has_at = false;            // `at` given: where the wings join its back
 	double at_x = 0, at_y = 0;      // ... in sprite px, forward of its middle and up from its feet
+	// wings = "own": its own drawing. image: the frames side by side (full path), one wing each,
+	// drawn for a pet facing right; frames: how many; glide: the one held while gliding (-1: none);
+	// joint: the pixel of a frame that sits on its back; behind: a darker copy behind it too
+	std::string image;
+	int frames = 1, glide = -1;
+	double joint_x = 0, joint_y = 0;
+	bool behind = true;
+};
+
+// How it gets about on its feet (pack.lua's `move`): each 1 as most pets, 0 never (jump: its height)
+struct Move {
+	double jump = 1;     // how high it jumps, times the usual (0.3 .. 2.5)
+	double hops = 1;     // how often it hops on the spot (0 .. 3)
+	double climbs = 1;   // how often it jumps up onto ledges and the chat (0 .. 3)
+	double runs = 1;     // how often it runs rather than walks (0 .. 3)
+	bool any() const { return jump != 1 || hops != 1 || climbs != 1 || runs != 1; }
 };
 
 struct SoundRole {
@@ -119,6 +135,7 @@ struct Pack {
 	double walk = 24, run = 70;
 	Hat hat;
 	Fly fly;
+	Move move;
 	// where marks and the raid label go: over the head, or over the hat when it wears one (sprite px)
 	double over = 15, over_asleep = 10;
 	std::map<std::string, Anim> anims;   // every name in ANIMS (missing ones copy their stand-in)
@@ -186,5 +203,7 @@ std::string hex_of(const Rgb &c);   // -> "#rrggbb"
 // {"on":..,"wings":..,...,"body":..}: how it flies (pack.lua's `fly`, with the defaults), for the
 // settings page and the editor. body: its wings' span at size 1, in sprite px (Pet::fly's span)
 std::string fly_json(const Pack &P);
+// {"jump":..,"hops":..,"climbs":..,"runs":..}: pack.lua's `move`
+std::string move_json(const Pack &P);
 
 } // namespace obspet

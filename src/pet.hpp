@@ -177,8 +177,8 @@ enum class Hear { Both, Stream, Me, Off };
 
 enum class Mode { Ground, Move, Air };
 
-// How a pet flies: its character's `fly` (pack.lua), with whatever its own settings change ("fly",
-// "fly_wings", ... for pet 1; "fly2", ... for pet 2). Worked out in Pet::update (fly_rules).
+// How a pet flies: its character's `fly` (pack.lua), with how much it flies changed by its own
+// settings ("fly", "fly_often", ... for pet 1; "fly2", ... for pet 2). Worked out in read_fly.
 struct FlyRules {
 	bool on = false;
 	wings::Look look;              // its wings (span in sprite px)
@@ -188,6 +188,12 @@ struct FlyRules {
 	double flap = 1;               // how fast it flaps, times the wings' own speed
 	bool jumps = true;             // its jumps are flown
 	double at_x = 0, at_y = 0;     // where the wings join its back: sprite px forward of its middle, up from its feet
+};
+// How it gets about on its feet: its character's `move` and speeds, or this pet's own (read_move)
+struct MoveRules {
+	double walk = 1, run = 1;      // its walking and running speeds, times its character's
+	double jump = 1;               // how high it jumps, times the usual
+	double hops = 1, climbs = 1, runs = 1;   // how often it hops, jumps up onto things, and runs (1: as most pets)
 };
 // A flight under way, and its wings. Flying about ("cruise") is Mode::Air, like a jump, so alerts and
 // chat reactions wait for it, and it comes down early when one is waiting (tick_cruise).
@@ -400,6 +406,7 @@ struct Pet {
 	// flying (pet.cpp, "flying"): how it flies, the flight under way, and its wings' frames
 	FlyRules fly;
 	Flight fl;
+	MoveRules mv;
 	gs_texture_t *wing_tex = nullptr;
 	wings::Strip wing_meta;            // the frames' size and root (its pixels are dropped once it's a texture)
 	wings::Look wing_drawn;            // what wing_tex shows
@@ -627,6 +634,8 @@ void give_ball(Pet &d, const std::string &user, const std::string &color);   // 
 void take_off(Pet &d);             // flies about for a while, then lands (a pet that flies)
 bool can_fly(const Pet &d);         // flies, and has room over the floor to
 void make_wings(Pet &d);            // graphics thread: wing_tex for fly.look, if that changed
+// a character's own wings (pack.lua's fly.image), ready to draw (empty: it has none, or it won't load)
+wings::Strip own_wing_strip(const Pack &P);
 bool start_stunt(Pet &d);   // from react: true when one runs (it then does nothing else)
 void tick_stunt(Pet &d, double dt);
 void end_stunt(Pet &d);     // drops one under way (leaving the screen), with nothing left over

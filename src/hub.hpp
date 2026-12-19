@@ -147,6 +147,12 @@ struct HubStatus {
 	// what a sign-in made before a feature needed it can't do yet ("" = all there): signing in with
 	// that platform again turns it on
 	std::string twitch_missing, kick_missing, youtube_missing;
+	// One sign-in for both plugins: a platform's sign-in Sintools lends (made there), and Sintools'
+	// sign-in that OBSPETS can't use yet (made before, for Sintools only: its name, "" = none).
+	// both: Sintools is installed and shares, so a sign-in here is for it too.
+	bool twitch_shared = false, kick_shared = false, youtube_shared = false;
+	std::string twitch_theirs, kick_theirs, youtube_theirs;
+	bool both = false;
 	// Kick's chat socket, for OBSPETS Chat: the key and cluster Kick uses now, and the signed-in
 	// channel's ids (so the page needn't look them up on kick.com)
 	std::string kick_key, kick_cluster, kick_channel_id, kick_room;
@@ -236,6 +242,11 @@ public:
 	// obspet_yt event sends them (oldest first).
 	std::string youtube_recent();
 
+	// One sign-in for both plugins (obs-shared/sintools-chat/account.hpp): Sintools asks
+	std::string signins_json();                       // "signins": OBSPETS' own sign-ins
+	std::string lend_json(const std::string &args);   // "token" (blocks; not the UI thread)
+	void sign_out_lent(const std::string &platform);  // "signin" {do: sign_out}: Sintools signed out of it
+
 	static std::string backend();   // https://sindruid.com, or OBSPET_BACKEND for testing
 
 private:
@@ -245,7 +256,10 @@ private:
 		double expires_at = 0;                 // wall clock (s since epoch)
 		std::string channel_id, chatroom_id;   // Kick: the ids its chat socket needs
 		std::string name;                      // YouTube: the channel's name (login is its handle)
+		std::string products;                  // who the tokens are for: "obspet,sintools" ("" = OBSPETS only)
+		bool borrowed = false;                 // Sintools' sign-in, lent: no refresh token here, never saved
 		bool on() const { return !access.empty(); }
+		bool own() const { return on() && !borrowed; }
 	};
 	struct Account {
 		std::string api_token;
@@ -271,6 +285,12 @@ private:
 	std::vector<std::string> platforms_on(bool rewards = false);
 
 	void worker_loop();
+	void sync_borrowed();                     // (worker) borrows what Sintools lends, lets go of what it doesn't
+	void handoff(const std::string &args);    // (worker) Sintools signed in for both
+	std::string their_[3];                    // HubStatus' *_theirs (with m_ held)
+	bool shares_ = false;
+	double synced_at_ = -1e9;
+	std::atomic<bool> sync_due_{true};
 	void mood_loop();
 	void twitch_loop();
 	void kick_loop();
@@ -282,7 +302,9 @@ private:
 	void load_account_from(obs_data_t *d);
 	void save_account();
 	bool refresh(const std::string &pf, const std::string &stale);   // worker or a platform's thread
-	void drop(const std::string &pf, const std::string &why);        // forget one platform's sign-in
+	// forget one platform's sign-in (revoke: YouTube's grant ends with Google too, when it was disconnected
+	// on the website; not when it was only swapped for another channel, or lent)
+	void drop(const std::string &pf, const std::string &why, bool revoke = true);
 	// a sign-out sindruid.com or Google didn't hear (offline): kept encrypted, tried again at each start
 	bool site_signout(const std::string &api_token, bool youtube);
 	void add_pending_signout(const std::string &api_token, bool youtube, const std::string &revoke);

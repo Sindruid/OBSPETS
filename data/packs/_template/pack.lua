@@ -116,14 +116,20 @@ return {
 		spark = "#ece4de", z = "#ece4de",
 	},
 
+	-- How it gets about, each 1 as most pets: how high it jumps (0.3 .. 2.5), and how often it hops
+	-- on the spot, climbs up onto things and runs rather than walks (0 never .. 3).
+	-- move = { jump = 1, hops = 1, climbs = 1, runs = 1 },
+
 	-- Flying: wings that come out only while it flies. Leave it out and it stays on the ground
-	-- (each pet can still be set to fly in OBSPETS Settings, Pets, Flying). Every field is optional.
+	-- (each pet can still be set to fly in OBSPETS Settings, Sources, Movement). Every field is optional.
 	-- fly = {
-	--	wings = "dragon",   -- dragon, bat, feather, fairy, or none (it floats)
+	--	wings = "dragon",   -- dragon, bat, feather, fairy, own (wings.png, below), or none (it floats)
 	--	color = "#7db4de", edge = "#1f2633",   -- the wings, and their bones or feather lines
 	--	often = 0.35,       -- 0: only where it would jump .. 1: takes off as often as it walks about
 	--	high = 0.5, secs = 8, jumps = true, size = 1, flap = 1,
 	--	at = { 1, 12 },     -- where the wings join its back: forward of its middle, up from its feet
+	--	-- its own wings (wings = "own"): one wing's frames side by side, drawn for a pet facing right
+	--	image = "wings.png", frames = 6, glide = 3, joint = { 20, 18 }, behind = true,
 	-- },
 
 	-- The little pixel marks, redrawn if you like: rows of "#" (filled) and "." (empty).

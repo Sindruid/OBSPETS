@@ -670,7 +670,7 @@ static void walk_to(Pet &d, double tx, const std::string &kind, Next done)
 	d.tx = tx;
 	d.done = std::move(done);
 	d.has_timer = false;
-	d.speed = (kind == "run" ? d.pack->run : d.pack->walk) * d.px;
+	d.speed = (kind == "run" ? d.pack->run * d.mv.run : d.pack->walk * d.mv.walk) * d.px;
 }
 
 // A jump along a parabola to (tx, ty). `peak` < 0: enough to clear the destination.
@@ -699,6 +699,8 @@ static void leap(Pet &d, double tx, double ty, On dest, double peak, Next done)
 	d.ay1 = ty;
 	d.air = 0;
 	d.peak = peak >= 0 ? peak : rise * 0.6 + 14 * d.S;
+	if (d.mv.jump != 1)   // (a character or pet set to jump higher or lower; enough to clear the way up, always)
+		d.peak = std::max(peak >= 0 ? 0.0 : rise * 0.6 + 4 * d.S, d.peak * d.mv.jump);
 	if (d.fl.winged)
 		d.peak = d.peak * 1.25 + 4 * d.S;
 	d.T = 0.4 + (rise + std::abs(ty - d.y)) / 3200 + std::abs(tx - d.x) / 2600 + d.peak / 2400;
@@ -999,13 +1001,13 @@ void decide(Pet &d)
 	} else if (d.on == On::Perch && d.has_perch) {
 		acts = {{30, IDLE}, {18, LOOK}, {12, CLEAN}, {14 * z, SLEEP}, {12 * e, WALK}, {5 * e, PAW}, {9, LEAVE}, {14 * f, FLY}};
 	} else {
-		acts = {{26, IDLE}, {16, LOOK}, {12, CLEAN}, {22 * e, WALK}, {4 * e, RUN}, {9 * z, SLEEP}, {6 * e, PAW}, {5 * e, HOP}, {30 * f, FLY}};
+		acts = {{26, IDLE}, {16, LOOK}, {12, CLEAN}, {22 * e, WALK}, {4 * e * d.mv.runs, RUN}, {9 * z, SLEEP}, {6 * e, PAW}, {5 * e * d.mv.hops, HOP}, {30 * f, FLY}};
 		Plan p;
 		if (visit_plan(d, p) && d.now >= d.stay_down)
-			acts.push_back({40 * d.visit, VISIT});
+			acts.push_back({40 * d.visit * std::min(1.5, d.mv.climbs), VISIT});
 		Climb c;
 		if (climb_plan(d, c) && d.now >= d.stay_down)
-			acts.push_back({14, CLIMB});
+			acts.push_back({14 * d.mv.climbs, CLIMB});
 	}
 	double total = 0;
 	for (auto &a : acts)
@@ -3219,7 +3221,7 @@ static void next_spot(Pet &d)
 	f.tx = clampd(tx, x0, x1);
 	f.ty = d.floorY - rnd(lo, hi);
 	// a long way down: wings held out, gliding, now and then
-	if (wings::glides(d.fly.look.style) && f.ty > d.y + 10 * d.S && rnd(0, 1) < 0.7)
+	if (d.wing_meta.can_glide && f.ty > d.y + 10 * d.S && rnd(0, 1) < 0.7)
 		f.glide = f.t + rnd(0.6, 1.5);
 }
 
@@ -3326,7 +3328,7 @@ static void tick_wings(Pet &d, double dt)
 	wings::Style st = d.fly.look.style;
 	// gliding: held out on the way down a long flown jump, and now and then in a flight
 	bool coming_down = !f.cruise && d.prep <= 0 && d.T > 0.8 && d.air > d.T * 0.5;
-	f.gliding = wings::glides(st) && f.open >= 1 && d.mode == Mode::Air && (f.cruise ? f.t < f.glide : coming_down);
+	f.gliding = d.wing_meta.can_glide && f.open >= 1 && d.mode == Mode::Air && (f.cruise ? f.t < f.glide : coming_down);
 	if (!f.gliding) {
 		double up = f.cruise ? (f.vy < -20 * d.S ? 1.35 : 1) : 1.2;   // harder on the way up
 		f.flap = std::fmod(f.flap + dt * wings::flap_hz(st) * d.fly.flap * up, 1.0);

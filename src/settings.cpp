@@ -148,7 +148,7 @@ const char *chat_kind_str(ChatKind k)
 
 bool good_test(const std::string &t)
 {
-	static const std::regex re("^(follow|sub|pet|toy|spin|gift:[0-9]{1,3}|bits:[0-9]{1,6}|raid:[0-9]{1,5}|mood:[a-z_]{1,20})$");
+	static const std::regex re("^(follow|sub|pet|toy|spin|fly|gift:[0-9]{1,3}|bits:[0-9]{1,6}|raid:[0-9]{1,5}|mood:[a-z_]{1,20})$");
 	return std::regex_match(t, re);
 }
 
@@ -328,6 +328,14 @@ std::string account_json(const HubStatus &st)
 	o += ",\"message\":" + jstr(st.message);
 	o += ",\"twitch_missing\":" + jstr(st.twitch_missing);
 	o += ",\"kick_missing\":" + jstr(st.kick_missing);
+	// one sign-in for both plugins: lent by Sintools / Sintools' that OBSPETS can't use yet / a sign-in here is for Sintools too
+	o += ",\"twitch_shared\":" + std::string(st.twitch_shared ? "true" : "false");
+	o += ",\"kick_shared\":" + std::string(st.kick_shared ? "true" : "false");
+	o += ",\"youtube_shared\":" + std::string(st.youtube_shared ? "true" : "false");
+	o += ",\"twitch_theirs\":" + jstr(st.twitch_theirs);
+	o += ",\"kick_theirs\":" + jstr(st.kick_theirs);
+	o += ",\"youtube_theirs\":" + jstr(st.youtube_theirs);
+	o += ",\"both\":" + std::string(st.both ? "true" : "false");
 	o += ",\"moods_server_on\":" + std::string(st.moods_server_on ? "true" : "false");
 	o += ",\"mood_note\":" + jstr(st.mood_note);
 	// the channel-point rewards by kind (REWARD_KINDS): each one's title and state on each platform
@@ -511,7 +519,8 @@ HttpResp handle_state(const HttpReq &r)
 		packs_json += (i ? "," : "") + std::string("{\"id\":") + jstr(packs[i].id) + ",\"name\":" + jstr(name) +
 			      ",\"user\":" + (packs[i].user ? "true" : "false") + ",\"ok\":" + (P ? "true" : "false") +
 			      ",\"nsounds\":" + std::to_string(P ? P->nsounds : 0) + ",\"hat\":" + (P && !P->hat.image.empty() ? "true" : "false") +
-			      ",\"cant\":" + cant_json(P.get()) + ",\"fly\":" + (P ? fly_json(*P) : std::string("null")) + "}";
+			      ",\"cant\":" + cant_json(P.get()) + ",\"fly\":" + (P ? fly_json(*P) : std::string("null")) +
+			      ",\"move\":" + (P ? move_json(*P) : std::string("null")) + "}";
 	}
 	packs_json += "]";
 
@@ -532,11 +541,25 @@ HttpResp handle_state(const HttpReq &r)
 	return json_resp(o);
 }
 
-// A flying pet's wings, drawn by the plugin (wings.hpp), for the settings page's preview:
-// ?style=dragon&color=7db4de&edge=auto&span=24 -> {"fw","fh","rx","ry","n","w","h","rgba": base64}
+// A flying pet's wings, drawn by the plugin (wings.hpp), for the previews on the settings page and in
+// Characters: ?style=dragon&color=7db4de&edge=auto&span=24, or ?style=own&pack=<id> for a character's
+// own drawing -> {"fw","fh","rx","ry","n","flaps","glide","fold1","fold2","glides","w","h","rgba": base64}
 static HttpResp handle_wings(const HttpReq &r)
 {
 	wings::Look L;
+	wings::Strip own;
+	bool is_own = r.q("style") == "own";
+	if (is_own) {
+		for (auto &e : list_packs()) {
+			if (e.id != r.q("pack"))
+				continue;
+			std::string err;
+			auto P = load_pack(e.path, err);
+			if (P && !P->fly.image.empty())
+				own = own_wing_strip(*P);
+			break;
+		}
+	}
 	L.style = wings::style_of(r.q("style"));
 	auto hex = [](std::string h, uint32_t &out) {
 		if (!h.empty() && h[0] == '#')
@@ -551,7 +574,7 @@ static HttpResp handle_wings(const HttpReq &r)
 	L.edge_auto = !hex(r.q("edge"), L.edge);
 	double span = atof(r.q("span").c_str());
 	L.span = std::clamp(std::isfinite(span) ? std::round(span) : 24.0, 6.0, 140.0);
-	wings::Strip st = wings::make(L);
+	wings::Strip st = is_own ? own : wings::make(L);
 	if (st.empty())
 		return json_resp("{\"n\":0}");
 	static const char *B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -565,9 +588,11 @@ static HttpResp handle_wings(const HttpReq &r)
 		b64 += i + 1 < px.size() ? B64[(v >> 6) & 63] : '=';
 		b64 += i + 2 < px.size() ? B64[v & 63] : '=';
 	}
-	char head[256];
-	snprintf(head, sizeof head, "{\"fw\":%d,\"fh\":%d,\"rx\":%g,\"ry\":%g,\"n\":%d,\"w\":%d,\"h\":%d,\"rgba\":\"", st.fw, st.fh, st.rx, st.ry,
-		 wings::NFRAMES, st.img.w, st.img.h);
+	char head[320];
+	snprintf(head, sizeof head,
+		 "{\"fw\":%d,\"fh\":%d,\"rx\":%g,\"ry\":%g,\"n\":%d,\"flaps\":%d,\"glide\":%d,\"fold1\":%d,\"fold2\":%d,\"glides\":%s,"
+		 "\"w\":%d,\"h\":%d,\"rgba\":\"",
+		 st.fw, st.fh, st.rx, st.ry, st.n, st.flaps, st.glide, st.fold1, st.fold2, st.can_glide ? "true" : "false", st.img.w, st.img.h);
 	return json_resp(head + b64 + "\"}");
 }
 

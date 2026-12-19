@@ -744,7 +744,7 @@ static void draw_wing(Pet &d, int row, double left, double top, double w, double
 	const Flight &f = d.fl;
 	if (!d.wing_tex || !m.fw || f.open < 0.12 || !d.fly.on)
 		return;
-	int fi = f.open < 0.5 ? wings::FOLD1 : f.open < 0.9 ? wings::FOLD2 : f.gliding ? wings::GLIDE : (int)(f.flap * wings::FLAPS) % wings::FLAPS;
+	int fi = f.open < 0.5 ? m.fold1 : f.open < 0.9 ? m.fold2 : f.gliding ? m.glide : (int)(f.flap * m.flaps) % std::max(1, m.flaps);
 	const Pack &P = *d.pack;
 	double kx = w / P.cw, ky = h / P.ch;   // screen px per sprite px
 	// the root, in the cell's pixels from its top-left
@@ -761,7 +761,7 @@ static void draw_wing(Pet &d, int row, double left, double top, double w, double
 	vec4_set(&v, (float)(fi * m.fw), (float)(row * m.fh), (float)m.fw, (float)m.fh);
 	gs_effect_set_vec4(d.p_frame, &v);
 	vec2 ts;
-	vec2_set(&ts, (float)(m.fw * wings::NFRAMES), (float)(m.fh * 2));
+	vec2_set(&ts, (float)(m.fw * m.n), (float)(m.fh * 2));
 	gs_effect_set_vec2(d.p_texsize, &ts);
 	gs_effect_set_float(d.p_flip, wflip ? 1.0f : 0.0f);
 	gs_effect_set_texture(d.p_image, d.wing_tex);

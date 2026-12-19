@@ -1,7 +1,7 @@
 -- Frost: Nova the husky (LuizMelo's Pet Dogs Pack, CC0) as a little ice dragon, bundled with OBSPETS.
 -- Dragon wings come out only while it flies. See LICENSE.txt. To change it, open it in OBSPETS
 -- Settings, Characters (a change saves your own copy). Each pet can change how it flies in
--- OBSPETS Settings, Pets, Flying.
+-- OBSPETS Settings, Sources, Movement; its wings in Characters, Movement.
 return {
 	name = "Frost",
 	describe = "a midnight-blue siberian husky with amber eyes and icy dragon wings, pixel art",
@@ -37,7 +37,7 @@ return {
 	},
 	body = { half = 16, top = 24, top_asleep = 8, head = 13, paw = { 17, 8 }, shadow = 15 },
 
-	-- how it flies (each pet can change any of this in OBSPETS Settings, Pets, Flying)
+	-- how it flies (each pet can fly more or less in OBSPETS Settings, Sources, Movement)
 	fly = {
 		wings = "dragon",     -- dragon, bat, feather, fairy, or none (it floats)
 		color = "#7db4de",    -- the membrane: icy blue

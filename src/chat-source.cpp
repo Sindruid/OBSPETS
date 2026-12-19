@@ -195,6 +195,17 @@ std::string provider(const std::string &what, const std::string &args)
 	}
 	if (what == "youtube_recent")
 		return Hub::get().youtube_recent();
+	// one sign-in for both plugins (Sintools asks: never on OBS's UI thread)
+	if (what == "signins")
+		return Hub::get().signins_json();
+	if (what == "token")
+		return Hub::get().lend_json(args);
+	if (what == "signin") {
+		Data a = data_json(args);
+		if (a && str(a.get(), "do") == "sign_out")
+			Hub::get().sign_out_lent(str(a.get(), "platform"));
+		return "{\"ok\":true}";
+	}
 	return "";
 }
 

@@ -31,7 +31,9 @@ In the pet's properties, click **Edit characters** (or **OBSPETS Settings → Ch
 - **One animation at a time:** drop a PNG strip, an animated GIF or several frame files on a slot. A file named after a slot (`fox_walk.gif`, `Run.png`) finds its slot from anywhere on the page. Frames are trimmed to the drawing, stood on the floor, centered, and shrunk back from 2× or 3×, so art from different places lines up. **Position** nudges an animation, **Mirror it** turns one drawn the other way, and right-click drops a frame. An empty slot borrows another animation.
 - **Sounds:** drop any sound the browser plays on a role, or click **+ Add**. It's trimmed, set to a stream-friendly loudness and saved as a 48 kHz `.wav`. **Built-in sounds** picks the set for roles with none of their own: **Soft**, **Cat**, **Dog** or **None**. A role can also be **Silent**, or share another role's sounds.
 - **Hat:** the built-in **Christmas** hat, or your own (a PNG, GIF or WebP drawn for a pet facing right). It finds the head in every frame and keeps the hat clear of the eyes. Where **the hat** sits on a head is set once for every character (`plugin_config\obspet\hats\<hat>.json`). **The character**'s size, tilt and moves (overall, or under **Each animation**) apply to every hat it wears. Drag the hat on the preview (Shift: in every animation), nudge it with the arrow keys, or use **Size** (100% is a brim a little wider than the head). **Auto** goes back to the fit.
-- **Details:** the name, what it is and its personality (for chat reactions), which way the drawings face, the body measurements, and walking speed.
+- **Movement:** how it walks, jumps and flies, with the preview playing what you change (**Walk**, **Run**, **Jump**, **Fly**). Walking and running speed and how often it runs; how high it jumps, and how often it hops and climbs onto things; and **It can fly**. Flying has the wings (**Dragon**, **Bat**, **Feathered**, **Fairy**, **Your own** or **No wings**), their colors, size and flap speed, where they attach (drag them on the preview, or the arrow keys), its body while flying, and how often, how high and how long it flies.
+- **Your own wings:** drop one wing's frames on **Your own** (a PNG strip, a GIF or several frames), drawn for a pet facing right, from the first frame of a flap to the last. Or start from a built-in style with **Copy its frames**, then change them in any art program with **Show file**: coming back to the page takes the change. Click the spot of the drawing that joins its back, and pick the frame it holds while gliding, if any. A darker copy goes behind its body as its other wing.
+- **Details:** the name, what it is and its personality (for chat reactions), which way the drawings face, and the body measurements.
 - **Try it in OBS** plays a reaction on the pets that show this character. **Show on my Pet** switches every pet to it. **⋯ → Export** saves it as a `.zip` to share, and **Import** adds one.
 
 A character's `.history/` keeps its last 10 editing sessions (a session ends after 10 minutes without a change). A deleted character stays in `.trash/` in your packs folder for 30 days.
@@ -44,6 +46,7 @@ A character made in the editor also has the editor's own files:
 | `anims/<slot>.png` | One strip per animation, and per jump pose with its own drawing. |
 | `sounds/<role>/*.wav` | The sounds. |
 | `hat.png` | The hat as worn. `pack.json`'s `hat` says which one, its size and every move. |
+| `wings.png` | Its own wings, if it has any: one wing's frames side by side. |
 | `source/sheet.png` | The sprite sheet the animations were picked from, if any. Not exported. |
 | `sheet.png`, `pack.lua` | Written on every save. Don't edit them by hand. |
 
@@ -126,6 +129,8 @@ The `body` measurements are in sprite pixels, from the middle of the cell's bott
 
 Without `body`, the defaults fit a character about 18 px wide and 15 px tall in a 32 px cell, scaled to your cell height. `speed = { walk = 24, run = 70 }` sets the walking and running speed in sprite pixels a second; those are the 32 px defaults, and they scale with the height too.
 
+`move` sets how it gets about, each 1 as most pets: `move = { jump = 1.4, hops = 2, climbs = 0.5, runs = 1 }`. `jump` is how high it jumps (0.3 to 2.5); `hops` (a little jump on the spot), `climbs` (up onto the chat and ledges) and `runs` (rather than walking) are how often, from 0 (never) to 3.
+
 ### Who it is (chat moods)
 
 Signed in, the pet can react to your chat: it sends recent chat to sindruid.com, and an AI picks one of the pet's reactions. These optional fields tell the AI who your character is:
@@ -180,11 +185,11 @@ Files are looked for in `sound_dir`, relative to the pack's folder, or in the pa
 
 ### Flying
 
-Any pet can fly: each pet's **Flying** panel (OBSPETS Settings → Pets) turns it on and changes how it flies. A character can also fly by itself, with `fly` in its `pack.lua`. That sets how it flies unless a pet's settings change it:
+A character flies with `fly` in its `pack.lua` (the editor's **Movement** writes it). Each pet showing it can still fly more or less, or not at all, in OBSPETS Settings → Sources → **Movement**, and any pet can be set to fly there with its character's wings. The wings themselves are the character's:
 
 ```lua
 fly = {
-	wings = "dragon",     -- dragon, bat, feather, fairy, or none (it floats)
+	wings = "dragon",     -- dragon, bat, feather, fairy, own (its own drawing: below), or none (it floats)
 	color = "#7db4de",    -- the membrane or feathers (left out: the wings' own color)
 	edge = "#1f2633",     -- the bones or feather lines (left out: a darker shade of color)
 	size = 1,             -- the wings' span, times what suits its body (0.4 to 2.5)
@@ -197,9 +202,25 @@ fly = {
 },
 ```
 
-`fly = true` is all the defaults. Every field can be left out. Without `at`, the wings join its back over its shoulders, worked out from `body`.
+`fly = true` is all the defaults, and `on = false` keeps the rest for later. Every field can be left out. Without `at`, the wings join its back over its shoulders, worked out from `body`.
 
-- **The wings** are drawn by OBSPETS in the pet's own pixels, so they match any character at any size: one wing over the pet and the other, a little darker, behind it. They unfold as it takes off and fold away once it lands. A dragon or a bird glides now and then; a bat and a fairy keep flapping.
+Its own wings: `wings = "own"`, and a picture of one wing's frames side by side, drawn for a pet facing right:
+
+```lua
+fly = {
+	wings = "own",
+	image = "wings.png",  -- the frames side by side, all the same size (up to 24): one flap, start to end
+	frames = 9,
+	glide = 9,            -- the frame it holds its wings out in, gliding (from 1; left out: it never glides)
+	joint = { 25, 25 },   -- the pixel of a frame that sits on its back (left out: its bottom right corner)
+	behind = true,        -- a darker copy behind its body, as its other wing
+	at = { 1, 18 },       -- where that joint goes on the pet, as above
+},
+```
+
+Own wings are shown at the pet's own pixel size (`size` and the colors are for the built-in styles), unfold from the glide frame (or the first) as it takes off, and beat once through the frames per flap: about twice a second, times `flap`.
+
+- **The wings** are drawn by OBSPETS in the pet's own pixels, so they match any character at any size: one wing over the pet and the other, a little darker, behind it. They unfold as it takes off and fold away once it lands. A dragon or a bird glides now and then; a bat and a fairy keep flapping (own wings glide if they have a glide frame).
 - **A flight:** it crouches and springs up, flies from spot to spot over its box, hovers a moment, then after about `secs` lands on the floor, the chat or a source it may sit on. An alert, a chat reaction, a ball or a spin brings it straight down first.
 - **Its pose:** the `fly` pose, or `rise` and `fall`. Its `flap` sound plays as it takes off.
 

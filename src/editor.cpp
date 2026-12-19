@@ -33,17 +33,18 @@ bool good_id(const std::string &id)
 }
 
 // the only files a pack made in the editor has (source/sheet.png: the sprite sheet its animations
-// were picked from, so the sheet dialog opens again; Export leaves it out. hat.png: its hat)
+// were picked from, so the sheet dialog opens again; Export leaves it out. hat.png: its hat.
+// wings.png: its own wings' frames)
 bool good_path(const std::string &p)
 {
-	static const std::regex re("^(pack\\.json|pack\\.lua|sheet\\.png|hat\\.png|source/sheet\\.png|anims/[a-z0-9]{1,16}\\.png|"
+	static const std::regex re("^(pack\\.json|pack\\.lua|sheet\\.png|hat\\.png|wings\\.png|source/sheet\\.png|anims/[a-z0-9]{1,16}\\.png|"
 				   "sounds/[a-z]{1,16}/[a-z0-9][a-z0-9_-]{0,47}\\.wav)$");
 	return std::regex_match(p, re);
 }
 
 bool good_test(const std::string &t)
 {
-	static const std::regex re("^(follow|sub|pet|toy|spin|gift:[0-9]{1,3}|bits:[0-9]{1,6}|raid:[0-9]{1,5}|mood:[a-z_]{1,20})$");
+	static const std::regex re("^(follow|sub|pet|toy|spin|fly|gift:[0-9]{1,3}|bits:[0-9]{1,6}|raid:[0-9]{1,5}|mood:[a-z_]{1,20})$");
 	return std::regex_match(t, re);
 }
 
@@ -371,6 +372,7 @@ std::string pack_json(const PackEntry &e)
 	o += ",\"body\":{\"half\":" + num(P->half) + ",\"top\":" + num(P->top) + ",\"top_asleep\":" + num(P->top_asleep) +
 	     ",\"head\":" + num(P->head) + ",\"paw\":[" + num(P->paw_x) + "," + num(P->paw_y) + "],\"shadow\":" + num(P->shadow) + "}";
 	o += ",\"speed\":{\"walk\":" + num(P->walk) + ",\"run\":" + num(P->run) + "}";
+	o += ",\"move\":" + move_json(*P);
 	o += ",\"anims\":{";
 	bool first = true;
 	for (auto &k : P->own_anims) {
@@ -664,6 +666,16 @@ HttpResp editor_api(const HttpReq &r)
 			if (!media(b))
 				return fail(404, "no hat");
 			return bytes(std::move(b), "hat.png");
+		}
+		if (what == "wings-of") {   // the wings a pack.lua draws itself (fly.image)
+			if (!e)
+				return fail(404, "no such character");
+			std::string err;
+			auto P = load_pack(e->path, err);
+			std::string b = P && !P->fly.image.empty() ? read_all(P->fly.image) : "";
+			if (!media(b))
+				return fail(404, "no wings of its own");
+			return bytes(std::move(b), "wings.png");
 		}
 		if (what == "sound") {
 			if (!e)

@@ -709,9 +709,9 @@ std::shared_ptr<Pack> load_pack(const std::string &dir_in, std::string &err)
 			lua_pop(s, 1);
 			std::string w = l.get_str(t, "wings");
 			if (!w.empty()) {
-				static const char *const STYLES[] = {"dragon", "bat", "feather", "fairy", "none"};
+				static const char *const STYLES[] = {"dragon", "bat", "feather", "fairy", "none", "own"};
 				if (std::find_if(std::begin(STYLES), std::end(STYLES), [&](const char *x) { return w == x; }) == std::end(STYLES))
-					warn_("fly.wings isn't dragon, bat, feather, fairy or none: " + w);
+					warn_("fly.wings isn't dragon, bat, feather, fairy, own or none: " + w);
 				else
 					f.wings = w;
 			}
@@ -749,11 +749,64 @@ std::shared_ptr<Pack> load_pack(const std::string &dir_in, std::string &err)
 				}
 			}
 			lua_pop(s, 1);
+			// its own wings: image = "wings.png", frames = 6, glide = 3, joint = { x, y }, behind = true
+			std::string img = in_dir(l.get_str(t, "image"), dir);
+			if (!img.empty()) {
+				int iw = 0, ih = 0;
+				if (!file_exists(img))
+					warn_("the wings' picture isn't there: " + img);
+				else if (!png_size(img, iw, ih))
+					warn_("the wings' picture isn't a PNG: " + img);
+				else {
+					f.image = img;
+					if (l.get_num(t, "frames", v))
+						f.frames = (int)sane(std::round(v), 1, 24, 1);
+					f.frames = std::min(f.frames, std::max(1, iw));
+					if (l.get_num(t, "glide", v) && v >= 1 && v <= f.frames)
+						f.glide = (int)std::round(v) - 1;   // (pack.lua counts from 1)
+					f.joint_x = (double)iw / f.frames;   // (unless it says: the bottom right, where a wing drawn
+					f.joint_y = ih;                     // for a pet facing right meets its back)
+					if (l.field(t, "joint") == LUA_TTABLE) {
+						double x = 0, y = 0;
+						if (l.get_numi(-1, 1, x) && l.get_numi(-1, 2, y)) {
+							f.joint_x = sane(x, 0, 512, 0);
+							f.joint_y = sane(y, 0, 512, 0);
+						}
+					}
+					lua_pop(s, 1);
+					l.field(t, "behind");
+					if (lua_type(s, -1) == LUA_TBOOLEAN)
+						f.behind = lua_toboolean(s, -1);
+					lua_pop(s, 1);
+				}
+			}
+			if (f.wings == "own" && f.image.empty()) {
+				if (img.empty())
+					warn_("fly.wings is \"own\" but there's no fly.image: it flies with dragon wings");
+				f.wings = "dragon";
+			}
 		} else if (ft != LUA_TNIL) {
 			warn_("fly isn't a table: fly = { wings = \"dragon\", ... }");
 		}
 		lua_pop(s, 1);
 	}
+
+	// on its feet: move = { jump = 1, hops = 1, climbs = 1, runs = 1 }
+	if (int mt = l.field(T, "move"); mt == LUA_TTABLE) {
+		int t = lua_gettop(s);
+		double v;
+		if (l.get_num(t, "jump", v))
+			P->move.jump = sane(v, 0.3, 2.5, 1);
+		if (l.get_num(t, "hops", v))
+			P->move.hops = sane(v, 0, 3, 1);
+		if (l.get_num(t, "climbs", v))
+			P->move.climbs = sane(v, 0, 3, 1);
+		if (l.get_num(t, "runs", v))
+			P->move.runs = sane(v, 0, 3, 1);
+	} else if (mt != LUA_TNIL) {
+		warn_("move isn't a table: move = { jump = 1, hops = 1, climbs = 1, runs = 1 }");
+	}
+	lua_pop(s, 1);
 
 	// colors and marks
 	l.field(T, "colors");
@@ -911,14 +964,29 @@ std::shared_ptr<Pack> load_pack(const std::string &dir_in, std::string &err)
 std::string fly_json(const Pack &P)
 {
 	const Fly &f = P.fly;
-	char b[512];
+	char b[768];
+	std::string own = "null";   // its own wings: how its picture is laid out (the picture: the editor's wings-of)
+	if (!f.image.empty()) {
+		char o[160];
+		snprintf(o, sizeof o, "{\"frames\":%d,\"glide\":%d,\"joint\":[%g,%g],\"behind\":%s}", f.frames, f.glide, f.joint_x,
+			 f.joint_y, f.behind ? "true" : "false");
+		own = o;
+	}
 	snprintf(b, sizeof b,
 		 "{\"on\":%s,\"wings\":\"%s\",\"color\":\"%s\",\"edge\":\"%s\",\"size\":%g,\"often\":%g,\"high\":%g,\"secs\":%g,"
-		 "\"jumps\":%s,\"flap\":%g,\"at\":%s,\"pose\":%s,\"body\":%g}",
+		 "\"jumps\":%s,\"flap\":%g,\"at\":%s,\"pose\":%s,\"body\":%g,\"own\":%s}",
 		 f.on ? "true" : "false", f.wings.c_str(), f.color.c_str(), f.edge.c_str(), f.size, f.often, f.high, f.secs,
 		 f.jumps ? "true" : "false", f.flap,
 		 f.has_at ? ("[" + std::to_string(f.at_x) + "," + std::to_string(f.at_y) + "]").c_str() : "null",
-		 P.own_poses.count("fly") ? "true" : "false", std::max(P.half * 1.3, P.top));
+		 P.own_poses.count("fly") ? "true" : "false", std::max(P.half * 1.3, P.top), own.c_str());
+	return b;
+}
+
+std::string move_json(const Pack &P)
+{
+	char b[160];
+	snprintf(b, sizeof b, "{\"jump\":%g,\"hops\":%g,\"climbs\":%g,\"runs\":%g}", P.move.jump, P.move.hops, P.move.climbs,
+		 P.move.runs);
 	return b;
 }
 

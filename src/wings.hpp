@@ -13,15 +13,19 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
 namespace obspet::wings {
 
-enum class Style { None, Dragon, Bat, Feather, Fairy };
+// Own: the character's own drawing (pack.lua's fly.image, a strip of frames: from_frames below)
+enum class Style { None, Dragon, Bat, Feather, Fairy, Own };
 
 inline Style style_of(const std::string &s)
 {
+	if (s == "own" || s == "custom" || s == "drawn")
+		return Style::Own;
 	if (s == "dragon")
 		return Style::Dragon;
 	if (s == "bat")
@@ -39,6 +43,7 @@ inline const char *style_name(Style s)
 	case Style::Bat: return "bat";
 	case Style::Feather: return "feather";
 	case Style::Fairy: return "fairy";
+	case Style::Own: return "own";
 	default: return "none";
 	}
 }
@@ -61,6 +66,7 @@ inline double flap_hz(Style s)
 	case Style::Bat: return 3.4;
 	case Style::Feather: return 2.3;
 	case Style::Fairy: return 9;
+	case Style::Own: return 2;   // (one flap: its frames once through)
 	default: return 1.2;
 	}
 }
@@ -73,9 +79,10 @@ struct Look {
 	uint32_t edge = 0;           // the bones, the feather lines (edge_auto: a darker color)
 	bool edge_auto = true;
 	double span = 24;            // root to tip, in sprite pixels
+	std::string own;             // Style::Own: which drawing (its file and layout), so a changed one is made again
 	bool operator==(const Look &o) const
 	{
-		return style == o.style && color == o.color && edge == o.edge && edge_auto == o.edge_auto && span == o.span;
+		return style == o.style && color == o.color && edge == o.edge && edge_auto == o.edge_auto && span == o.span && own == o.own;
 	}
 	bool operator!=(const Look &o) const { return !(*this == o); }
 };
@@ -83,14 +90,19 @@ struct Look {
 // The frames: FLAPS across one flap (0: wings all the way up), then GLIDE (held out), then two
 // half-open ones the wings come out and fold away through (FOLD1 the smaller). Row 0 is the near
 // wing, row 1 the far one. (rx, ry): the root, in a frame's pixels from its top-left.
+// A character's own wings (from_frames) have as many flap frames as it drew, so a Strip says where
+// each kind of frame is.
 inline const int FLAPS = 8;
 inline const int GLIDE = FLAPS, FOLD1 = FLAPS + 1, FOLD2 = FLAPS + 2, NFRAMES = FLAPS + 3;
 struct Strip {
 	m3d::Image img;
 	int fw = 0, fh = 0;
 	double rx = 0, ry = 0;
+	int flaps = FLAPS, glide = GLIDE, fold1 = FOLD1, fold2 = FOLD2, n = NFRAMES;
+	bool can_glide = false;   // it holds its wings out now and then (glides(), or its own glide frame)
 	bool empty() const { return img.empty(); }
 };
+inline const int MAX_OWN_FRAMES = 24;
 
 namespace detail {
 
@@ -252,13 +264,14 @@ inline Strip make(const Look &L)
 {
 	using namespace detail;
 	Strip st;
-	if (L.style == Style::None)
+	if (L.style == Style::None || L.style == Style::Own)   // (own wings: from_frames)
 		return st;
 	const Shape sh = shape(L.style);
 	double span = std::clamp(L.span, 4.0, 160.0);
 	int half = (int)std::ceil(span * 1.12) + 3;
 	st.fw = st.fh = half * 2;
 	st.rx = st.ry = half;
+	st.can_glide = glides(L.style);
 	st.img.reset(st.fw * NFRAMES, st.fh * 2);
 	uint32_t base = L.color & 0xffffff;
 	uint32_t edge = L.edge_auto ? shade(base, L.style == Style::Feather ? 0.72 : 0.5) : (L.edge & 0xffffff);
@@ -382,6 +395,59 @@ inline Strip make(const Look &L)
 				}
 		}
 	}
+	return st;
+}
+
+// A character's own wings: `img` is its frames side by side (n of them, the flap from start to
+// end), each one wing drawn for a pet facing right, with (jx, jy) the pixel that sits on its back.
+// glide: the frame held while it glides (-1: it keeps flapping). The two half-open frames the wings
+// unfold through are the glide frame (or the first) shrunk toward the joint. Row 1, the far wing,
+// is the same drawing a bit darker (behind = false: none).
+inline Strip from_frames(const m3d::Image &img, int n, int glide, double jx, double jy, bool behind)
+{
+	Strip st;
+	n = std::clamp(n, 1, MAX_OWN_FRAMES);
+	if (img.empty() || img.w < n || img.w / n > 512 || img.h > 512)
+		return st;
+	int fw = img.w / n, fh = img.h;
+	st.fw = fw;
+	st.fh = fh;
+	st.rx = std::clamp(jx, 0.0, (double)fw);
+	st.ry = std::clamp(jy, 0.0, (double)fh);
+	st.flaps = n;
+	st.can_glide = glide >= 0 && glide < n;
+	st.glide = n;
+	st.fold1 = n + 1;
+	st.fold2 = n + 2;
+	st.n = n + 3;
+	st.img.reset(fw * st.n, fh * 2);
+	auto put = [&](int fi, int src, double k) {
+		for (int y = 0; y < fh; y++)
+			for (int x = 0; x < fw; x++) {
+				// (shrunk toward the joint: each pixel takes the one it comes from, nearest)
+				int sx = k >= 1 ? x : (int)std::floor(st.rx + (x + 0.5 - st.rx) / k);
+				int sy = k >= 1 ? y : (int)std::floor(st.ry + (y + 0.5 - st.ry) / k);
+				if (sx < 0 || sy < 0 || sx >= fw || sy >= fh)
+					continue;
+				const uint8_t *s = img.at(src * fw + sx, sy);
+				if (!s[3])
+					continue;
+				uint8_t *o = st.img.at(fi * fw + x, y);
+				memcpy(o, s, 4);
+				if (behind) {
+					uint8_t *b = st.img.at(fi * fw + x, fh + y);
+					for (int c = 0; c < 3; c++)
+						b[c] = (uint8_t)std::lround(s[c] * 0.68);
+					b[3] = s[3];
+				}
+			}
+	};
+	for (int i = 0; i < n; i++)
+		put(i, i, 1);
+	int held = st.can_glide ? glide : 0;
+	put(st.glide, held, 1);
+	put(st.fold1, held, 0.4);
+	put(st.fold2, held, 0.72);
 	return st;
 }
 

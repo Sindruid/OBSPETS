@@ -4,6 +4,7 @@
 #include "mood-pace.hpp"
 #include "net.hpp"
 #include "sintools-chat/yt-web.hpp" // (YouTube chat from the public chat page)
+#include "sintools-chat/account.hpp" // (one sign-in for both plugins: ov::borrow, broadcasts)
 
 #include <obs-frontend-api.h>
 #include <util/platform.h>
@@ -55,6 +56,7 @@ static bool twitch_wss(const std::string &url)
 }
 // A count from an event (bits, gifts, raiders): never negative, never absurd.
 static int count_of(long long n) { return (int)std::clamp<long long>(n, 0, 1000000); }
+static bool string_list(const std::string &json, const char *key, std::vector<std::string> &out);
 static std::string pname(const std::string &pf) { return pf == "kick" ? "Kick" : pf == "youtube" ? "YouTube" : "Twitch"; }
 static const char *PLATFORM_IDS[] = {"twitch", "kick", "youtube"};
 // A YouTube chat message's id ("LCC.Cg8KDQoLa..." from the Data API, base64 from the chat page):
@@ -126,6 +128,26 @@ void Hub::start()
 		kick_key_ = KICK_PUSHER_KEY;
 		kick_cluster_ = KICK_PUSHER_CLUSTER;
 	}
+	// One sign-in for both plugins: Sintools says when its sign-ins change, and when it signed in for both
+	static bool listening = false;
+	if (!listening) {
+		listening = true;
+		ov::add_broadcast_listener([this](const std::string &call, const std::string &args) {
+			if (call != "signins_changed" && call != "handoff")
+				return;
+			Data a = data_json(args);
+			if (!a || str(a.get(), "from") == "obspet")
+				return;   // (its own)
+			if (call == "handoff") {
+				if (str(a.get(), "to") == "obspet")
+					post_task([this, args] { handoff(args); });
+				return;
+			}
+			sync_due_ = true;
+		});
+	}
+	synced_at_ = now_s() - 57;   // (a first look in a few seconds, once Sintools has loaded too)
+	sync_due_ = false;
 	worker_ = std::thread([this] { worker_loop(); });
 	mood_ = std::thread([this] { mood_loop(); });
 	twitch_ = std::thread([this] { twitch_loop(); });
@@ -250,6 +272,14 @@ HubStatus Hub::status()
 	s.twitch_missing = acct_.twitch.on() ? twitch_missing_ : "";
 	s.kick_missing = acct_.kick.on() ? kick_missing_ : "";
 	s.youtube_missing = acct_.youtube.on() ? youtube_missing_ : "";
+	s.twitch_shared = acct_.twitch.on() && acct_.twitch.borrowed;
+	s.kick_shared = acct_.kick.on() && acct_.kick.borrowed;
+	s.youtube_shared = acct_.youtube.on() && acct_.youtube.borrowed;
+	// (signed in here meanwhile: the next look clears it, but the page shouldn't wait for it)
+	s.twitch_theirs = acct_.twitch.on() ? "" : their_[0];
+	s.kick_theirs = acct_.kick.on() ? "" : their_[1];
+	s.youtube_theirs = acct_.youtube.on() ? "" : their_[2];
+	s.both = shares_;
 	s.kick_key = kick_key_;
 	s.kick_cluster = kick_cluster_;
 	if (acct_.kick.on()) {
@@ -342,6 +372,7 @@ void Hub::load_account_from(obs_data_t *src)
 	acct_.twitch.user_id = str(d.get(), "user_id");
 	acct_.twitch.login = str(d.get(), "login");
 	acct_.twitch.expires_at = obs_data_get_double(d.get(), "expires_at");
+	acct_.twitch.products = str(d.get(), "products");
 	Data k(obs_data_get_obj(d.get(), "kick"));
 	if (k) {
 		acct_.kick.access = str(k.get(), "access_token");
@@ -351,6 +382,7 @@ void Hub::load_account_from(obs_data_t *src)
 		acct_.kick.expires_at = obs_data_get_double(k.get(), "expires_at");
 		acct_.kick.channel_id = str(k.get(), "channel_id");
 		acct_.kick.chatroom_id = str(k.get(), "chatroom_id");
+		acct_.kick.products = str(k.get(), "products");
 	}
 	Data y(obs_data_get_obj(d.get(), "youtube"));
 	if (y) {
@@ -360,6 +392,7 @@ void Hub::load_account_from(obs_data_t *src)
 		acct_.youtube.login = str(y.get(), "login");
 		acct_.youtube.name = str(y.get(), "name");
 		acct_.youtube.expires_at = obs_data_get_double(y.get(), "expires_at");
+		acct_.youtube.products = str(y.get(), "products");
 	}
 }
 
@@ -380,7 +413,9 @@ void Hub::save_account()
 	os_mkdirs(config_path("").c_str());
 	Data d = data_new();
 	obs_data_set_string(d.get(), "api_token", a.api_token.c_str());
-	if (a.twitch.on()) {
+	// (a sign-in Sintools lends is never saved: it comes from Sintools again next time)
+	if (a.twitch.own()) {
+		obs_data_set_string(d.get(), "products", a.twitch.products.c_str());
 		obs_data_set_string(d.get(), "client_id", a.twitch.client_id.c_str());
 		obs_data_set_string(d.get(), "access_token", a.twitch.access.c_str());
 		obs_data_set_string(d.get(), "refresh_token", a.twitch.refresh.c_str());
@@ -388,8 +423,9 @@ void Hub::save_account()
 		obs_data_set_string(d.get(), "login", a.twitch.login.c_str());
 		obs_data_set_double(d.get(), "expires_at", a.twitch.expires_at);
 	}
-	if (a.kick.on()) {
+	if (a.kick.own()) {
 		Data k = data_new();
+		obs_data_set_string(k.get(), "products", a.kick.products.c_str());
 		obs_data_set_string(k.get(), "access_token", a.kick.access.c_str());
 		obs_data_set_string(k.get(), "refresh_token", a.kick.refresh.c_str());
 		obs_data_set_string(k.get(), "user_id", a.kick.user_id.c_str());
@@ -399,8 +435,9 @@ void Hub::save_account()
 		obs_data_set_string(k.get(), "chatroom_id", a.kick.chatroom_id.c_str());
 		obs_data_set_obj(d.get(), "kick", k.get());
 	}
-	if (a.youtube.on()) {
+	if (a.youtube.own()) {
 		Data y = data_new();
+		obs_data_set_string(y.get(), "products", a.youtube.products.c_str());
 		obs_data_set_string(y.get(), "access_token", a.youtube.access.c_str());
 		obs_data_set_string(y.get(), "refresh_token", a.youtube.refresh.c_str());
 		obs_data_set_string(y.get(), "user_id", a.youtube.user_id.c_str());
@@ -441,6 +478,17 @@ void Hub::sign_in(const std::string &platform, bool open)
 		obs_data_set_string(body.get(), "product", "obspet");   // (a Stream Tools account serves several products)
 		obs_data_set_string(body.get(), "platform", pf.c_str());
 		obs_data_set_string(body.get(), "device_name", name.c_str());
+		// Sintools in this OBS: the sign-in is for it too (its permissions, and its install)
+		ov::TheirSignins their = ov::their_signins();
+		if (their.shared) {
+			Data a = data_new();
+			obs_data_set_string(a.get(), "product", "sintools");
+			obs_data_set_string(a.get(), "api_token", their.api_token.c_str());
+			obs_data_array_t *arr = obs_data_array_create();
+			obs_data_array_push_back(arr, a.get());
+			obs_data_set_array(body.get(), "also", arr);
+			obs_data_array_release(arr);
+		}
 		// Where the browser can find this OBS on 127.0.0.1, and a secret for this sign-in: then the page
 		// skips the code to compare, and the browser comes back here to finish (signin_return).
 		std::string proof;
@@ -520,6 +568,7 @@ void Hub::sign_out()
 		save_account();
 		forget_youtube("");
 		notify();
+		ov::broadcast("signins_changed", "{\"from\":\"obspet\"}");
 	});
 }
 
@@ -719,16 +768,19 @@ void Hub::signed_out(const HttpResult &r)
 	notify();
 	if (had_yt)
 		post_task([this, yt] { forget_youtube(yt); });
+	ov::broadcast("signins_changed", "{\"from\":\"obspet\"}");
 }
 
 // One platform's sign-in is over (disconnected on the website, or the platform ended it): forget
 // just that one, say why.
-void Hub::drop(const std::string &pf, const std::string &why)
+void Hub::drop(const std::string &pf, const std::string &why, bool revoke)
 {
 	std::string yt;
+	bool own;
 	{
 		std::lock_guard<std::mutex> g(m_);
-		if (pf == "youtube")
+		own = plat(pf).own();
+		if (pf == "youtube" && revoke && own)
 			yt = acct_.youtube.refresh;
 		plat(pf) = Platform();
 		for (auto &kv : rewards_)
@@ -740,6 +792,8 @@ void Hub::drop(const std::string &pf, const std::string &why)
 	notify();
 	if (pf == "youtube")
 		post_task([this, yt] { forget_youtube(yt); });
+	if (own)   // (Sintools, which may borrow it, lets go too)
+		ov::broadcast("signins_changed", "{\"from\":\"obspet\"}");
 }
 
 void Hub::poll_link()
@@ -781,7 +835,7 @@ void Hub::poll_link()
 	if (got.empty())
 		got = "twitch";
 	Data o(obs_data_get_obj(d.get(), got.c_str()));
-	bool fresh = false;
+	bool fresh = false, signed_now = false;
 	{
 		std::lock_guard<std::mutex> g(m_);
 		link_device_.clear();
@@ -808,6 +862,13 @@ void Hub::poll_link()
 			P.expires_at = wall() + (double)obs_data_get_int(o.get(), "expires_in");
 			if (got == "youtube")
 				P.name = str(o.get(), "display_name");
+			// who the tokens are for ("products": ["obspet", "sintools"]; obs_data skips lists of strings)
+			std::vector<std::string> prods;
+			if (string_list(r.body, "products", prods)) {
+				P.products.clear();
+				for (auto &x : prods)
+					P.products += (P.products.empty() ? "" : ",") + x;
+			}
 			message_.clear();
 			cfg_at_ = -1e9;   // fetch the page's settings now
 			for (auto &kv : rewards_) {   // look for the rewards on this channel
@@ -818,13 +879,239 @@ void Hub::poll_link()
 			missing_of(got).clear();
 			scopes_due_ = true;
 			info("signed in to sindruid.com with %s as %s", pname(got).c_str(), P.login.c_str());
+			signed_now = true;
 		}
 	}
 	for (const char *pf : PLATFORM_IDS)
 		if (fresh || got == pf)
 			gen_of(pf)++;
 	save_account();
+	if (signed_now) {
+		// For Sintools too: it lets go of its own sign-in there and borrows this one (and takes the
+		// install the site made for it, if it had none)
+		Data also(obs_data_get_obj(d.get(), "also"));
+		Data st(also ? obs_data_get_obj(also.get(), "sintools") : nullptr);
+		if (st && str(st.get(), "error").empty()) {
+			Data h = data_new();
+			obs_data_set_string(h.get(), "from", "obspet");
+			obs_data_set_string(h.get(), "to", "sintools");
+			obs_data_set_string(h.get(), "platform", got.c_str());
+			std::string api = str(st.get(), "api_token");
+			if (!api.empty())
+				obs_data_set_string(h.get(), "api_token", api.c_str());
+			ov::broadcast("handoff", obs_data_get_json(h.get()));
+		} else if (st) {
+			std::lock_guard<std::mutex> g(m_);
+			message_ = str(st.get(), "message");
+		}
+		ov::broadcast("signins_changed", "{\"from\":\"obspet\"}");
+	}
 	notify();
+}
+
+// ------------------------------------------------------------------ one sign-in for both plugins
+// (obs-shared/sintools-chat/account.hpp) Each platform's sign-in belongs to the plugin it was made in:
+// it renews it and lends the access token to the other. Where only Sintools is signed in, OBSPETS
+// borrows Sintools' (when it was made for OBSPETS too: else the page offers "Use in OBSPETS").
+
+void Hub::sync_borrowed()
+{
+	ov::TheirSignins their = ov::their_signins();
+	bool any = false;
+	for (int i = 0; i < 3; i++) {
+		const std::string pf = PLATFORM_IDS[i];
+		{
+			std::lock_guard<std::mutex> g(m_);
+			if (plat(pf).own()) {
+				any |= !their_[i].empty();
+				their_[i].clear();
+				continue;
+			}
+		}
+		const auto &t = their.pf[i];
+		bool usable = their.shared && t.on && ov::covers(t.products, "sintools", pf, "obspet");
+		std::string theirs = their.shared && t.on && !usable ? (t.name.empty() ? t.login : t.name) : "";
+		ov::Lent l;
+		ov::Borrow b = usable ? ov::borrow(pf, "", l) : ov::Borrow::None;
+		if (b == ov::Borrow::Later)
+			continue;
+		bool changed = false;
+		{
+			std::lock_guard<std::mutex> g(m_);
+			Platform &P = plat(pf);
+			if (P.own())
+				continue;   // (signed in here meanwhile)
+			if (their_[i] != theirs) {
+				their_[i] = theirs;
+				any = true;
+			}
+			if (b != ov::Borrow::Ok) {
+				if (P.borrowed) {
+					P = Platform();
+					info("%s: Sintools no longer lends its sign-in", pname(pf).c_str());
+					changed = true;
+				}
+			} else {
+				changed = !P.borrowed || P.user_id != l.user_id;
+				bool same = P.user_id == l.user_id;
+				std::string cid = same ? P.channel_id : "", room = same ? P.chatroom_id : "";
+				P = Platform();
+				P.access = l.access;
+				P.client_id = l.client_id;
+				P.user_id = l.user_id;
+				P.login = l.login;
+				P.name = l.name;
+				P.expires_at = l.expires_at;
+				P.products = l.products;
+				P.channel_id = !l.channel_id.empty() ? l.channel_id : cid;   // (Kick's chat ids: else kick_ids looks them up)
+				P.chatroom_id = !l.chatroom_id.empty() ? l.chatroom_id : room;
+				P.borrowed = true;
+				if (changed)
+					info("%s: using Sintools' sign-in (%s)", pname(pf).c_str(), l.login.c_str());
+			}
+		}
+		if (changed) {
+			any = true;
+			gen_of(pf)++;
+			scopes_due_ = true;
+			std::lock_guard<std::mutex> g(m_);
+			for (auto &kv : rewards_) {   // (look for the rewards on this channel)
+				kv.second.on.erase(pf);
+				kv.second.checked = -1e9;
+			}
+		}
+	}
+	{
+		std::lock_guard<std::mutex> g(m_);
+		any |= shares_ != their.shared;
+		shares_ = their.shared;
+	}
+	if (any)
+		notify();
+}
+
+// Sintools signed in for both: OBSPETS lets go of its own sign-in on that platform (it borrows the
+// new one) and takes the install the site made for it, if it had none.
+void Hub::handoff(const std::string &args)
+{
+	Data a = data_json(args);
+	if (!a)
+		return;
+	std::string pf = str(a.get(), "platform"), api = str(a.get(), "api_token");
+	Platform old;
+	bool fresh = false;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		if (!api.empty() && api != acct_.api_token) {
+			fresh = acct_.valid();
+			if (fresh)
+				acct_ = Account();   // (the site made a new install: the old one's gone)
+			acct_.api_token = api;
+			message_.clear();
+			cfg_at_ = -1e9;   // its settings and credit, now
+		}
+		if ((pf == "twitch" || pf == "kick" || pf == "youtube") && plat(pf).own()) {
+			old = plat(pf);
+			plat(pf) = Platform();
+		}
+	}
+	if (old.on())
+		info("%s: signed in again in Sintools, for both: using that one", pname(pf).c_str());
+	if (fresh)
+		for (const char *p : PLATFORM_IDS)
+			gen_of(p)++;
+	else if (old.on())
+		gen_of(pf)++;
+	save_account();
+	// (the old Twitch token stops working now; never YouTube's: Google would end the new grant too)
+	if (pf == "twitch" && old.on())
+		http("POST", "https://id.twitch.tv/oauth2/revoke", {"Content-Type: application/x-www-form-urlencoded"},
+		     "client_id=" + url_escape(old.client_id) + "&token=" + url_escape(old.access));
+	sync_borrowed();
+	notify();
+}
+
+std::string Hub::signins_json()
+{
+	std::lock_guard<std::mutex> g(m_);
+	Data o = data_new();
+	obs_data_set_int(o.get(), "shared", 1);
+	obs_data_set_string(o.get(), "api_token", acct_.api_token.c_str());
+	for (const char *pf : PLATFORM_IDS) {
+		const Platform &P = plat(pf);
+		if (!P.own())
+			continue;
+		Data p = data_new();
+		obs_data_set_string(p.get(), "login", P.login.c_str());
+		obs_data_set_string(p.get(), "user_id", P.user_id.c_str());
+		obs_data_set_string(p.get(), "name", P.name.c_str());
+		obs_data_set_string(p.get(), "products", P.products.empty() ? "obspet" : P.products.c_str());
+		obs_data_set_obj(o.get(), pf, p.get());
+	}
+	return obs_data_get_json(o.get());
+}
+
+std::string Hub::lend_json(const std::string &args)
+{
+	Data a = data_json(args);
+	std::string pf = a ? str(a.get(), "platform") : "", stale = a ? str(a.get(), "stale") : "";
+	if (pf != "twitch" && pf != "kick" && pf != "youtube")
+		return "";
+	std::string access;
+	double exp;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		if (!plat(pf).own() || !acct_.valid())
+			return "{\"signed_out\":true}";
+		access = plat(pf).access;
+		exp = plat(pf).expires_at;
+	}
+	if ((!stale.empty() && stale == access) || (exp > 0 && wall() > exp - 120)) {
+		if (!refresh(pf, access)) {
+			std::lock_guard<std::mutex> g(m_);
+			if (!plat(pf).own())
+				return "{\"signed_out\":true}";
+			if (plat(pf).access == access)
+				return "{\"later\":true}";
+		}
+	}
+	std::lock_guard<std::mutex> g(m_);
+	const Platform &P = plat(pf);
+	if (!P.own())
+		return "{\"signed_out\":true}";
+	Data o = data_new();
+	obs_data_set_string(o.get(), "access", P.access.c_str());
+	obs_data_set_string(o.get(), "client_id", P.client_id.c_str());
+	obs_data_set_string(o.get(), "user_id", P.user_id.c_str());
+	obs_data_set_string(o.get(), "login", P.login.c_str());
+	obs_data_set_string(o.get(), "name", (P.name.empty() ? P.login : P.name).c_str());
+	obs_data_set_double(o.get(), "expires_at", P.expires_at);
+	obs_data_set_string(o.get(), "products", P.products.empty() ? "obspet" : P.products.c_str());
+	obs_data_set_string(o.get(), "channel_id", P.channel_id.c_str());
+	obs_data_set_string(o.get(), "chatroom_id", P.chatroom_id.c_str());
+	return obs_data_get_json(o.get());
+}
+
+// Sintools signed out of a platform it borrowed from OBSPETS: one sign-in, so OBSPETS signs out of it too
+void Hub::sign_out_lent(const std::string &platform)
+{
+	if (platform != "twitch" && platform != "kick" && platform != "youtube")
+		return;
+	post_task([this, platform] {
+		Platform old;
+		{
+			std::lock_guard<std::mutex> g(m_);
+			if (!plat(platform).own())
+				return;
+			old = plat(platform);
+		}
+		drop(platform, "Signed out of " + pname(platform) + " (in Sintools).", false);
+		if (platform == "twitch")
+			http("POST", "https://id.twitch.tv/oauth2/revoke", {"Content-Type: application/x-www-form-urlencoded"},
+			     "client_id=" + url_escape(old.client_id) + "&token=" + url_escape(old.access));
+		else if (platform == "kick")
+			http("POST", "https://id.kick.com/oauth/revoke?token=" + url_escape(old.access) + "&token_hint_type=access_token", {});
+	});
 }
 
 // A list of short strings in a JSON object, like "automod":["bots","scams"] (obs_data skips lists
@@ -893,7 +1180,7 @@ void Hub::fetch_config()
 	Data d = data_json(r.body);
 	if (!r.ok() || !d)
 		return;
-	std::vector<std::string> gone;
+	std::vector<std::pair<std::string, std::string>> gone;   // platform, the account's channel on it now ("" = none)
 	// what the config changes that's shown (properties, settings page): only a change notifies, so a
 	// look that changed nothing doesn't rebuild an open properties window
 	auto shown = [this] {
@@ -934,13 +1221,19 @@ void Hub::fetch_config()
 		Data pl(obs_data_get_obj(d.get(), "platforms"));
 		for (const char *pf : PLATFORM_IDS) {
 			Data one(pl ? obs_data_get_obj(pl.get(), pf) : nullptr);
-			if (pl && plat(pf).on() && (!one || str(one.get(), "user_id") != plat(pf).user_id))
-				gone.push_back(pf);
+			if (pl && plat(pf).own() && (!one || str(one.get(), "user_id") != plat(pf).user_id))
+				gone.push_back({pf, one ? str(one.get(), "login") : ""});
 		}
 		changed = shown() != before;
 	}
-	for (auto &pf : gone)
-		drop(pf, pname(pf) + " was disconnected from your Stream Tools account on sindruid.com, so this OBS stopped using it.");
+	for (auto &[pf, now] : gone) {
+		if (now.empty())
+			drop(pf, pname(pf) + " was disconnected from your Stream Tools account on sindruid.com, so this OBS stopped using it.");
+		else   // (swapped for another channel, likely signed in elsewhere: Google's grant isn't ended, it may be shared)
+			drop(pf, "Your Stream Tools account uses " + now + " for " + pname(pf) + " now, so this OBS stopped using the one it had. Sign in with " +
+					 pname(pf) + " to use " + now + " here.",
+			     false);
+	}
 	if (changed)   // (drop() notifies by itself)
 		notify();
 }
@@ -960,6 +1253,41 @@ void Hub::settings_seen()
 // used (Kick takes each refresh token only once, so two renewals at once would sign it out).
 bool Hub::refresh(const std::string &pf, const std::string &stale)
 {
+	bool lent;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		if (plat(pf).access != stale)
+			return plat(pf).on();
+		lent = plat(pf).borrowed;
+	}
+	if (lent) {
+		// Sintools' sign-in: Sintools renews it (never with refresh_m_ held: Sintools may be asking
+		// OBSPETS for a token of its own meanwhile)
+		ov::Lent l;
+		ov::Borrow b = ov::borrow(pf, stale, l);
+		if (b == ov::Borrow::Later)
+			return false;
+		bool gone = false;
+		{
+			std::lock_guard<std::mutex> g(m_);
+			Platform &P = plat(pf);
+			if (!P.borrowed || P.access != stale)
+				return P.on();
+			if (b != ov::Borrow::Ok) {
+				P = Platform();
+				gone = true;
+			} else {
+				P.access = l.access;
+				P.client_id = l.client_id;
+				P.expires_at = l.expires_at;
+			}
+		}
+		if (gone) {
+			gen_of(pf)++;
+			notify();
+		}
+		return !gone;
+	}
 	std::lock_guard<std::mutex> one(refresh_m_);
 	std::string tok, rt;
 	{
@@ -1799,6 +2127,10 @@ void Hub::worker_loop()
 			continue;
 		}
 		poll_link();
+		if (sync_due_.exchange(false) || now_s() - synced_at_ > 60) {
+			synced_at_ = now_s();
+			sync_borrowed();
+		}
 		fetch_config();
 		if (scopes_due_.exchange(false))
 			for (auto &pf : platforms_on())
