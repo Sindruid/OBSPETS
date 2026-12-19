@@ -439,6 +439,10 @@ input.slider-val:focus { border-color: var(--accent); }
 	padding: 10px 0 4px; border-top: 1px solid var(--line);
 }
 .react-panel { margin-top: 8px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--line); }
+.fly-preview-wrap { display: flex; justify-content: center; padding: 4px 0 8px; }
+.fly-preview { width: 300px; max-width: 100%; height: 190px; background: var(--panel, rgba(255,255,255,0.03)); border: 1px solid var(--line); image-rendering: pixelated; }
+.fly-panel input[type=color] { width: 36px; height: 28px; padding: 0 2px; }
+.fly-panel button.on { border-color: var(--accent-line); color: var(--accent); }
 .react-group-label {
 	font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--faint);
 	margin: 8px 0 6px;

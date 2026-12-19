@@ -3,6 +3,7 @@
 #include "chat-source.hpp"
 #include "mood-pace.hpp"
 #include "net.hpp"
+#include "sintools-chat/yt-web.hpp" // (YouTube chat from the public chat page)
 
 #include <obs-frontend-api.h>
 #include <util/platform.h>
@@ -56,13 +57,14 @@ static bool twitch_wss(const std::string &url)
 static int count_of(long long n) { return (int)std::clamp<long long>(n, 0, 1000000); }
 static std::string pname(const std::string &pf) { return pf == "kick" ? "Kick" : pf == "youtube" ? "YouTube" : "Twitch"; }
 static const char *PLATFORM_IDS[] = {"twitch", "kick", "youtube"};
-// A YouTube chat message's id ("LCC.Cg8KDQoLa..."): letters, digits and - _ . = only (it goes into an address)
+// A YouTube chat message's id ("LCC.Cg8KDQoLa..." from the Data API, base64 from the chat page):
+// letters, digits and - _ . = + / only (it goes into an address, escaped)
 static bool yt_id(const std::string &s)
 {
 	if (s.empty() || s.size() > 256)
 		return false;
 	for (unsigned char c : s)
-		if (!isalnum(c) && c != '-' && c != '_' && c != '.' && c != '=')
+		if (!isalnum(c) && c != '-' && c != '_' && c != '.' && c != '=' && c != '+' && c != '/')
 			return false;
 	return true;
 }
@@ -1072,8 +1074,15 @@ void Hub::delete_message(const std::string &msg_id)
 			automod_done(msg_id, 2, "Its id looked wrong, so it was left.");
 			return;
 		}
+		// (YouTube's chat is read from its chat page, whose message ids aren't the Data API's: look it up)
+		std::string yt_msg = pf == "youtube" ? yt_api_message_id(msg_id) : "";
+		if (pf == "youtube" && yt_msg.empty()) {
+			warn("couldn't find a YouTube chat message to delete in YouTube's list");
+			automod_done(msg_id, 2, "YouTube didn't list it (deleted already, or the stream is over).");
+			return;
+		}
 		long st = pf == "kick"	  ? kick_api("DELETE", "/chat/" + msg_id, "", nullptr)
-			  : pf == "youtube" ? yt_api("DELETE", "/liveChat/messages?id=" + url_escape(msg_id), "", nullptr)
+			  : pf == "youtube" ? yt_api("DELETE", "/liveChat/messages?id=" + url_escape(yt_msg), "", nullptr)
 					    : helix("DELETE", "/moderation/chat?broadcaster_id=" + uid + "&moderator_id=" + uid + "&message_id=" + msg_id,
 						    "", nullptr);
 		if (st == 204 || st == 200 || st == 404) {   // (404: it was gone already)
@@ -2906,48 +2915,55 @@ static std::string yt_name(const std::string &display)
 	return !display.empty() && display[0] == '@' ? display.substr(1) : display;
 }
 
-// Hands each whole JSON object in a stream to `f`: YouTube's stream is an array of them sent bit by
-// bit ([{...},\n{...}...]); what's between objects (brackets, commas) is skipped.
-struct JsonObjects {
-	std::string buf;
-	size_t i = 0, start = std::string::npos;
-	int depth = 0;
-	bool in_str = false, esc = false;
-	bool feed(const char *p, size_t n, const std::function<bool(const std::string &)> &f)
-	{
-		buf.append(p, n);
-		for (; i < buf.size(); i++) {
-			char c = buf[i];
-			if (in_str) {
-				if (esc)
-					esc = false;
-				else if (c == '\\')
-					esc = true;
-				else if (c == '"')
-					in_str = false;
-				continue;
-			}
-			if (c == '"' && depth > 0) {
-				in_str = true;
-			} else if (c == '{') {
-				if (depth++ == 0)
-					start = i;
-			} else if (c == '}' && depth > 0 && --depth == 0) {
-				std::string obj = buf.substr(start, i + 1 - start);
-				buf.erase(0, i + 1);
-				i = (size_t)-1;   // (++ in the loop: 0)
-				start = std::string::npos;
-				if (!f(obj))
-					return false;
-			}
-		}
-		if (depth == 0) {   // (nothing open: what's left is only brackets and commas)
-			buf.clear();
-			i = 0;
-		}
-		return buf.size() < (8u << 20);   // (one item is never this big)
+// The live broadcast's chat id: "" with *status 200 when nothing is live. Upcoming broadcasts have a
+// chat too, but nobody reacts there: only a live one counts. (1 unit)
+std::string Hub::yt_find_chat(long *status, std::string *body)
+{
+	std::string &out = *body;
+	*status = yt_api("GET", "/liveBroadcasts?part=snippet&broadcastStatus=active&broadcastType=all&maxResults=5", "", &out);
+	if (*status != 200) {
+		if (*status)
+			warn("YouTube: looking for a live broadcast: HTTP %ld %.300s", *status, out.c_str());
+		return "";
 	}
-};
+	Data d = data_json(out);
+	obs_data_array_t *items = d ? obs_data_get_array(d.get(), "items") : nullptr;
+	std::string chat;
+	for (size_t i = 0; items && i < obs_data_array_count(items) && chat.empty(); i++) {
+		Data it(obs_data_array_item(items, i));
+		Data sn(obs_data_get_obj(it.get(), "snippet"));
+		std::string id = sn ? str(sn.get(), "liveChatId") : "";
+		if (yt_id(id))
+			chat = id;
+	}
+	obs_data_array_release(items);
+	return chat;
+}
+
+// A message id from the chat page -> the Data API's, to delete it ("" = not found). 6 units: the
+// chat's id and its recent messages' ids. A Data API id is already one.
+std::string Hub::yt_api_message_id(const std::string &page_id)
+{
+	if (page_id.rfind("LCC.", 0) == 0)
+		return page_id;
+	long st = 0;
+	std::string body;
+	std::string chat = yt_find_chat(&st, &body);
+	if (chat.empty())
+		return "";
+	std::string out;
+	if (yt_api("GET", "/liveChat/messages?liveChatId=" + url_escape(chat) + "&part=id&maxResults=2000", "", &out) != 200)
+		return "";
+	Data d = data_json(out);
+	obs_data_array_t *items = d ? obs_data_get_array(d.get(), "items") : nullptr;
+	std::vector<std::string> ids;
+	for (size_t i = 0; items && i < obs_data_array_count(items); i++) {
+		Data it(obs_data_array_item(items, i));
+		ids.push_back(str(it.get(), "id"));
+	}
+	obs_data_array_release(items);
+	return ytweb::api_message_id(ids, page_id);
+}
 
 void Hub::yt_chat_state(const std::string &st)
 {
@@ -2973,31 +2989,6 @@ std::string Hub::youtube_recent()
 		first = false;
 	}
 	return o + "]}";
-}
-
-// The live broadcast's chat id: "" with *status 200 when nothing is live. Upcoming broadcasts have a
-// chat too, but nobody reacts there: only a live one counts.
-std::string Hub::yt_find_chat(long *status, std::string *body)
-{
-	std::string &out = *body;
-	*status = yt_api("GET", "/liveBroadcasts?part=snippet&broadcastStatus=active&broadcastType=all&maxResults=5", "", &out);
-	if (*status != 200) {
-		if (*status)
-			warn("YouTube: looking for a live broadcast: HTTP %ld %.300s", *status, out.c_str());
-		return "";
-	}
-	Data d = data_json(out);
-	obs_data_array_t *items = d ? obs_data_get_array(d.get(), "items") : nullptr;
-	std::string chat;
-	for (size_t i = 0; items && i < obs_data_array_count(items) && chat.empty(); i++) {
-		Data it(obs_data_array_item(items, i));
-		Data sn(obs_data_get_obj(it.get(), "snippet"));
-		std::string id = sn ? str(sn.get(), "liveChatId") : "";
-		if (yt_id(id))
-			chat = id;
-	}
-	obs_data_array_release(items);
-	return chat;
 }
 
 // New subscribers since the last look (only those who show their subscriptions: YouTube hides the
@@ -3195,7 +3186,7 @@ void Hub::youtube_loop()
 	bool streaming_was = obs_frontend_streaming_active();
 	double stream_since = now_s();   // when OBS last started streaming
 	int looked_gen = -1;             // a look has been answered since this sign-in (youtube_gen_)
-	bool flagged = false;            // ... and YouTube refused it (quota, not_enabled, error): that state stays shown
+	bool flagged = false;            // ... and it failed (error): that state stays shown
 	while (!stop_) {
 		int gen = youtube_gen_;
 		bool have;
@@ -3242,40 +3233,30 @@ void Hub::youtube_loop()
 			continue;
 		}
 
-		// 1. the live broadcast's chat
-		long st = 0;
-		std::string body;
-		std::string chat = yt_find_chat(&st, &body);
+		// 1. the channel's live video, from its public page (no Data API: no allowance used)
+		std::string channel, video, why;
+		{
+			std::lock_guard<std::mutex> g(m_);
+			channel = !acct_.youtube.login.empty() ? acct_.youtube.login : acct_.youtube.user_id;
+		}
+		ytweb::Live live = ytweb::find_live(channel, &video, &why);
 		if (!same())
 			continue;
-		if (st != 200) {
-			// offline: again soon (longer each time). Refused: in 10 minutes. The app's allowance for the
-			// day used up (Google's day ends at midnight Pacific time), or a channel that can't go live
-			// yet (YouTube Studio turns live streaming on): in half an hour.
-			if (st && st != 401)
-				looked_gen = gen;   // (answered: the sign-in is checked)
-			flagged = st != 0;
-			std::string state = "error";
-			double pause = 600;
-			if (!st) {
-				pause = retry;
-				retry = std::min(300.0, retry * 2);
-			} else if (body.find("quotaExceeded") != std::string::npos || body.find("dailyLimitExceeded") != std::string::npos) {
-				state = "quota";
-				pause = 1800;
-			} else if (body.find("liveStreamingNotEnabled") != std::string::npos) {
-				state = "not_enabled";
-				pause = 1800;
-			}
+		if (live == ytweb::Live::Failed) {
+			// again soon, longer each time
+			warn("YouTube: looking for a live stream: %s", why.c_str());
+			looked_gen = gen;
+			flagged = true;
 			{
 				std::lock_guard<std::mutex> g(m_);
-				youtube_live_ = st && st != 401;
-				if (!st && ++youtube_fails_ >= 2)
+				youtube_live_ = false;
+				if (++youtube_fails_ >= 2)
 					message_ = std::string(CANT_LISTEN_YT) + " It keeps trying by itself.";
 			}
-			yt_chat_state(state);
+			yt_chat_state("error");
 			notify();
-			wait(pause);
+			wait(retry);
+			retry = std::min(300.0, retry * 2);
 			continue;
 		}
 		looked_gen = gen;
@@ -3288,7 +3269,7 @@ void Hub::youtube_loop()
 			if (message_.rfind(CANT_LISTEN_YT, 0) == 0)
 				message_.clear();
 		}
-		if (chat.empty()) {
+		if (live == ytweb::Live::No) {
 			if (streaming()) {
 				yt_chat_state("looking");
 				wait(std::clamp((now_s() - stream_since) / 4, YT_LOOK_MIN, YT_LOOK_MAX));
@@ -3296,12 +3277,19 @@ void Hub::youtube_loop()
 			continue;   // (not streaming: step 0 waits for it)
 		}
 
-		// 2. its chat, streamed; on a dropped connection it goes on from where it was
-		info("YouTube: reading the live chat");
+		// 2. its chat, from the public chat page
+		ytweb::Chat chat;
+		if (!chat.open(video, &why, &stop_)) {
+			warn("YouTube: opening the live chat of %s: %s", video.c_str(), why.c_str());
+			yt_chat_state("error");
+			flagged = true;
+			wait(30);
+			continue;
+		}
+		info("YouTube: reading the live chat of %s", video.c_str());
 		yt_chat_state("on_air");
-		std::string page;
 		double subs_at = -1e9;
-		bool subs_first = true, poll = false, ended = false, quota = false;
+		bool subs_first = true, ended = false;
 		int fails = 0;
 		// OBS stopped streaming a while ago: close the chat. Only once OBS has streamed during it: a
 		// stream that was live before OBS streamed comes from somewhere else, so it's read till it ends.
@@ -3319,110 +3307,54 @@ void Hub::youtube_loop()
 				obs_off_at = now_s();
 			return now_s() - obs_off_at >= YT_AFTER_STREAM;
 		};
+		// The first answer is the chat's backlog (its last messages): shown in Sintools Chat, not acted on
+		bool backlog = true;
 		while (same() && !ended) {
 			if (obs_done()) {
 				info("YouTube: OBS stopped streaming %.0f min ago, so OBSPETS stopped reading the live chat", YT_AFTER_STREAM / 60);
 				break;
 			}
-			// new subscribers, on the worker (not while this thread is inside the stream)
-			auto subs_due = [&] {
-				if (now_s() - subs_at < YT_SUBS_EVERY)
-					return;
+			// new subscribers: the Data API (1 unit a look, on the worker), as the page doesn't show them
+			if (now_s() - subs_at >= YT_SUBS_EVERY) {
 				subs_at = now_s();
 				bool first = subs_first;
 				subs_first = false;
 				post_task([this, first] { yt_new_subscribers(first); });
-			};
-			subs_due();
-			std::string q = "?liveChatId=" + url_escape(chat) + "&part=snippet,authorDetails&maxResults=200" +
-					(page.empty() ? "" : "&pageToken=" + url_escape(page));
-			JsonObjects objs;
-			long poll_ms = 0;
-			// The first answer to a request with no page token is the chat's backlog (its last messages):
-			// shown in Sintools Chat, not acted on. After that, everything is new.
-			bool backlog = page.empty();
-			auto take = [&](const std::string &json) {
-				Data d = data_json(json);
-				if (!d)
-					return true;
-				std::string next = str(d.get(), "nextPageToken");
-				if (!next.empty())
-					page = next;
-				poll_ms = (long)obs_data_get_int(d.get(), "pollingIntervalMillis");
-				obs_data_array_t *items = obs_data_get_array(d.get(), "items");
-				for (size_t i = 0; items && i < obs_data_array_count(items); i++) {
-					Data it(obs_data_array_item(items, i));
-					Data sn(obs_data_get_obj(it.get(), "snippet"));
-					std::string type = sn ? str(sn.get(), "type") : "";
-					if (type == "chatEndedEvent")
-						ended = true;
-					yt_item(it.get(), backlog);
-				}
-				obs_data_array_release(items);
-				backlog = false;
-				if (!str(d.get(), "offlineAt").empty())
-					ended = true;
-				return !ended;
-			};
-			std::string access;
-			{
-				std::lock_guard<std::mutex> g(m_);
-				access = acct_.youtube.access;
 			}
-			HttpResult r;
-			if (!poll) {
-				r = http_stream(
-					YT_API + std::string("/liveChat/messages/stream") + q, {"Authorization: Bearer " + access, "Accept: application/json"},
-					[&](const char *p, size_t n) { return objs.feed(p, n, take); },
-					[&] {
-						subs_due();
-						return same() && !obs_done();
-					},
-					300);   // (a quiet chat may send nothing for minutes: each new stream costs quota)
-			} else {
-				// (the stream isn't there: ask for what's new every few seconds instead, as YouTube says)
-				r = http("GET", YT_API + std::string("/liveChat/messages") + q, {"Authorization: Bearer " + access, "Accept: application/json"});
-				if (r.ok())
-					take(r.body);
-			}
+			std::vector<std::string> items;
+			long wait_ms = 5000;
+			ytweb::Chat::Got got = chat.next(&items, &wait_ms, &why, &stop_);
 			if (!same())
 				break;
-			if (r.status == 401 && ++fails < 4 && refresh("youtube", access))
-				continue;
-			if (r.status == 404 && !poll && r.body.find("liveChatNotFound") == std::string::npos) {
-				warn("YouTube: the chat stream isn't there (HTTP 404); asking for chat every few seconds instead");
-				poll = true;
-				continue;
+			for (auto &json : items) {
+				Data it = data_json(json);
+				if (!it)
+					continue;
+				Data sn(obs_data_get_obj(it.get(), "snippet"));
+				if (sn && str(sn.get(), "type") == "chatEndedEvent")
+					ended = true;
+				yt_item(it.get(), backlog);
 			}
-			if (r.status == 403 && (r.body.find("quotaExceeded") != std::string::npos || r.body.find("dailyLimitExceeded") != std::string::npos)) {
-				warn("YouTube: the app's daily allowance is used up");
-				yt_chat_state("quota");
-				quota = flagged = true;
-				wait(1800);
+			if (got == ytweb::Chat::Got::Ended) {
+				info("YouTube: the live chat ended");
 				break;
 			}
-			if (r.status == 403 || r.status == 404 || r.status == 410) {   // the chat ended, or was turned off
-				info("YouTube: the live chat ended (HTTP %ld)", r.status);
-				break;
-			}
-			if (r.ok() || r.error == "stopped") {
-				fails = 0;
-				if (poll)
-					nap(std::max(5000L, poll_ms) / 1000.0, stop_, same);
-				else
-					nap(1, stop_, same);   // (the server closed a stream that was fine: open the next one)
+			if (got == ytweb::Chat::Got::Failed) {
+				warn("YouTube: reading the live chat: %s", why.c_str());
+				if (++fails >= 4)
+					break;   // (look at the channel again: the stream may be over)
+				nap(std::min(60, 2 << fails), stop_, same);
 				continue;
 			}
-			warn("YouTube: chat stream ended (HTTP %ld %s %.200s)", r.status, r.error.c_str(), r.body.c_str());
-			if (++fails >= 4)
-				break;   // (look at the broadcast again: it may be over)
-			nap(std::min(60, 2 << fails), stop_, same);
+			backlog = false;
+			fails = 0;
+			nap(wait_ms / 1000.0, stop_, same);
 		}
 		{
 			std::lock_guard<std::mutex> g(m_);
 			yt_subs_.clear();
 		}
-		if (same() && !quota && streaming()) {
+		if (same() && streaming()) {
 			yt_chat_state("looking");
 			wait(10);
 		}

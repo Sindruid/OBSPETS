@@ -52,10 +52,21 @@ Each line is painted once with Qt and drawn as a texture, so it needs no browser
 - An OBSPETS Chat from 0.17 or earlier (`obspet_chat`, the browser version) still loads, hidden from the + menu, with its font and colors but not its custom CSS.
 - The pet talks to a chat through its proc, `sintools_chat(call, args) -> result` (JSON): `layout`, `yank` / `yank_reply` / `yank_done`, `strike`, `status` and `test_line`. Auto mod's verdicts reach every chat on the `sintools_chat_broadcast` signal. The calls are in `src/sintools-chat/pet-link.hpp`.
 
+## Pets and chat on your screen
+
+Your stream's own pets and Sintools Chats over your game, where they are on stream, for your eyes only (`src/sintools-chat/mirror.cpp`). Turn them on in a pet's **Chat & Scene** page, under **On your screen too**.
+
+- They're the very sources your live scene shows, not copies, so they do the same thing at the same moment.
+- The window is see-through and click-through, and it's left out of every capture, so your stream never shows them twice. It needs Windows 10 2004 or newer, and it shows over borderless and windowed games, not exclusive fullscreen.
+- **Pets frame rate** (60 a second unless you pick less) and **Chat frame rate** (30) are set apart: 60, 30, 20, 15 or 10, and never more than OBS's own. Lower is lighter on a slow PC.
+- Hotkey: **OBSPETS: show or hide your pets and chat on your screen**.
+- With Sintools installed, Sintools draws them, and both settings pages work the same switches (`plugin_config\sintools-chat\screen-mirror.json`).
+
 ## Pet settings
 
 - **Sign-in status** is at the top, with the next step. A sign-in missing a newer permission is asked to sign in again (`Hub::check_scopes`).
 - **Pets:** up to 6 per source, each with its own character, name, size, chance, reactions and hat. Pick who reacts (taking turns, random or all) and how many are on screen at once; the rest swap in every N minutes or after an alert. Keys: `pets`, `who`, `at_once`, `swap_min`, `swap_alert`, `next_in`. Pet 1 uses `pack`, `name`, `scale`, `weight` and `hat`, pet 2 `pack2`, `name2` and so on.
+- **Flying:** any pet can fly, with dragon, bat, feathered or fairy wings (or none: it floats) that show only while it's in the air. A pet card's **Flying** panel turns it on and sets the wings' look and size, how often, how high and how long it flies, and whether it flies instead of jumping, with a preview. A character can fly by itself (`fly` in `pack.lua`, like the bundled Frost). Keys for pet 1: `fly` (`""` the character's own, `on` or `off`), `fly_wings`, `fly_color`, `fly_edge` (`auto`: a darker color), `fly_jumps` (`""`, `on` or `off`), and in percent `fly_size`, `fly_often`, `fly_high`, `fly_flap`, plus `fly_secs`. `""` or -1 is the character's own (`read_fly` in `src/pet-source.cpp`). The wings are drawn in `src/wings.hpp`; `python tools/wings-preview.py` draws them on a pack's frame without OBS.
 - **Who hears it** (Sound & Habits): each reaction's sound goes to you, the stream, both or nobody (`sfx_<id>` for each reaction id, `automod` and `idle`, set to `both`, `me`, `stream` or `off`), at **Stream volume** and **Your volume** (`stream_vol`, `ear_vol`: 0 to 2, on top of the fader).
   - The stream gets the OBSPETS source itself, never monitored. You get a private monitored source on no track (`obspet_ears`, `src/audio.cpp`).
   - On OBS 32+, when Desktop Audio records the monitoring device, a sound set to both plays only on your side, so there's no echo, and the page warns that "only you" sounds reach the stream too. OBS 31 can't tell, so a sound set to both reaches the stream twice.
@@ -86,13 +97,13 @@ YouTube works like Twitch and Kick for alerts, chat reactions, Auto mod and Sint
 
 How it reads them (`Hub::youtube_loop`):
 
-1. It looks for a live broadcast once when OBS opens or you sign in, then only while OBS streams: 15 s in, then every 20 s, slowing to every 5 minutes. While OBS isn't streaming, it makes no YouTube calls.
-2. It streams the live chat over one long request (`liveChatMessages.streamList`), resuming from the last `nextPageToken`, or polls `liveChatMessages.list` if streaming isn't there. It stops 10 minutes after OBS stops streaming. The backlog shows in Sintools Chat, and nothing reacts to it.
+1. It looks for a live stream once when OBS opens or you sign in, then only while OBS streams: 15 s in, then every 20 s, slowing to every 5 minutes. While OBS isn't streaming, it makes no YouTube calls. It looks at the signed-in channel's public `youtube.com/@handle/live` page, not the Data API.
+2. It reads the live chat the way YouTube's own chat page does (`src/sintools-chat/yt-web.cpp`), every couple of seconds, with no sign-in and none of the Data API's quota. It reads only. It stops 10 minutes after OBS stops streaming. The backlog shows in Sintools Chat, and nothing reacts to it. Jewels gifts come without their value. When YouTube changes its chat page, the state is `error` until the reader is updated.
 3. Once a minute while live, it looks for new subscribers (`subscriptions?myRecentSubscribers=true`).
-4. Deleted messages and bans are taken out of Sintools Chat. Auto mod deletes with `DELETE /youtube/v3/liveChat/messages`.
+4. Deleted messages and bans are taken out of Sintools Chat. Auto mod deletes with `DELETE /youtube/v3/liveChat/messages`, after finding the message's Data API id in `liveChatMessages.list` (the chat page's ids are different).
 5. When YouTube's sign-in ends on this PC, its YouTube data here is deleted (`Hub::forget_youtube`). **Sign out** signs out only this OBS. Disconnecting YouTube on the website, deleting the account, or Google refusing the refresh also revokes the token with Google, which ends it for every OBS on that channel. Anything that couldn't reach the site or Google is kept encrypted (`signout-pending.json`) and retried at the next start. Auto mod's log keeps nothing older than 30 days.
 
-**Quota.** Every OBSPETS shares the Google app's daily quota (10,000 units until Google raises it). A broadcast lookup costs 1 unit, opening a chat stream 5, a subscriber check 1 and a delete 20. When it runs out, the state is `quota`, the properties and settings page say so, and it tries again every 30 minutes (Google's day ends at midnight Pacific).
+**Quota.** Every OBSPETS shares the Google app's daily quota (10,000 units until Google raises it). Reading chat costs nothing. A subscriber check costs 1 unit, and a delete 26 (finding the chat 1, its message ids 5, the delete 20). When it runs out, the state is `quota`, the properties and settings page say so, and it tries again every 30 minutes (Google's day ends at midnight Pacific).
 
 Status (`HubStatus::youtube_chat`): `idle`, `looking`, `on_air`, `quota`, `not_enabled` or `error`. To see the settings page signed in to YouTube without OBS: `YT=1 YT_CHAT=on_air node tools/settings-dev.mjs`.
 

@@ -7,8 +7,10 @@
 // Characters view, use tools/editor-dev.mjs.)
 //
 import { createServer } from 'node:http';
+import { execFileSync } from 'node:child_process';
 import { fakeUpdater } from './fake-updater.mjs';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -127,8 +129,22 @@ function listPacks() {
 						}
 						anims[k] = { fps: a.fps ?? a.__arr[2] ?? 8, cells };
 					}
+					// the jump poses and "fly" (the Flying panel's preview), the body, and how it flies (fly_json in src/pack.cpp)
+					const poses = {};
+					for (const k of ['crouch', 'rise', 'fall', 'land', 'fly']) {
+						const q = T.poses?.[k];
+						if (q && typeof q === 'object') poses[k] = { fps: q.fps ?? 10, loop: !!q.loop, cells: [[q.col ?? q.__arr[1] ?? 0, q.row ?? q.__arr[0] ?? 0]] };
+					}
+					const bd = T.body || {};
+					const body = { half: bd.half ?? 9 * ch / 32, top: bd.top ?? 15 * ch / 32, head: bd.head ?? 3 * ch / 32, shadow: bd.shadow ?? 6 * ch / 32 };
+					const F = T.fly === true ? {} : T.fly && typeof T.fly === 'object' ? T.fly : null;
+					const fly = {
+						on: !!F && F.on !== false, wings: F?.wings || 'dragon', color: F?.color || '', edge: F?.edge || '', size: F?.size ?? 1,
+						often: F?.often ?? 0.35, high: F?.high ?? 0.5, secs: F?.secs ?? 8, jumps: F?.jumps ?? true, flap: F?.flap ?? 1,
+						at: F?.at ? [F.at.__arr[0], F.at.__arr[1]] : null, pose: !!poses.fly, body: Math.max(body.half * 1.3, body.top),
+					};
 					out.push({
-						id: n, path: p, name: T.name || n, user: false, ok: true, nsounds: 6, cant: cantOf(named), hat: !!T.hat,
+						id: n, path: p, name: T.name || n, user: false, ok: true, nsounds: 6, cant: cantOf(named), hat: !!T.hat, fly,
 						sheet: path.isAbsolute(T.sheet) ? T.sheet : path.join(p, T.sheet),
 						info: {
 							id: n, name: T.name || n, faces: T.faces === 'left' ? 'left' : 'right',
@@ -136,7 +152,7 @@ function listPacks() {
 							saturation: T.saturation ?? 1, contrast: T.contrast ?? 1, lightness: T.lightness ?? 0,
 							tint: T.tint || '#ffffff', tint_amount: T.tint ? (T.tint_amount ?? 1) : 0,
 							recolor: T.recolor ? Object.fromEntries(Object.entries(T.recolor).filter(([k]) => k !== '__arr')) : {},
-							anims,
+							anims, poses, body, fly,
 						},
 					});
 				} catch {
@@ -211,7 +227,7 @@ const state = {
 			active: true,
 			settings: {
 				pets: 1,
-				pack: PACKS[0]?.id || 'cat-ginger',
+				pack: process.env.PACK || PACKS[0]?.id || 'cat-ginger',
 				pack2: PACKS[1]?.id || 'dog-retriever',
 				pack_dir: '',
 				name: '',
@@ -336,7 +352,7 @@ const state = {
 		{ name: 'Webcam', is_obspet_chat: false },
 		{ name: 'Game Capture', is_obspet_chat: false },
 	],
-	packs: PACKS.map(({ id, name, user, ok, nsounds, cant, hat }) => ({ id, name, user, ok, nsounds, cant: cant || {}, hat: !!hat })),
+	packs: PACKS.map(({ id, name, user, ok, nsounds, cant, hat, fly }) => ({ id, name, user, ok, nsounds, cant: cant || {}, hat: !!hat, fly: fly || null })),
 };
 
 const TYPES = {
@@ -379,6 +395,20 @@ createServer(async (req, res) => {
 			if (what === 'fonts') {
 				res.writeHead(200, { 'Content-Type': 'application/json' });
 				return res.end(JSON.stringify({ fonts: ['Arial', 'Bahnschrift', 'Cascadia Code', 'Comic Sans MS', 'Consolas', 'Georgia', 'Impact', 'Inter', 'Segoe UI', 'Segoe UI Semibold', 'Tahoma', 'Trebuchet MS', 'Verdana'] }));
+			}
+			// a flying pet's wings, drawn by the plugin's own code (build_x64's wings-preview.exe: see
+			// tools/wings-preview.py); without it, the preview shows no wings
+			if (what === 'wings') {
+				const exe = path.join(root, 'build_x64', 'RelWithDebInfo', 'wings-preview.exe');
+				const q = u.searchParams, out = path.join(os.tmpdir(), `obspet-wings-${process.pid}.rgba`);
+				let body = '{"n":0}';
+				try {
+					const said = execFileSync(exe, [q.get('style') || 'dragon', q.get('color') || '5f8fbf', q.get('edge') || 'auto', q.get('span') || '24', out]).toString().trim().split(/\s+/).map(Number);
+					const [w, h, fw, fh, rx, ry, n] = said;
+					body = JSON.stringify({ w, h, fw, fh, rx, ry, n, rgba: fs.readFileSync(out).toString('base64') });
+				} catch { /* no tool, or no wings */ }
+				res.writeHead(200, { 'Content-Type': 'application/json' });
+				return res.end(body);
 			}
 			if (what === 'update' && req.method === 'POST') {
 				const name = u.searchParams.get('name');

@@ -13,6 +13,7 @@
 #include "model3d.hpp"
 #include "pack.hpp"
 #include "util.hpp"
+#include "wings.hpp"
 
 #include <graphics/graphics.h>
 
@@ -175,6 +176,34 @@ enum class ChatKind { None, Ours, Other };
 enum class Hear { Both, Stream, Me, Off };
 
 enum class Mode { Ground, Move, Air };
+
+// How a pet flies: its character's `fly` (pack.lua), with whatever its own settings change ("fly",
+// "fly_wings", ... for pet 1; "fly2", ... for pet 2). Worked out in Pet::update (fly_rules).
+struct FlyRules {
+	bool on = false;
+	wings::Look look;              // its wings (span in sprite px)
+	double often = 0.35;           // 0..1: how much it takes off by itself
+	double high = 0.5;             // 0..1: how high it goes, of the room over the floor
+	double secs = 8;               // how long a flight lasts, about
+	double flap = 1;               // how fast it flaps, times the wings' own speed
+	bool jumps = true;             // its jumps are flown
+	double at_x = 0, at_y = 0;     // where the wings join its back: sprite px forward of its middle, up from its feet
+};
+// A flight under way, and its wings. Flying about ("cruise") is Mode::Air, like a jump, so alerts and
+// chat reactions wait for it, and it comes down early when one is waiting (tick_cruise).
+struct Flight {
+	bool cruise = false;      // flying about: to a spot in the air, a hover, the next spot, then down
+	bool winged = false;      // in the air on its wings: a cruise, or a jump it flies
+	double t = 0, until = 0;  // seconds in this flight; when it heads down
+	double tx = 0, ty = 0;    // the spot it's flying to
+	double vx = 0, vy = 0;    // its speed (screen px/s)
+	double hold = 0;          // hovering where it is until t reaches this
+	double flap = 0;          // the flap, 0..1 round and round (0: wings up)
+	double open = 0;          // how far out its wings are (0: folded away, not drawn)
+	double glide = 0;         // wings held out, gliding, until t reaches this
+	double bob = 0;           // how far its body rises with the flap (screen px)
+	bool gliding = false;     // (as last worked out: the frame to draw)
+};
 // Perch: on top of the chat. Ledge: on top of a kept-off source it may sit on ("sit_on").
 enum class On { Floor, Perch, Ledge };
 
@@ -367,6 +396,14 @@ struct Pet {
 		int light = 0;   // the disco light it was lit with (0: none)
 	} model_drawn;
 	uint32_t model_tw = 0, model_th = 0;
+
+	// flying (pet.cpp, "flying"): how it flies, the flight under way, and its wings' frames
+	FlyRules fly;
+	Flight fl;
+	gs_texture_t *wing_tex = nullptr;
+	wings::Strip wing_meta;            // the frames' size and root (its pixels are dropped once it's a texture)
+	wings::Look wing_drawn;            // what wing_tex shows
+	bool wing_made = false;
 
 	// pending
 	bool has_alert = false, has_pet = false, has_mood = false, has_toy = false;
@@ -587,6 +624,9 @@ void raid_label_tick(Pet &d, double dt);     // a raid's label stays over the he
 void petted(Pet &d, const std::string &user, const std::string &color);
 void give_ball(Pet &d, const std::string &user, const std::string &color);   // a viewer gave it a ball
 // the stunts (the spin): start the next one due when it can, and run the one under way
+void take_off(Pet &d);             // flies about for a while, then lands (a pet that flies)
+bool can_fly(const Pet &d);         // flies, and has room over the floor to
+void make_wings(Pet &d);            // graphics thread: wing_tex for fly.look, if that changed
 bool start_stunt(Pet &d);   // from react: true when one runs (it then does nothing else)
 void tick_stunt(Pet &d, double dt);
 void end_stunt(Pet &d);     // drops one under way (leaving the screen), with nothing left over

@@ -414,7 +414,7 @@ std::string pack_json(const PackEntry &e)
 		o += "]";
 		first = false;
 	}
-	o += "},\"default_sounds\":[" + dflt + "],\"sound_set\":" + jstr(P->sound_set) + ",\"colors\":{";
+	o += "},\"default_sounds\":[" + dflt + "],\"sound_set\":" + jstr(P->sound_set) + ",\"fly\":" + fly_json(*P) + ",\"colors\":{";
 	first = true;
 	for (auto &kv : P->colors) {
 		o += (first ? "" : ",") + jstr(kv.first) + ":" + jstr(hex_of(kv.second));

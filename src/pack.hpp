@@ -86,6 +86,23 @@ inline double hat_px(double px, double size)
 	return hat_pixel_art(size) ? std::max(1.0, (double)(long long)(v + 0.5)) : v;
 }
 
+// How a character flies (pack.lua's `fly`). A pet's settings can turn it on for any character, and
+// change any of this for that pet (Pet::fly, pet-source.cpp). A character without `fly` doesn't fly
+// unless its pet is set to.
+struct Fly {
+	bool on = false;                // pack.lua has `fly` (and doesn't say on = false)
+	std::string wings = "dragon";   // dragon, bat, feather, fairy, none (wings.hpp)
+	std::string color, edge;        // "#rrggbb" ("": the wings' own colors; edge: a darker color)
+	double size = 1;                // the wings' span, times what suits its body (0.4 .. 2.5)
+	double often = 0.35;            // 0 never takes off by itself .. 1 flies as much as it walks
+	double high = 0.5;              // 0 just over the floor .. 1 up to the top of its box
+	double secs = 8;                // how long a flight lasts, about (s)
+	bool jumps = true;              // flies wherever it would jump (hops, onto the chat, on and off screen)
+	double flap = 1;                // how fast it flaps, times the wings' own speed
+	bool has_at = false;            // `at` given: where the wings join its back
+	double at_x = 0, at_y = 0;      // ... in sprite px, forward of its middle and up from its feet
+};
+
 struct SoundRole {
 	std::vector<std::string> files;
 	bool fallback = false;   // the plugin's default sound for this role (data/sounds/<role>/), not the pack's own
@@ -101,6 +118,7 @@ struct Pack {
 	double half = 9, top = 15, top_asleep = 10, head = 3, paw_x = 9, paw_y = 8, shadow = 6;
 	double walk = 24, run = 70;
 	Hat hat;
+	Fly fly;
 	// where marks and the raid label go: over the head, or over the hat when it wears one (sprite px)
 	double over = 15, over_asleep = 10;
 	std::map<std::string, Anim> anims;   // every name in ANIMS (missing ones copy their stand-in)
@@ -142,7 +160,7 @@ struct ReactNeed {
 extern const ReactNeed REACT_NEEDS[];
 extern const int NREACT_NEEDS;
 const char *anim_label(const std::string &k);   // "Angry", as the editor shows it
-constexpr int NPOSES = 5;
+constexpr int NPOSES = 6;
 extern const char *const POSES[NPOSES];
 bool is_voice(const std::string &role);
 bool is_sound_role(const std::string &role);
@@ -165,5 +183,8 @@ struct PackEntry {
 std::vector<PackEntry> list_packs();
 std::string user_packs_dir();
 std::string hex_of(const Rgb &c);   // -> "#rrggbb"
+// {"on":..,"wings":..,...,"body":..}: how it flies (pack.lua's `fly`, with the defaults), for the
+// settings page and the editor. body: its wings' span at size 1, in sprite px (Pet::fly's span)
+std::string fly_json(const Pack &P);
 
 } // namespace obspet

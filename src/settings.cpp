@@ -5,6 +5,7 @@
 #include "chat-source.hpp"
 #include "sintools-chat/engine.hpp"
 #include "sintools-chat/look.hpp"
+#include "sintools-chat/mirror.hpp"
 
 #include <QByteArray>
 #include "hub.hpp"
@@ -510,7 +511,7 @@ HttpResp handle_state(const HttpReq &r)
 		packs_json += (i ? "," : "") + std::string("{\"id\":") + jstr(packs[i].id) + ",\"name\":" + jstr(name) +
 			      ",\"user\":" + (packs[i].user ? "true" : "false") + ",\"ok\":" + (P ? "true" : "false") +
 			      ",\"nsounds\":" + std::to_string(P ? P->nsounds : 0) + ",\"hat\":" + (P && !P->hat.image.empty() ? "true" : "false") +
-			      ",\"cant\":" + cant_json(P.get()) + "}";
+			      ",\"cant\":" + cant_json(P.get()) + ",\"fly\":" + (P ? fly_json(*P) : std::string("null")) + "}";
 	}
 	packs_json += "]";
 
@@ -529,6 +530,45 @@ HttpResp handle_state(const HttpReq &r)
 	o += ",\"packs\":" + packs_json;
 	o += "}";
 	return json_resp(o);
+}
+
+// A flying pet's wings, drawn by the plugin (wings.hpp), for the settings page's preview:
+// ?style=dragon&color=7db4de&edge=auto&span=24 -> {"fw","fh","rx","ry","n","w","h","rgba": base64}
+static HttpResp handle_wings(const HttpReq &r)
+{
+	wings::Look L;
+	L.style = wings::style_of(r.q("style"));
+	auto hex = [](std::string h, uint32_t &out) {
+		if (!h.empty() && h[0] == '#')
+			h = h.substr(1);
+		if (h.size() != 6 || h.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+			return false;
+		out = (uint32_t)std::stoul(h, nullptr, 16);
+		return true;
+	};
+	if (!hex(r.q("color"), L.color))
+		L.color = wings::default_color(L.style);
+	L.edge_auto = !hex(r.q("edge"), L.edge);
+	double span = atof(r.q("span").c_str());
+	L.span = std::clamp(std::isfinite(span) ? std::round(span) : 24.0, 6.0, 140.0);
+	wings::Strip st = wings::make(L);
+	if (st.empty())
+		return json_resp("{\"n\":0}");
+	static const char *B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	const auto &px = st.img.px;
+	std::string b64;
+	b64.reserve((px.size() + 2) / 3 * 4);
+	for (size_t i = 0; i < px.size(); i += 3) {
+		uint32_t v = (uint32_t)px[i] << 16 | (i + 1 < px.size() ? (uint32_t)px[i + 1] << 8 : 0) | (i + 2 < px.size() ? px[i + 2] : 0);
+		b64 += B64[(v >> 18) & 63];
+		b64 += B64[(v >> 12) & 63];
+		b64 += i + 1 < px.size() ? B64[(v >> 6) & 63] : '=';
+		b64 += i + 2 < px.size() ? B64[v & 63] : '=';
+	}
+	char head[256];
+	snprintf(head, sizeof head, "{\"fw\":%d,\"fh\":%d,\"rx\":%g,\"ry\":%g,\"n\":%d,\"w\":%d,\"h\":%d,\"rgba\":\"", st.fw, st.fh, st.rx, st.ry,
+		 wings::NFRAMES, st.img.w, st.img.h);
+	return json_resp(head + b64 + "\"}");
 }
 
 HttpResp handle_fonts()
@@ -960,6 +1000,8 @@ HttpResp settings_api(const HttpReq &r)
 			return handle_state(r);
 		if (what == "fonts")
 			return handle_fonts();
+		if (what == "wings")
+			return handle_wings(r);
 		// A Sign in link in a source's properties (account_row in pet-source.cpp): starts signing in
 		// with that platform, and this page goes on to the sign-in page itself (one tab, not two)
 		if (what == "sign-in") {
@@ -976,6 +1018,8 @@ HttpResp settings_api(const HttpReq &r)
 			std::string err, url = Hub::get().sign_in_url(err);
 			return json_resp("{\"url\":" + jstr(url) + ",\"error\":" + jstr(err) + "}");
 		}
+		if (what == "screenmirror")   // your pets and chat on your screen too (sintools-chat/mirror)
+			return json_resp("{\"ok\":true,\"mirror\":" + ov::mirror::state_json() + "}");
 		if (what == "automod") {   // (the Auto mod page asks every few seconds: the hub only, no sources)
 			HubStatus st = Hub::get().status();
 			return json_resp("{" + automod_fields(st) + ",\"ai_gap\":" + std::to_string((int)std::lround(st.ai_gap)) + "}");
@@ -987,6 +1031,8 @@ HttpResp settings_api(const HttpReq &r)
 			return handle_update(r);
 		if (what == "action")
 			return handle_action(r);
+		if (what == "screenmirror")
+			return json_resp("{\"ok\":true,\"mirror\":" + ov::mirror::patch(r.body) + "}");
 		return fail(404, "unknown");
 	}
 	return fail(405, "method");

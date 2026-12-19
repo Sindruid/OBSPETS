@@ -686,6 +686,8 @@ static double pose_secs(const Pet &d, const char *k, double base, double cap)
 static void leap(Pet &d, double tx, double ty, On dest, double peak, Next done)
 {
 	double rise = std::max(0.0, d.y - ty);
+	d.fl.cruise = false;
+	d.fl.winged = d.fly.on && d.fly.jumps;   // a pet that flies flies its jumps: higher, slower, wings out
 	d.mode = Mode::Air;
 	d.dest = dest;
 	d.done = std::move(done);
@@ -697,7 +699,11 @@ static void leap(Pet &d, double tx, double ty, On dest, double peak, Next done)
 	d.ay1 = ty;
 	d.air = 0;
 	d.peak = peak >= 0 ? peak : rise * 0.6 + 14 * d.S;
+	if (d.fl.winged)
+		d.peak = d.peak * 1.25 + 4 * d.S;
 	d.T = 0.4 + (rise + std::abs(ty - d.y)) / 3200 + std::abs(tx - d.x) / 2600 + d.peak / 2400;
+	if (d.fl.winged)
+		d.T = d.T * 1.45 + 0.1;
 	d.prep = pose_secs(d, "crouch", 0.12, 0.5);
 	if (std::abs(tx - d.x) > 1)
 		d.face = tx > d.x ? 1 : -1;
@@ -708,6 +714,7 @@ static void leap(Pet &d, double tx, double ty, On dest, double peak, Next done)
 static void land(Pet &d)
 {
 	d.mode = Mode::Ground;
+	d.fl.cruise = d.fl.winged = false;   // (its wings fold away: tick_wings)
 	d.x = d.ax1;
 	d.y = d.ay1;
 	d.on = d.dest;
@@ -982,15 +989,17 @@ void decide(Pet &d)
 		double w;
 		int id;
 	};
-	enum { IDLE, LOOK, CLEAN, SLEEP, WALK, RUN, PAW, HOP, LEAVE, VISIT, CLIMB, DOWN };
+	enum { IDLE, LOOK, CLEAN, SLEEP, WALK, RUN, PAW, HOP, LEAVE, VISIT, CLIMB, DOWN, FLY };
 	std::vector<Act> acts;
+	// a pet that flies takes off now and then ("often" 1: about as much as it walks about)
+	double f = can_fly(d) && !playing ? d.fly.often * e : 0;
 	if (d.on == On::Ledge && d.has_ledge) {
 		// a good spot for a nap
-		acts = {{30, IDLE}, {16, LOOK}, {12, CLEAN}, {20 * z, SLEEP}, {8 * e, WALK}, {4 * e, PAW}, {11, DOWN}};
+		acts = {{30, IDLE}, {16, LOOK}, {12, CLEAN}, {20 * z, SLEEP}, {8 * e, WALK}, {4 * e, PAW}, {11, DOWN}, {16 * f, FLY}};
 	} else if (d.on == On::Perch && d.has_perch) {
-		acts = {{30, IDLE}, {18, LOOK}, {12, CLEAN}, {14 * z, SLEEP}, {12 * e, WALK}, {5 * e, PAW}, {9, LEAVE}};
+		acts = {{30, IDLE}, {18, LOOK}, {12, CLEAN}, {14 * z, SLEEP}, {12 * e, WALK}, {5 * e, PAW}, {9, LEAVE}, {14 * f, FLY}};
 	} else {
-		acts = {{26, IDLE}, {16, LOOK}, {12, CLEAN}, {22 * e, WALK}, {4 * e, RUN}, {9 * z, SLEEP}, {6 * e, PAW}, {5 * e, HOP}};
+		acts = {{26, IDLE}, {16, LOOK}, {12, CLEAN}, {22 * e, WALK}, {4 * e, RUN}, {9 * z, SLEEP}, {6 * e, PAW}, {5 * e, HOP}, {30 * f, FLY}};
 		Plan p;
 		if (visit_plan(d, p) && d.now >= d.stay_down)
 			acts.push_back({40 * d.visit, VISIT});
@@ -1026,6 +1035,7 @@ void decide(Pet &d)
 	case VISIT: act_visit(d); break;
 	case CLIMB: act_climb(d); break;
 	case DOWN: act_down(d); break;
+	case FLY: take_off(d); break;
 	}
 }
 
@@ -3166,6 +3176,169 @@ void react(Pet &d)
 	}
 }
 
+// ------------------------------------------------------------------ flying
+//
+// A pet that flies (FlyRules: its character's `fly`, or its settings) takes off now and then
+// (decide), flies from spot to spot in the air, hovers a moment, and comes down after about `secs`
+// on the floor, the chat or a ledge. Its jumps are flown too (leap). It's in Mode::Air all the
+// while, so alerts and chat reactions wait; one waiting brings it straight down (tick_cruise).
+// Its wings come out as it takes off and fold away once it lands (tick_wings, pet-render.cpp).
+
+// how high its feet can go: its head, and its wings raised over it, stay in its box
+static double sky_top(const Pet &d)
+{
+	return (head_room(d) + d.fly.look.span * 0.95) * d.px + 4 * d.S;
+}
+
+bool can_fly(const Pet &d)
+{
+	return d.fly.on && d.pack && d.floorY - sky_top(d) > 24 * d.S;
+}
+
+// its pose in the air: its own "fly" pose, else the jump's (going up, coming down)
+static const char *fly_pose(const Pet &d, double vy)
+{
+	if (d.pack && d.pack->own_poses.count("fly"))
+		return "fly";
+	return vy < 0 ? "rise" : "fall";
+}
+
+// the next spot in the air to fly to
+static void next_spot(Pet &d)
+{
+	Flight &f = d.fl;
+	double room = std::max(0.0, d.floorY - sky_top(d));
+	double hi = std::min(room, std::max(18 * d.S, room * (0.12 + 0.88 * d.fly.high)));
+	double lo = std::max(std::min(hi, 10 * d.S), hi * 0.45);
+	double margin = d.half + 2 * d.S + d.fly.look.span * d.px * 0.5;
+	double x0 = margin, x1 = std::max(margin, d.W - margin);
+	double dist = rnd(0.12, 0.42) * d.W;
+	double tx = d.x + (rnd(0, 1) < 0.5 ? -dist : dist);
+	if (tx < x0 || tx > x1)
+		tx = d.x - (tx - d.x);
+	f.tx = clampd(tx, x0, x1);
+	f.ty = d.floorY - rnd(lo, hi);
+	// a long way down: wings held out, gliding, now and then
+	if (wings::glides(d.fly.look.style) && f.ty > d.y + 10 * d.S && rnd(0, 1) < 0.7)
+		f.glide = f.t + rnd(0.6, 1.5);
+}
+
+void take_off(Pet &d)
+{
+	interrupt(d);
+	Flight &f = d.fl;
+	d.mode = Mode::Air;
+	d.on = On::Floor;   // (where it lands says where it is next: come_down)
+	f.cruise = f.winged = true;
+	f.t = 0;
+	f.until = d.fly.secs * rnd(0.7, 1.3);
+	f.vx = d.face * 12 * d.S;
+	f.vy = -70 * d.S;   // a spring up off the ground
+	f.hold = f.glide = 0;
+	d.ax0 = d.ax1 = d.x;
+	d.ay0 = d.y;
+	d.ay1 = d.floorY;   // (its shadow)
+	d.air = 0;
+	d.T = 1;
+	d.peak = 0;
+	d.prep = pose_secs(d, "crouch", 0.2, 0.5);
+	d.fixed = "crouch";
+	d.land_sfx = "land";
+	next_spot(d);
+	sound(d, "flap");
+}
+
+// down from a flight: where it likes (the chat, a ledge, the floor), or straight down in a hurry
+static void come_down(Pet &d, bool hurry)
+{
+	double tx = d.x, ty = d.floorY, r = rnd(0, 1);
+	On dest = On::Floor;
+	if (!hurry && d.has_perch && d.visit > 0 && r < 0.12 + 0.3 * d.visit) {
+		dest = On::Perch;
+		tx = clampd(d.x, d.perch_x0, d.perch_x1);
+		ty = d.perch_y;
+	} else if (!hurry && !d.ledges.empty() && r < 0.55) {
+		const Pet::Ledge &l = d.ledges[(size_t)rnd(0, (double)d.ledges.size() - 0.001)];
+		d.ledge = l.name;
+		d.on_ledge = l;
+		d.has_ledge = true;
+		dest = On::Ledge;
+		tx = clampd(d.x, l.x0, l.x1);
+		ty = l.y;
+	} else {
+		tx = nearest_floor_x(d, d.x + (hurry ? 0 : rnd(-0.12, 0.12) * d.W));
+	}
+	leap(d, tx, ty, dest, 3 * d.S, nullptr);
+	d.fl.winged = true;   // (flown down, even when its jumps aren't)
+	d.T = std::max(d.T, 0.7);
+	d.prep = 0;
+	d.fixed = fly_pose(d, 1);
+}
+
+static void tick_cruise(Pet &d, double dt)
+{
+	Flight &f = d.fl;
+	f.t += dt;
+	d.ay1 = d.floorY;
+	// down early for something it has to do, or once its time is up
+	bool wanted = d.has_alert || (d.has_mood && !d.busy) || !d.stunts_due.empty() || (d.has_ball && !d.ball.going);
+	if (wanted || !can_fly(d) || f.t >= f.until) {
+		come_down(d, wanted);
+		return;
+	}
+	double dx = f.tx - d.x, dy = f.ty - d.y, dist = std::hypot(dx, dy);
+	double speed = std::max(40 * d.S, d.pack->run * d.px * 0.8) * (f.t < f.glide ? 1.2 : 1);
+	double want_x = 0, want_y = 0;
+	if (f.t < f.hold) {
+		// hovering: it looks about now and then
+		if (rnd(0, 1) < dt * 0.6)
+			d.face = -d.face;
+	} else if (dist < 5 * d.S) {
+		if (rnd(0, 1) < 0.45)
+			f.hold = f.t + rnd(0.6, 2.2);
+		next_spot(d);
+	} else {
+		double k = std::min(1.0, dist / (36 * d.S));
+		want_x = dx / dist * speed * k;
+		want_y = dy / dist * speed * k;
+	}
+	double a = 1 - std::exp(-dt * 2.6);
+	f.vx += (want_x - f.vx) * a;
+	f.vy += (want_y - f.vy) * a;
+	d.x += f.vx * dt;
+	d.y = clampd(d.y + f.vy * dt, sky_top(d), d.floorY);
+	if (f.t >= f.hold && std::abs(f.vx) > 6 * d.S)
+		d.face = f.vx > 0 ? 1 : -1;
+	d.fixed = fly_pose(d, f.vy);
+}
+
+// its wings: out while it flies, folded away on the ground, and the flap
+static void tick_wings(Pet &d, double dt)
+{
+	Flight &f = d.fl;
+	bool out = d.fly.on && d.mode == Mode::Air && f.winged && !d.in_stunt();
+	f.open = out ? std::min(1.0, f.open + dt * 6) : std::max(0.0, f.open - dt * 5);
+	if (f.open <= 0) {
+		f.flap = f.bob = 0;
+		f.gliding = false;
+		return;
+	}
+	wings::Style st = d.fly.look.style;
+	// gliding: held out on the way down a long flown jump, and now and then in a flight
+	bool coming_down = !f.cruise && d.prep <= 0 && d.T > 0.8 && d.air > d.T * 0.5;
+	f.gliding = wings::glides(st) && f.open >= 1 && d.mode == Mode::Air && (f.cruise ? f.t < f.glide : coming_down);
+	if (!f.gliding) {
+		double up = f.cruise ? (f.vy < -20 * d.S ? 1.35 : 1) : 1.2;   // harder on the way up
+		f.flap = std::fmod(f.flap + dt * wings::flap_hz(st) * d.fly.flap * up, 1.0);
+	} else if (f.flap > 0.2 && f.flap < 0.6) {
+		f.flap = 0.5;   // (held about level)
+	}
+	// flying about, its body rises with each down stroke (wings up: lowest)
+	double amp = f.cruise && !f.gliding && d.prep <= 0 ? (st == wings::Style::Fairy ? 0.5 : 1.3) * d.S : 0;
+	double want = -std::cos(f.flap * 2 * 3.14159265358979) * amp;
+	f.bob += (want - f.bob) * std::min(1.0, dt * 14);
+}
+
 // ------------------------------------------------------------------ the tick
 
 void tick_motion(Pet &d, double dt)
@@ -3205,6 +3378,8 @@ void tick_motion(Pet &d, double dt)
 		if (d.prep > 0) {
 			d.prep -= dt;
 			d.sq = -0.14;
+		} else if (d.fl.cruise) {
+			tick_cruise(d, dt);
 		} else {
 			if (d.dest == On::Perch && d.has_perch)
 				d.ay1 = d.perch_y;
@@ -3214,10 +3389,18 @@ void tick_motion(Pet &d, double dt)
 				d.ay1 = d.floorY;
 			d.air += dt;
 			double p = std::min(1.0, d.air / d.T);
-			d.x = d.ax0 + (d.ax1 - d.ax0) * p;
-			d.y = d.ay0 + (d.ay1 - d.ay0) * p - d.peak * 4 * p * (1 - p);
-			double vy = (d.ay1 - d.ay0) - d.peak * 4 * (1 - 2 * p);
-			d.fixed = vy < 0 ? "rise" : "fall";
+			if (d.fl.winged) {   // flown: it eases off and settles down, on an arch rather than a throw
+				double e = p * p * (3 - 2 * p), PI_ = 3.14159265358979;
+				d.x = d.ax0 + (d.ax1 - d.ax0) * e;
+				d.y = d.ay0 + (d.ay1 - d.ay0) * e - d.peak * std::sin(p * PI_);
+				double vy = (d.ay1 - d.ay0) * 6 * p * (1 - p) - d.peak * PI_ * std::cos(p * PI_);
+				d.fixed = fly_pose(d, vy);
+			} else {
+				d.x = d.ax0 + (d.ax1 - d.ax0) * p;
+				d.y = d.ay0 + (d.ay1 - d.ay0) * p - d.peak * 4 * p * (1 - p);
+				double vy = (d.ay1 - d.ay0) - d.peak * 4 * (1 - 2 * p);
+				d.fixed = vy < 0 ? "rise" : "fall";
+			}
 			if (p >= 1)
 				land(d);
 		}
@@ -3232,6 +3415,7 @@ void tick_motion(Pet &d, double dt)
 		}
 	}
 
+	tick_wings(d, dt);
 	d.sq *= std::exp(-dt * 9);
 	// the butt wiggle before a pounce
 	if (d.wiggling) {

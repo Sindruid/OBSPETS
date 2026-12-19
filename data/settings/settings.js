@@ -488,6 +488,7 @@ const S = {
 	selectedName: null,
 	section: null,
 	openReacts: new Set(),
+	openFly: new Set(),   // pet slots whose Flying panel is open
 	testMoreOpen: false,
 	tryLog: new Map(),   // pet source name -> chat tester results, newest first
 	tryDraft: new Map(), // pet source name -> { user, text } not sent yet
@@ -502,6 +503,7 @@ const S = {
 	stageCanvas: null,
 	thumbCanvases: [], // [{ canvas, packId }]
 	galleryCanvases: [], // [{ canvas, packId }]
+	flyCanvases: [], // [{ canvas, src, slot }]: Flying panels' previews
 };
 
 const STAGE_ANIMS = ['idle', 'walk', 'look', 'run', 'clean', 'sleep', 'paw'];
@@ -1540,6 +1542,7 @@ function buildPetSlotsSection(src) {
 	));
 
 	const slots = h('div', { class: 'pet-slots' });
+	S.flyCanvases = [];
 	// every pet's chance, with pet `slot`'s as `v` (the one being dragged)
 	const chanceTotal = (slot, v) => {
 		let t = 0;
@@ -1575,7 +1578,9 @@ function buildPetSlotsSection(src) {
 				nameInput.placeholder = packTitle(nextId);
 				if (i === 0 || nPets > 1) renderPetRail(currentSource() || src);   // (the stage card names it)
 				const hat = (id) => !!S.data.packs.find((p) => p.id === id)?.hat;
-				if (hat(nextId) !== hat(packId)) renderPetContent(currentSource() || src);   // (the Hat row comes and goes)
+				const fly = (id) => JSON.stringify(packFly(id));
+				// (the Hat row comes and goes; the Flying panel is the character's own flying)
+				if (hat(nextId) !== hat(packId) || fly(nextId) !== fly(packId)) renderPetContent(currentSource() || src);
 			},
 		}, ...S.data.packs.map((p) => h('option', {
 			value: p.id,
@@ -1620,6 +1625,7 @@ function buildPetSlotsSection(src) {
 		if (S.data.packs.find((p) => p.id === packId)?.hat)
 			body.append(makeToggleRow('Hat', 'Wears the hat set up in Characters.', cfg[slotKey('hat', i)] !== false,
 				(on) => patchSource(src.name, { [slotKey('hat', i)]: on }, { immediate: true })));
+		body.append(...buildFlyRows(src, i, packId));
 
 		if (nPets > 1) {
 			const chanceRow = makeSliderRow('Chance', 'Its share of the random picks: who reacts to an alert, and who comes in next, when those are set to Random.', {
@@ -1769,6 +1775,226 @@ function buildPetSlotsSection(src) {
 	}
 
 	return out;
+}
+
+// ------------------------------------------------------------------ flying (a pet card's Flying panel)
+// Any pet can fly. A character can fly by itself (pack.lua's `fly`, like Frost), and each pet can
+// turn flying on or off and change how it looks and how much it flies. A key left at '' or -1 (pet 1:
+// fly, fly_wings, ...; pet 2: fly2, fly_wings2, ...) is its character's own: read_fly in
+// src/pet-source.cpp works it out the same way.
+const WINGS = [['dragon', 'Dragon'], ['bat', 'Bat'], ['feather', 'Feathered'], ['fairy', 'Fairy'], ['none', 'None']];
+const WING_NAMES = { dragon: 'dragon wings', bat: 'bat wings', feather: 'feathered wings', fairy: 'fairy wings', none: 'no wings (it floats)' };
+// as src/wings.hpp has them: each style's own color, and how many flaps a second
+const WING_COLORS = { dragon: '#5f8fbf', bat: '#4a3b45', feather: '#f3efe6', fairy: '#a8e6ff', none: '#ffffff' };
+const WING_HZ = { dragon: 1.5, bat: 3.4, feather: 2.3, fairy: 9, none: 1.2 };
+const FLY_DEFAULTS = { on: false, wings: 'dragon', color: '', edge: '', size: 1, often: 0.35, high: 0.5, secs: 8, jumps: true, flap: 1, at: null, pose: false, body: 15 };
+const FLY_TEXT_KEYS = ['fly_wings', 'fly_color', 'fly_edge', 'fly_jumps'];
+const FLY_NUM_KEYS = ['fly_size', 'fly_often', 'fly_high', 'fly_flap', 'fly_secs'];
+
+function packFly(packId) {
+	const p = S.data.packs.find((x) => x.id === packId);
+	return { ...FLY_DEFAULTS, ...(p?.fly || {}) };
+}
+
+// how pet `slot` flies: its own settings over its character's
+function flyNow(src, slot) {
+	const cfg = src.settings, pf = packFly(slotPackId(src, slot));
+	const txt = (k) => String(cfg[slotKey(k, slot)] ?? '').trim().toLowerCase();
+	const num = (k) => {
+		const v = cfg[slotKey(k, slot)];
+		return v === '' || v == null || !Number.isFinite(Number(v)) || Number(v) < 0 ? null : Number(v);
+	};
+	const mode = txt('fly');
+	const wings = WING_NAMES[txt('fly_wings')] ? txt('fly_wings') : pf.wings;
+	const color = HEX6.test(txt('fly_color')) ? txt('fly_color') : HEX6.test(pf.color) ? pf.color : WING_COLORS[wings];
+	const edge = HEX6.test(txt('fly_edge')) ? txt('fly_edge') : txt('fly_edge') === 'auto' ? '' : HEX6.test(pf.edge) ? pf.edge : '';
+	return {
+		pf, mode,
+		on: mode === 'on' || (mode !== 'off' && pf.on),
+		wings, color, edge,
+		size: num('fly_size') != null ? num('fly_size') / 100 : pf.size,
+		often: num('fly_often') != null ? num('fly_often') / 100 : pf.often,
+		high: num('fly_high') != null ? num('fly_high') / 100 : pf.high,
+		flap: num('fly_flap') != null ? num('fly_flap') / 100 : pf.flap,
+		secs: num('fly_secs') ?? pf.secs,
+		jumps: txt('fly_jumps') ? txt('fly_jumps') === 'on' : pf.jumps,
+		// anything set for this pet, not its character's
+		custom: FLY_TEXT_KEYS.some((k) => txt(k)) || FLY_NUM_KEYS.some((k) => num(k) != null),
+	};
+}
+
+const flyOftenText = (v) => (v <= 0 ? 'Never by itself' : v < 0.2 ? 'Now and then' : v < 0.45 ? 'Often' : v < 0.75 ? 'A lot' : 'Most of the time');
+const flyHighText = (v) => (v < 0.25 ? 'Low' : v < 0.5 ? 'Middle' : v < 0.8 ? 'High' : 'Up to the top');
+
+function flySummary(f, packName) {
+	if (!f.on) return f.pf.on ? `Flying is off for this pet (${packName} flies by itself)` : 'Doesn’t fly';
+	return `Flies with ${WING_NAMES[f.wings]}, ${flyOftenText(f.often).toLowerCase()}`;
+}
+
+// the wings' frames as the plugin draws them (/settings/api/wings): row 0 the near wing, row 1 the far one
+const wingCache = new Map();
+function wingStrip(style, color, edge, span) {
+	if (style === 'none') return null;
+	const key = [style, color, edge || 'auto', span].join('|');
+	let e = wingCache.get(key);
+	if (e) return e;
+	e = { ready: false };
+	wingCache.set(key, e);
+	api('wings', { style, color: color.slice(1), edge: edge ? edge.slice(1) : 'auto', span })
+		.then((r) => {
+			if (!r.n) return;
+			const bin = atob(r.rgba), px = new Uint8ClampedArray(bin.length);
+			for (let i = 0; i < bin.length; i++) px[i] = bin.charCodeAt(i);
+			const c = h('canvas', { width: r.w, height: r.h });
+			c.getContext('2d').putImageData(new ImageData(px, r.w, r.h), 0, 0);
+			Object.assign(e, r, { ready: true, canvas: c, rgba: null });
+		})
+		.catch(() => wingCache.delete(key));
+	return e;
+}
+
+// pet `slot` hovering with its wings flapping, as it flies in OBS (pet-render.cpp's draw_wing)
+function drawFlyingPet(c, srcName, slot, t) {
+	const ctx = c.getContext('2d');
+	ctx.clearRect(0, 0, c.width, c.height);
+	const src = S.data?.sources?.find((s) => s.name === srcName);
+	if (!src) return;
+	const f = flyNow(src, slot);
+	const entry = loadPackAsset(slotPackId(src, slot));
+	if (!f.on || !entry?.ready) return;
+	const info = entry.info, [cw, ch] = info.cell || [32, 32], feet = Number(info.feet) || 0;
+	const span = Math.round(clamp(f.pf.body * f.size, 6, 140));
+	const scale = Math.max(1, Math.floor(Math.min((c.width - 16) / (cw + span), (c.height - 12) / (ch * 0.75 + span * 0.9))));
+	const ph = (t * WING_HZ[f.wings] * f.flap) % 1;
+	const bob = -Math.cos(ph * 2 * Math.PI) * (f.wings === 'fairy' ? 0.5 : 1.3) * (ch / 32) * scale;
+	const pose = info.poses?.fly || info.poses?.rise || info.poses?.crouch;
+	const cells = pose?.cells?.length ? pose.cells : [info.anims.idle.cells[0]];
+	const [col, row] = cells[Math.floor(t * (pose?.fps || 10)) % cells.length];
+	const floorY = c.height - 8;
+	const dx = Math.round(c.width / 2 - (cw * scale) / 2 + span * scale * 0.25);
+	const dy = Math.round(floorY - ch * scale + feet * scale - span * scale * 0.35 - bob);
+	ctx.fillStyle = 'rgba(0,0,0,0.3)';
+	ctx.beginPath();
+	ctx.ellipse(dx + (cw * scale) / 2, floorY, (Number(info.body?.shadow) || 6) * scale * 0.8, 3, 0, 0, Math.PI * 2);
+	ctx.fill();
+	const strip = wingStrip(f.wings, f.color, f.edge, span);
+	const at = f.pf.at || [(Number(info.body?.head) || 0) * 0.12, (Number(info.body?.top) || 15) * 0.74];
+	const X = dx + (cw / 2 + at[0]) * scale, Y = dy + (ch - feet - at[1]) * scale;
+	const fi = Math.floor(ph * 8) % 8;
+	const wing = (r, ox, oy) => {
+		if (!strip?.ready) return;
+		ctx.drawImage(strip.canvas, fi * strip.fw, r * strip.fh, strip.fw, strip.fh,
+			Math.round(X + ox * scale - strip.rx * scale), Math.round(Y + oy * scale - strip.ry * scale), strip.fw * scale, strip.fh * scale);
+	};
+	ctx.save();
+	ctx.imageSmoothingEnabled = false;
+	wing(1, 1, -1);
+	if (info.faces === 'left') {
+		ctx.save();
+		ctx.translate(dx + cw * scale, 0);
+		ctx.scale(-1, 1);
+		ctx.drawImage(entry.canvas, col * cw, row * ch, cw, ch, 0, dy, cw * scale, ch * scale);
+		ctx.restore();
+	} else {
+		ctx.drawImage(entry.canvas, col * cw, row * ch, cw, ch, dx, dy, cw * scale, ch * scale);
+	}
+	wing(0, 0, 0);
+	ctx.restore();
+}
+
+// the Flying rows of pet `i`'s card: a summary with a button, and the panel it opens
+function buildFlyRows(src, i, packId) {
+	const cfg = src.settings, name = packTitle(packId);
+	const key = (k) => slotKey(k, i);
+	const set = (patch, imm = true) => patchSource(src.name, Object.fromEntries(Object.entries(patch).map(([k, v]) => [key(k), v])), { immediate: imm });
+	const isOpen = S.openFly.has(i);
+	const sumEl = h('span', { class: 'muted small', text: flySummary(flyNow(src, i), name) });
+	const panel = h('div', { class: 'react-panel fly-panel', hidden: !isOpen });
+	const refreshSummary = () => (sumEl.textContent = flySummary(flyNow(src, i), name));
+
+	const rebuild = () => {
+		const f = flyNow(src, i), pf = f.pf;
+		refreshSummary();
+		panel.replaceChildren();
+		panel.append(makeToggleRow('Flies',
+			pf.on ? `${name} flies by itself. Turn this off to keep this pet on the ground.`
+				: `${name} doesn’t fly by itself. Turn this on to give this pet wings.`,
+			f.on, (on) => {
+				set({ fly: on === pf.on ? '' : on ? 'on' : 'off' });
+				rebuild();
+			}));
+		if (!f.on) return;
+
+		const prev = h('canvas', { class: 'fly-preview', width: 300, height: 190, title: 'How it looks flying' });
+		S.flyCanvases.push({ canvas: prev, src: src.name, slot: i });
+		panel.append(h('div', { class: 'fly-preview-wrap' }, prev));
+
+		panel.append(makeSegRow('Wings', 'What it flies with. They only show while it’s in the air. None: it just floats.', WINGS, f.wings, (v) => {
+			set({ fly_wings: v === pf.wings ? '' : v });
+			rebuild();
+		}));
+		if (f.wings !== 'none') {
+			// the wings' color, and their bones or feather lines (Auto: a darker shade of it)
+			const main = h('input', { type: 'color', value: f.color, title: 'Wing color',
+				oninput: () => set({ fly_color: main.value }, false), onchange: () => { set({ fly_color: main.value }); refreshReset(); } });
+			const edge = h('input', { type: 'color', value: f.edge || '#333333', title: 'Bones and edges',
+				oninput: () => { set({ fly_edge: edge.value }, false); autoBtn.classList.remove('on'); },
+				onchange: () => { set({ fly_edge: edge.value }); refreshReset(); } });
+			const autoBtn = h('button', { type: 'button', class: 'small ghost' + (f.edge ? '' : ' on'), text: 'Auto edge',
+				title: 'Bones and edges a darker shade of the wing color',
+				onclick: () => { set({ fly_edge: 'auto' }); autoBtn.classList.add('on'); refreshReset(); } });
+			panel.append(makeRow('Colors', 'The wings, then their bones or feather lines.', h('div', { class: 'inline' }, main, edge, autoBtn)));
+			panel.append(makeSliderRow('Wing size', 'How big the wings are for its body.', {
+				value: Math.round(f.size * 100), min: 40, max: 250, step: 10, format: (v) => `${v}%`,
+				onChange: (v, imm) => { set({ fly_size: v }, imm); if (imm) refreshReset(); },
+			}));
+			panel.append(makeSliderRow('Flap speed', 'How fast it beats its wings.', {
+				value: Math.round(f.flap * 100), min: 25, max: 300, step: 5, format: (v) => `${v}%`,
+				onChange: (v, imm) => { set({ fly_flap: v }, imm); if (imm) refreshReset(); },
+			}));
+		}
+		panel.append(makeSliderRow('How often', 'How much it takes off by itself, between its other doings.', {
+			value: Math.round(f.often * 100), min: 0, max: 100, step: 5, format: (v) => flyOftenText(v / 100),
+			onChange: (v, imm) => { set({ fly_often: v }, imm); refreshSummary(); if (imm) refreshReset(); },
+		}));
+		panel.append(makeSliderRow('How high', 'How far up it goes, of the room over the floor in its box.', {
+			value: Math.round(f.high * 100), min: 0, max: 100, step: 5, format: (v) => flyHighText(v / 100),
+			onChange: (v, imm) => { set({ fly_high: v }, imm); if (imm) refreshReset(); },
+		}));
+		panel.append(makeSliderRow('Each flight', 'About how long it stays up before it lands. An alert or a chat reaction brings it down at once.', {
+			value: Math.round(f.secs), min: 3, max: 60, step: 1, format: (v) => `~${v} s`,
+			onChange: (v, imm) => { set({ fly_secs: v }, imm); if (imm) refreshReset(); },
+		}));
+		panel.append(makeToggleRow('Flies instead of jumping', 'Hops, getting onto the chat or a ledge, and coming on and off screen are flown, wings out.',
+			f.jumps, (on) => { set({ fly_jumps: on === pf.jumps ? '' : on ? 'on' : 'off' }); refreshReset(); }));
+		const resetRow = h('div', { class: 'react-summary' },
+			h('span', { class: 'muted small', text: pf.on ? `These start as ${name}’s own.` : 'These start as the usual flying.' }),
+			h('button', { type: 'button', class: 'small ghost', text: pf.on ? `Back to ${name}’s own` : 'Back to the usual',
+				onclick: () => {
+					const patch = {};
+					for (const k of FLY_TEXT_KEYS) patch[k] = '';
+					for (const k of FLY_NUM_KEYS) patch[k] = -1;
+					set(patch);
+					rebuild();
+				} }));
+		const refreshReset = () => (resetRow.hidden = !flyNow(src, i).custom);
+		refreshReset();
+		panel.append(resetRow);
+	};
+	rebuild();
+
+	const toggleBtn = h('button', {
+		type: 'button', class: 'small ghost',
+		text: isOpen ? 'Hide flying ▴' : 'Flying ▾',
+		onclick: () => {
+			if (S.openFly.has(i)) S.openFly.delete(i);
+			else S.openFly.add(i);
+			const open = S.openFly.has(i);
+			panel.hidden = !open;
+			toggleBtn.textContent = open ? 'Hide flying ▴' : 'Flying ▾';
+		},
+	});
+	return [h('div', { class: 'react-summary' }, sumEl, toggleBtn), panel];
 }
 
 function openCharacterGallery(src, slot) {
@@ -1982,7 +2208,147 @@ function buildPetSceneSection(src) {
 		),
 		chatCard,
 		sceneCard,
+		buildScreenMirrorCard(),
 	];
+}
+
+// "On your screen too": your stream's own pets and Sintools Chat over your game, where they are on
+// stream, for your eyes only (src/sintools-chat/mirror.cpp). One setting for all of OBS, not this
+// source's: Sintools runs it when it's installed, and both settings pages work the same switches.
+//   GET  /settings/api/screenmirror           its state
+//   POST /settings/api/screenmirror  {...}    a patch: on, pets, chat, screen, petsFps, chatFps
+let mirrorTimer = 0;
+function buildScreenMirrorCard() {
+	let m = null;
+	let busy = false;
+	const hint = (text) => h('div', { class: 'row-hint', text });
+	const toggle = (label, onChange) => {
+		const input = h('input', { type: 'checkbox', 'aria-label': label, onchange: () => onChange(input.checked) });
+		return [input, h('label', { class: 'toggle' }, input, h('span', { class: 'toggle-track' }))];
+	};
+	const row = (label, hintEl, ctrl) => h('div', { class: 'row-item toggle-row' },
+		h('div', {}, h('div', { class: 'row-label', text: label }), hintEl),
+		h('div', { class: 'row-ctrl' }, ctrl));
+	const petsHint = hint('');
+	const chatHint = hint('');
+	const onHint = hint('');
+	const [petsIn, petsSw] = toggle('Pets on your screen', (v) => change({ pets: v }));
+	const [chatIn, chatSw] = toggle('Chat on your screen', (v) => change({ chat: v }));
+	const [onIn, onSw] = toggle('Showing on your screen', (v) => change({ on: v }));
+	const screenSel = h('select', { 'aria-label': 'Screen to show them on', onchange: () => change({ screen: screenSel.value }) });
+	const onRow = row('Showing', onHint, onSw);
+	// a frame rate each (OBS's own rate is the most either gets: higher ones say so)
+	const fpsRow = (label, key, what) => {
+		const sel = h('select', { 'aria-label': `${label} on your screen`, onchange: () => change({ [key]: Number(sel.value) }) });
+		const hintEl = hint('');
+		const el = h('div', { class: 'row-item' }, h('div', {}, h('div', { class: 'row-label', text: label }), hintEl),
+			h('div', { class: 'row-ctrl' }, sel));
+		let built = '';
+		const paintFps = () => {
+			const list = m.fpsChoices || [60, 30, 20, 15, 10];
+			const obs = m.obsFps || 0;
+			const k = JSON.stringify([list, obs]);
+			if (k !== built) {
+				built = k;
+				sel.replaceChildren(...list.map((f) => h('option', { value: String(f), text: obs && f > obs ? `${f} fps (OBS runs at ${obs})` : `${f} fps` })));
+			}
+			if (document.activeElement !== sel) sel.value = String(m[key]);
+			hintEl.textContent = obs && m[key] > obs
+				? `OBS itself runs at ${obs} fps, so your ${what} get ${obs} here too.`
+				: `How often your ${what} are drawn again on your screen. Lower is lighter on a slow PC.`;
+		};
+		return { el, paintFps };
+	};
+	const petsFps = fpsRow('Pets frame rate', 'petsFps', 'pets');
+	const chatFps = fpsRow('Chat frame rate', 'chatFps', 'chat lines');
+	const screenRow = h('div', { class: 'row-item' },
+		h('div', {}, h('div', { class: 'row-label', text: 'Screen' }),
+			hint('Your canvas is fitted to it, centred, so they sit where they do on stream.')),
+		h('div', { class: 'row-ctrl' }, screenSel));
+	const note = h('div', { class: 'row-hint', style: { padding: '0 0 6px' } });
+	const card = h('div', { class: 'card' },
+		h('div', { class: 'card-hd' }, h('h3', { text: 'On your screen too' }), null),
+		h('div', { class: 'card-body' },
+			hint('Your stream’s own pets and chat over your game, where they are on stream: the same ones your viewers see, doing the same thing at the same moment. Clicks go through them, and your stream never shows them twice: they’re left out of every capture.'),
+			note,
+			row('Pets', petsHint, petsSw),
+			row('Chat', chatHint, chatSw),
+			petsFps.el,
+			chatFps.el,
+			onRow,
+			screenRow,
+		),
+	);
+	let screensKey = '';
+	const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+	const paint = () => {
+		if (!m || m.status === 'busy') return;
+		petsIn.checked = !!m.pets;
+		chatIn.checked = !!m.chat;
+		onIn.checked = !!m.on;
+		const live = m.status === 'on' || m.status === 'empty';
+		const f = m.found || {};
+		petsHint.textContent = !m.pets ? 'Your pets in the scene you’re live on.'
+			: !live ? 'On.'
+			: f.pets ? `On: ${count(f.pets, 'pet source', 'pet sources')} in your live scene.`
+			: 'On, but your live scene has no OBSPETS source.';
+		chatHint.textContent = !m.chat ? 'Every Sintools Chat in the scene you’re live on, in its look.'
+			: !live ? 'On.'
+			: f.chat ? `On: ${count(f.chat, 'chat', 'chats')} in your live scene.`
+			: 'On, but your live scene has no Sintools Chat.';
+		const hotkey = m.runs === 'sintools' ? 'Sintools: show or hide your pets and chat on your screen'
+			: 'OBSPETS: show or hide your pets and chat on your screen';
+		onHint.textContent = m.status === 'failed'
+			? 'Windows wouldn’t leave them out of captures, so they stay hidden (your stream would show them twice). It needs Windows 10 version 2004 or newer.'
+			: !m.on ? `Hidden. A hotkey can show them mid-game: OBS Settings → Hotkeys → ${hotkey}.`
+			: `Over your game. Hotkey to hide them: OBS Settings → Hotkeys → ${hotkey}.`;
+		note.textContent = m.runs === 'sintools' ? 'Sintools draws these, so its settings page has the same switches.' : '';
+		onRow.hidden = screenRow.hidden = !m.pets && !m.chat;
+		petsFps.el.hidden = !m.pets;
+		chatFps.el.hidden = !m.chat;
+		if (m.pets) petsFps.paintFps();
+		if (m.chat) chatFps.paintFps();
+		const list = m.screens || [];
+		const key = JSON.stringify([list, m.screen]);
+		if (key !== screensKey && document.activeElement !== screenSel) {
+			screensKey = key;
+			screenSel.replaceChildren(h('option', { value: '', text: 'Your main screen' }),
+				...list.map((x) => h('option', { value: x.id, text: x.label })));
+			if (m.screen && !list.some((x) => x.id === m.screen)) {
+				screenSel.append(h('option', { value: m.screen, text: 'A screen that isn’t plugged in (main screen for now)' }));
+			}
+			screenSel.value = m.screen || '';
+		}
+	};
+	async function change(patch) {
+		busy = true;
+		try {
+			m = (await api('screenmirror', {}, {
+				method: 'POST', body: JSON.stringify(patch), headers: { 'Content-Type': 'application/json' },
+			})).mirror;
+		} catch (e) {
+			toast('Couldn’t change it: ' + e.message, 'err');
+		}
+		busy = false;
+		paint();
+	}
+	async function refresh() {
+		if (!card.isConnected) {   // (the page moved on: this card is gone)
+			clearInterval(mirrorTimer);
+			mirrorTimer = 0;
+			return;
+		}
+		if (busy || document.hidden) return;
+		try {
+			m = (await api('screenmirror')).mirror;
+			paint();
+		} catch { /* OBS closing: the page says so */ }
+	}
+	onRow.hidden = screenRow.hidden = petsFps.el.hidden = chatFps.el.hidden = true;
+	clearInterval(mirrorTimer);
+	mirrorTimer = setInterval(refresh, 3000);
+	setTimeout(refresh, 0);
+	return card;
 }
 
 const REWARD_WORDS = {
@@ -4310,6 +4676,9 @@ function frameLoop(ms) {
 		ctx.clearRect(0, 0, c.width, c.height);
 		drawPackSprite(ctx, item.packId, c.width / 2, c.height - 6, c.width - 8, c.height - 10, t, 'idle');
 	}
+
+	// Flying panels: the pet hovering with its wings
+	for (const item of S.flyCanvases) if (item.canvas.isConnected) drawFlyingPet(item.canvas, item.src, item.slot, t);
 
 	// Character gallery thumbnails
 	for (const item of S.galleryCanvases) {

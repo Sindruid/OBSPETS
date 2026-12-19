@@ -56,6 +56,8 @@ const POSES = [
 	{ k: 'land', name: 'Land', what: 'Touching down', fb: 'crouch' },
 	// not a jump: the frame its 3D self is made from when the spin reward is redeemed (one frame)
 	{ k: 'spin', name: '3D spin', what: 'The spin reward: the frame its 3D self is made from', fb: 'idle', group: 'spin' },
+	// not a jump either: held while it flies, wings out (a pet set to fly; without it, rise and fall)
+	{ k: 'fly', name: 'Fly', what: 'Flying, wings out (a pet set to fly)', fb: 'rise' },
 ];
 // words in a file name that say which slot it is ("cat_walk.png", "Run-Sheet.gif")
 const SLOT_WORDS = {
@@ -65,7 +67,7 @@ const SLOT_WORDS = {
 	stretch: ['stretch', 'yawn', 'bow'], call: ['call', 'bark', 'meow', 'speak', 'howl'], beg: ['beg', 'plead', 'situp', 'sit_up'],
 	scared: ['scared', 'scare', 'fright', 'hurt', 'cower', 'puff'], angry: ['angry', 'hiss', 'growl', 'mad', 'rage'],
 	crouch: ['crouch'], rise: ['rise', 'jumpup', 'jump_up'], fall: ['fall', 'jumpdown', 'jump_down'], land: ['land'],
-	spin: ['spin', '3d'],
+	spin: ['spin', '3d'], fly: ['fly', 'flying', 'hover', 'glide'],
 };
 
 const VOICE = [
@@ -86,6 +88,7 @@ const FOLEY = [
 	{ k: 'bounce', name: 'Bounce', what: 'A viewer’s ball bouncing and being batted' },
 	{ k: 'scan', name: 'Scan', what: 'The spin reward: it’s scanned into 3D' },
 	{ k: 'spin', name: 'Spin', what: 'The spin reward’s chant, one cycle (10.2 s) while it spins' },
+	{ k: 'flap', name: 'Flap', what: 'Taking off, for a pet that flies' },
 ];
 const ROLES = [...VOICE, ...FOLEY];
 const isVoice = (r) => VOICE.some((v) => v.k === r);
@@ -554,6 +557,7 @@ function buildLua(where, cw, ch) {
 	const cols = COLORS.filter((c) => p.colors[c.k]).map((c) => `${c.k} = ${luaStr(p.colors[c.k])}`);
 	if (cols.length) L.push(`\tcolors = { ${cols.join(', ')} },`);
 	L.push(...hatLua(where));
+	L.push(...flyLua(p.fly));
 	L.push('}');
 	return L.join('\n') + '\n';
 }
@@ -739,6 +743,7 @@ async function convert(info) {
 	for (const k of ['hue', 'saturation', 'contrast', 'lightness', 'tint_amount']) if (info[k] != null && Number.isFinite(+info[k])) p[k] = +info[k];
 	if (HEX6.test(info.tint || '')) p.tint = info.tint;
 	p.recolor = { ...(info.recolor || {}) };
+	if (info.fly?.on) p.fly = flyFrom(info.fly);
 	let sheet;
 	try {
 		sheet = await imageFrom(await (await api('sheet', { id: info.id })).blob());
@@ -3615,6 +3620,29 @@ function drawHat(ctx, k, i, x, y, z) {
 }
 
 // pack.lua's hat: every cell's head, one animation to a line
+// How it flies (pack.lua's `fly`, see data/packs/README.md): kept as pack.lua had it. The editor has
+// no controls for it; each pet's settings change it (OBSPETS Settings, Pets, Flying).
+const FLY_WINGS = ['dragon', 'bat', 'feather', 'fairy', 'none'];
+function flyFrom(f) {
+	return {
+		wings: FLY_WINGS.includes(f.wings) ? f.wings : 'dragon',
+		color: HEX6.test(f.color || '') ? f.color : '', edge: HEX6.test(f.edge || '') ? f.edge : '',
+		size: luaNum(f.size, 1), often: luaNum(f.often, 0.35), high: luaNum(f.high, 0.5), secs: luaNum(f.secs, 8),
+		jumps: f.jumps !== false, flap: luaNum(f.flap, 1),
+		at: Array.isArray(f.at) && f.at.length === 2 ? [luaNum(f.at[0]), luaNum(f.at[1])] : null,
+	};
+}
+function flyLua(f0) {
+	if (!f0) return [];
+	const f = flyFrom(f0);
+	let s = `\tfly = { wings = ${luaStr(f.wings)}`;
+	if (f.color) s += `, color = ${luaStr(f.color)}`;
+	if (f.edge) s += `, edge = ${luaStr(f.edge)}`;
+	s += `, size = ${round2(f.size)}, often = ${round2(f.often)}, high = ${round2(f.high)}, secs = ${round1(f.secs)}, jumps = ${f.jumps}, flap = ${round2(f.flap)}`;
+	if (f.at) s += `, at = { ${round1(f.at[0])}, ${round1(f.at[1])} }`;
+	return [s + ' },'];
+}
+
 function hatLua(where) {
 	if (!hatOn()) return [];
 	const H = S.pack.hat, [ax, ay] = hatAnchor(), r2 = (v) => luaNum(Math.round(v * 2) / 2);

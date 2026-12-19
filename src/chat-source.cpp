@@ -5,6 +5,7 @@
 
 #include "sintools-chat/engine.hpp"
 #include "sintools-chat/look.hpp"
+#include "sintools-chat/mirror.hpp"
 #include "sintools-chat/net.hpp"
 #include "sintools-chat/pet-link.hpp"
 #include "sintools-chat/util.hpp"
@@ -246,10 +247,12 @@ void register_chat_source()
 	ov::engine_load(std::move(h));
 	// the old browser OBSPETS Chat: hidden from Add Source, drawn by the engine now
 	ov::engine_register(LEGACY_CHAT_ID, "OBSPETS Chat (old)", true, true);
+	ov::mirror::load("obspet"); // (your pets and chat on your screen: OBSPETS runs it only without Sintools)
 }
 
 void chat_post_load()
 {
+	ov::mirror::post_load(); // (Sintools runs it when it's installed: it started at load)
 	// One Sintools Chat in Add Source: Sintools' when it's installed (it registered at load)
 	if (ov::engine_type_registered(CHAT_SOURCE_ID)) {
 		obs_log(LOG_INFO, "Sintools Chat comes from Sintools");
@@ -261,6 +264,7 @@ void chat_post_load()
 void chat_loaded()
 {
 	ov::engine_loaded();
+	ov::mirror::loaded();
 	if (!g_watch) {
 		g_watch = new QTimer();
 		g_watch->setInterval(1000);
@@ -274,6 +278,7 @@ void chat_exit()
 {
 	delete g_watch;
 	g_watch = nullptr;
+	ov::mirror::exit();
 	ov::engine_exit();
 	st::net_abort();
 }
@@ -281,6 +286,7 @@ void chat_exit()
 void chat_unload()
 {
 	chat_exit();
+	ov::mirror::unload();
 	ov::engine_unload();
 	st::net_shutdown();
 }

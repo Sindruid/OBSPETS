@@ -46,6 +46,7 @@ After rendering: a 120 Hz high-pass, then −38 LUFS.
 | `party/party.wav` | A popper going off as the confetti flies (a raid). POP is Sonniss GDC 2018, Airborne Sound – Variety 2 Sound Effects, `Cork,Pop,Strong,Classic.wav` 0.012–0.30 s, 140 Hz–9 kHz, 80 ms fade-out. SPILL is Sonniss GDC 2026, Cinematic Sound Design – Hybrid Game & UI Elements, `Cofetti Whoosh Pluck Spill.wav` 0.33–1.86 s (the confetti coming down, after its whoosh and pluck), 300 Hz–14 kHz, 450 ms fade-out | POP, then SPILL 25 ms later at −7 dB, −39 LUFS |
 | `bounce/bounce-1..4.wav` | Sonniss GDC 2019, TheWorkRoom Audio Post – Ball bounces, `SB011.wav` (a soccer ball): its hits at 0.75, 2.64, 4.48 and 6.25 s | From 5 ms before the hit, pitched up 35% (asetrate 64.8 kHz, back to 48 kHz) so it sounds like a smaller ball, first 0.11 s (before a background click), 180 Hz–7 kHz, 40 ms fade-out, −41 LUFS, mono copied to both channels |
 | `scan/scan.wav` | Sonniss GDC 2020, David Dumais Audio – Sci-Fi Systems, `Scanning_DDM3.wav` | 0–0.75 s (the spin reward's 0.7 s scan), 150 Hz–10 kHz, 150 ms fade-out, −41 LUFS |
+| `flap/flap-1.wav`, `flap/flap-2.wav` | Sonniss GDC 2018, SoundBits – Open & Close 2, `Blanket-Lift_06.wav`: its two lifts, a heavy cloth "fwump" like one beat of big wings | 0.12–0.80 s and 1.62–2.30 s (the beat lands about 0.15 s in, as it springs up out of its crouch), 80 Hz–9 kHz, 120 ms fade-out, −42 LUFS |
 
 PAT is one soft pat from Sonniss GDC 2026, InMotionAudio – Foley T-Shirt, `FOLYClth_SinglePats04_InMotionAudio_FoleyT-Shirt.wav`: 0.095–0.30 s, 140 Hz–7 kHz.
 

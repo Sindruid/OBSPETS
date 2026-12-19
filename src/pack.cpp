@@ -62,13 +62,13 @@ std::string Pack::lacks(const std::string &reaction) const
 	}
 	return out;
 }
-// the jump poses, then "spin": the frame the spin reward's 3D self is made from
-const char *const POSES[NPOSES] = {"crouch", "rise", "fall", "land", "spin"};
+// the jump poses, then "spin": the frame the spin reward's 3D self is made from, then "fly": flying
+const char *const POSES[NPOSES] = {"crouch", "rise", "fall", "land", "spin", "fly"};
 static const std::map<std::string, std::string> POSE_FALLBACK = {
-	{"crouch", "idle"}, {"rise", "crouch"}, {"fall", "rise"}, {"land", "crouch"}, {"spin", "idle"}};
+	{"crouch", "idle"}, {"rise", "crouch"}, {"fall", "rise"}, {"land", "crouch"}, {"spin", "idle"}, {"fly", "rise"}};
 static const std::set<std::string> VOICE = {"pet", "notice", "cheer", "question", "plead", "angry"};
 static const std::set<std::string> FOLEY = {"swipe", "land", "pounce", "fling", "pop", "party", "bounce",
-					   "scan", "spin"};
+					   "scan", "spin", "flap"};
 
 static const std::map<std::string, std::string> DEFAULT_COLORS = {
 	{"heart", "#c42a1f"}, {"glint", "#ece4de"}, {"bang", "#f8c934"}, {"anger", "#db3329"}, {"mark", "#ece4de"},
@@ -693,6 +693,68 @@ std::shared_ptr<Pack> load_pack(const std::string &dir_in, std::string &err)
 	}
 	lua_pop(s, 1);
 
+	// flying: fly = { wings = "dragon", color = "#rrggbb", edge = "#rrggbb", size = 1, often = 0.35,
+	// high = 0.5, secs = 8, jumps = true, flap = 1, at = { x, y } } (or fly = true: all the defaults)
+	{
+		int ft = l.field(T, "fly");
+		if (ft == LUA_TBOOLEAN) {
+			P->fly.on = lua_toboolean(s, -1);
+		} else if (ft == LUA_TTABLE) {
+			int t = lua_gettop(s);
+			Fly &f = P->fly;
+			f.on = true;
+			l.field(t, "on");
+			if (lua_type(s, -1) == LUA_TBOOLEAN)
+				f.on = lua_toboolean(s, -1);
+			lua_pop(s, 1);
+			std::string w = l.get_str(t, "wings");
+			if (!w.empty()) {
+				static const char *const STYLES[] = {"dragon", "bat", "feather", "fairy", "none"};
+				if (std::find_if(std::begin(STYLES), std::end(STYLES), [&](const char *x) { return w == x; }) == std::end(STYLES))
+					warn_("fly.wings isn't dragon, bat, feather, fairy or none: " + w);
+				else
+					f.wings = w;
+			}
+			Rgb tmp;
+			for (auto [k, dst] : {std::pair<const char *, std::string *>{"color", &f.color}, {"edge", &f.edge}}) {
+				std::string h = l.get_str(t, k);
+				if (h.empty())
+					continue;
+				if (hex_rgb(h, tmp))
+					*dst = hex_of(tmp);
+				else
+					warn_(std::string("fly.") + k + " isn't \"#rrggbb\"");
+			}
+			double v;
+			if (l.get_num(t, "size", v))
+				f.size = sane(v, 0.4, 2.5, 1);
+			if (l.get_num(t, "often", v))
+				f.often = sane(v, 0, 1, 0.35);
+			if (l.get_num(t, "high", v))
+				f.high = sane(v, 0, 1, 0.5);
+			if (l.get_num(t, "secs", v))
+				f.secs = sane(v, 2, 120, 8);
+			if (l.get_num(t, "flap", v))
+				f.flap = sane(v, 0.25, 4, 1);
+			l.field(t, "jumps");
+			if (lua_type(s, -1) == LUA_TBOOLEAN)
+				f.jumps = lua_toboolean(s, -1);
+			lua_pop(s, 1);
+			if (l.field(t, "at") == LUA_TTABLE) {
+				double x = 0, y = 0;
+				if (l.get_numi(-1, 1, x) && l.get_numi(-1, 2, y)) {
+					f.has_at = true;
+					f.at_x = sane(x, -2048, 2048, 0);
+					f.at_y = sane(y, -2048, 2048, 0);
+				}
+			}
+			lua_pop(s, 1);
+		} else if (ft != LUA_TNIL) {
+			warn_("fly isn't a table: fly = { wings = \"dragon\", ... }");
+		}
+		lua_pop(s, 1);
+	}
+
 	// colors and marks
 	l.field(T, "colors");
 	int ct = lua_istable(s, -1) ? lua_gettop(s) : 0;
@@ -844,6 +906,20 @@ std::shared_ptr<Pack> load_pack(const std::string &dir_in, std::string &err)
 		}
 	}
 	return P;
+}
+
+std::string fly_json(const Pack &P)
+{
+	const Fly &f = P.fly;
+	char b[512];
+	snprintf(b, sizeof b,
+		 "{\"on\":%s,\"wings\":\"%s\",\"color\":\"%s\",\"edge\":\"%s\",\"size\":%g,\"often\":%g,\"high\":%g,\"secs\":%g,"
+		 "\"jumps\":%s,\"flap\":%g,\"at\":%s,\"pose\":%s,\"body\":%g}",
+		 f.on ? "true" : "false", f.wings.c_str(), f.color.c_str(), f.edge.c_str(), f.size, f.often, f.high, f.secs,
+		 f.jumps ? "true" : "false", f.flap,
+		 f.has_at ? ("[" + std::to_string(f.at_x) + "," + std::to_string(f.at_y) + "]").c_str() : "null",
+		 P.own_poses.count("fly") ? "true" : "false", std::max(P.half * 1.3, P.top));
+	return b;
 }
 
 std::string hex_of(const Rgb &c)

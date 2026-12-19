@@ -295,9 +295,10 @@ private:
 	long yt_api(const std::string &method, const std::string &path, const std::string &body, std::string *out);
 	// YouTube: the live broadcast's chat ("": none live), and one chat item (old: from before this OBS
 	// was listening, so it's only shown, never acted on)
-	std::string yt_find_chat(long *status, std::string *body);
 	void yt_item(obs_data_t *it, bool old);
 	void yt_new_subscribers(bool first);   // new subscribers since the last look -> follow alerts
+	std::string yt_find_chat(long *status, std::string *body);
+	std::string yt_api_message_id(const std::string &page_id);
 	void yt_chat_state(const std::string &st);
 	void poll_link();
 	void fetch_config();

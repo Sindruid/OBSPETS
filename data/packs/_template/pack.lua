@@ -63,6 +63,7 @@ return {
 		fall = { row = 8, col = 2 },     -- coming down
 		land = { row = 8, col = 5 },     -- touching down
 		-- spin = { row = 4, col = 0 },  -- side on spins best (a walk frame, say)
+		-- fly = { row = 6, col = 2 },   -- held while it flies, wings out (left out: rise, then fall)
 	},
 
 	-- Where things sit on the body, in sprite pixels from the middle of the cell's bottom edge
@@ -114,6 +115,16 @@ return {
 		note = "#f8c934", note2 = "#ece4de",      -- music notes (vibing)
 		spark = "#ece4de", z = "#ece4de",
 	},
+
+	-- Flying: wings that come out only while it flies. Leave it out and it stays on the ground
+	-- (each pet can still be set to fly in OBSPETS Settings, Pets, Flying). Every field is optional.
+	-- fly = {
+	--	wings = "dragon",   -- dragon, bat, feather, fairy, or none (it floats)
+	--	color = "#7db4de", edge = "#1f2633",   -- the wings, and their bones or feather lines
+	--	often = 0.35,       -- 0: only where it would jump .. 1: takes off as often as it walks about
+	--	high = 0.5, secs = 8, jumps = true, size = 1, flap = 1,
+	--	at = { 1, 12 },     -- where the wings join its back: forward of its middle, up from its feet
+	-- },
 
 	-- The little pixel marks, redrawn if you like: rows of "#" (filled) and "." (empty).
 	-- Any you leave out keep the built-in look. Names: z, heart, bang, spark, anger, what, note, dots.

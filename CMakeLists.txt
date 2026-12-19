@@ -79,6 +79,11 @@ target_compile_features(notice-preview PRIVATE cxx_std_17)
 target_compile_definitions(notice-preview PRIVATE NOMINMAX UNICODE _UNICODE)
 target_link_libraries(notice-preview PRIVATE gdi32 user32)
 
+# tools/wings-preview.cpp: draws src/wings.hpp's wing frames to pictures (not part of the plugin)
+add_executable(wings-preview EXCLUDE_FROM_ALL tools/wings-preview.cpp)
+target_compile_features(wings-preview PRIVATE cxx_std_17)
+target_compile_definitions(wings-preview PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+
 # tools/model3d-preview.cpp: draws src/model3d.hpp's 3D estimate of a frame to pictures (not part of the plugin)
 add_executable(model3d-preview EXCLUDE_FROM_ALL tools/model3d-preview.cpp)
 target_compile_features(model3d-preview PRIVATE cxx_std_17)

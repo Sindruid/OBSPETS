@@ -17,6 +17,7 @@ Every folder with a `pack.lua` in either place shows up, except names starting w
 |---|---|
 | `cat-ginger/`, `cat-black/`, `cat-siamese/`, `cat-sphynx/`, `cat-fluffy/`, `cat-tabby/` | Six cats (Ginger, Midnight, Mochi, Pixel, Snow and Tabby) from [LuizMelo's Pet Cats Pack](https://luizmelo.itch.io/pet-cat-pack), CC0, with the cat sounds. Ginger is the default character. |
 | `dog-retriever/`, `dog-akita/`, `dog-great-dane/`, `dog-schnauzer/`, `dog-saint-bernard/`, `dog-husky/` | Six dogs (Goldie, Kuma, Duke, Pepper, Bernie and Nova) from [LuizMelo's Pet Dogs Pack](https://luizmelo.itch.io/pet-dogs-pack), CC0, with the dog sounds. |
+| `dragon-husky/` | Frost: Nova recolored midnight blue with amber eyes, and icy dragon wings that come out only while it flies (see [Flying](#flying)). |
 | `_template/` | A commented `pack.lua` to copy. |
 
 A bundled character made from someone else's art has a `LICENSE.txt` naming the artist and the licence.
@@ -106,8 +107,9 @@ Each animation is one of:
 | `fall` | Coming down |
 | `land` | Touching down |
 | `spin` | Not a jump: the frame the spin reward turns into 3D (its first frame, if it has several). The pet spins around its middle, so a side-on frame works best |
+| `fly` | Not a jump either: held while it flies, wings out (see [Flying](#flying)). Legs stretched out front and back reads well |
 
-A pose you leave out falls back: land → crouch, fall → rise → crouch, crouch and spin → the first idle frame.
+A pose you leave out falls back: land → crouch, fall → rise → crouch, crouch and spin → the first idle frame. Without `fly`, a flying pet shows `rise` going up and `fall` coming down.
 
 ### Body
 
@@ -169,11 +171,37 @@ Files are looked for in `sound_dir`, relative to the pack's folder, or in the pa
 | `party` | foley | A raid's confetti: a popper going off |
 | `bounce` | foley | A viewer's ball (the ball reward) bouncing, and being batted |
 | `scan` | foley | The spin reward: a scan line turns the pet into a 3D model of itself (0.7 s) |
+| `flap` | foley | Taking off, for a pet that flies: one beat of its wings |
 | `spin` | foley | The spin reward's chant while the 3D pet spins. One file is one 10.24 s cycle, played again for each cycle. The spin follows the default "OIIA" chant's rhythm whatever the file is: four bursts, fast on each "i", lazy on "o" and "a", freezing as its flat self after the first and second |
 
 - **Format:** `.wav` only, ideally stereo 48 kHz. 16-bit, 24-bit and 32-bit float all work, at any sample rate. The pet's properties list any other file as a problem.
 - **Loudness:** about −38 LUFS for voice and −41 LUFS for foley sits nicely under a stream. The OBSPETS source's fader in OBS's Audio Mixer sets the overall volume. By default you and your stream both hear every sound, and the settings page can change that per reaction.
 - **Voice and foley** can overlap: a swat doesn't cut a meow short.
+
+### Flying
+
+Any pet can fly: each pet's **Flying** panel (OBSPETS Settings → Pets) turns it on and changes how it flies. A character can also fly by itself, with `fly` in its `pack.lua`. That sets how it flies unless a pet's settings change it:
+
+```lua
+fly = {
+	wings = "dragon",     -- dragon, bat, feather, fairy, or none (it floats)
+	color = "#7db4de",    -- the membrane or feathers (left out: the wings' own color)
+	edge = "#1f2633",     -- the bones or feather lines (left out: a darker shade of color)
+	size = 1,             -- the wings' span, times what suits its body (0.4 to 2.5)
+	often = 0.4,          -- 0: only flies where it would jump .. 1: takes off about as often as it walks about
+	high = 0.6,           -- 0: just off the floor .. 1: up to the top of its box
+	secs = 9,             -- about how long a flight lasts
+	jumps = true,         -- it flies wherever it would jump: hops, onto the chat or a ledge, on and off screen
+	flap = 1,             -- how fast it beats its wings, times the wings' own speed
+	at = { 1, 18 },       -- where the wings join its back, in sprite pixels forward of its middle and up from its feet
+},
+```
+
+`fly = true` is all the defaults. Every field can be left out. Without `at`, the wings join its back over its shoulders, worked out from `body`.
+
+- **The wings** are drawn by OBSPETS in the pet's own pixels, so they match any character at any size: one wing over the pet and the other, a little darker, behind it. They unfold as it takes off and fold away once it lands. A dragon or a bird glides now and then; a bat and a fairy keep flapping.
+- **A flight:** it crouches and springs up, flies from spot to spot over its box, hovers a moment, then after about `secs` lands on the floor, the chat or a source it may sit on. An alert, a chat reaction, a ball or a spin brings it straight down first.
+- **Its pose:** the `fly` pose, or `rise` and `fall`. Its `flap` sound plays as it takes off.
 
 ### Colors and marks
 

@@ -622,6 +622,15 @@ void PetSource::defaults(obs_data_t *s)
 		}
 		obs_data_set_default_int(s, slot_key("weight", i).c_str(), 5);
 		obs_data_set_default_bool(s, slot_key("hat", i).c_str(), true);
+		// flying (read_fly): "" / -1 is its character's own, so a new character brings its own way of flying
+		obs_data_set_default_string(s, slot_key("fly", i).c_str(), "");        // "", "on", "off"
+		obs_data_set_default_string(s, slot_key("fly_wings", i).c_str(), "");  // dragon, bat, feather, fairy, none
+		obs_data_set_default_string(s, slot_key("fly_color", i).c_str(), "");  // #rrggbb
+		obs_data_set_default_string(s, slot_key("fly_edge", i).c_str(), "");   // #rrggbb, or "auto" (a darker color)
+		obs_data_set_default_string(s, slot_key("fly_jumps", i).c_str(), "");  // "", "on", "off"
+		for (const char *k : {"fly_size", "fly_often", "fly_high", "fly_flap"})   // percent
+			obs_data_set_default_int(s, slot_key(k, i).c_str(), -1);
+		obs_data_set_default_int(s, slot_key("fly_secs", i).c_str(), -1);
 		for (auto &r : REACTS)
 			obs_data_set_default_bool(s, do_key(r.id, i).c_str(), true);
 	}
@@ -724,6 +733,84 @@ static std::string fill_name(std::string s, const std::string &name)
 	return s;
 }
 
+// ------------------------------------------------------------------ flying
+
+static bool hex_u32(std::string h, uint32_t &out)
+{
+	h = trim(h);
+	if (!h.empty() && h[0] == '#')
+		h = h.substr(1);
+	if (h.size() != 6 || h.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+		return false;
+	out = (uint32_t)std::stoul(h, nullptr, 16);
+	return true;
+}
+
+// How this pet flies (FlyRules): its character's `fly` (pack.lua), with anything its settings change.
+// "fly" turns it on or off for any character ("": as its character does); every other key left at
+// "" or -1 is its character's own (or the built-in default, for a character with no `fly`). A raid
+// visitor flies as its character does.
+static void read_fly(Pet &d, obs_data_t *s)
+{
+	static const Fly none;
+	const Fly &pf = d.pack ? d.pack->fly : none;
+	auto text = [&](const char *base) { return d.guest ? std::string() : lower(trim(str(s, d.k(base).c_str()))); };
+	auto pct = [&](const char *base, double dflt, double lo, double hi, double k) {
+		long long v = d.guest ? -1 : obs_data_get_int(s, d.k(base).c_str());
+		return v < 0 ? dflt : std::clamp(v * k, lo, hi);
+	};
+	FlyRules r;
+	std::string mode = text("fly");
+	r.on = mode == "on" || (mode != "off" && pf.on);
+	std::string w = text("fly_wings");
+	r.look.style = wings::style_of(w.empty() ? pf.wings : w);
+	std::string col = text("fly_color"), edge = text("fly_edge");
+	if (col.empty())
+		col = pf.color;
+	if (edge.empty())
+		edge = pf.edge;
+	if (!hex_u32(col, r.look.color))
+		r.look.color = wings::default_color(r.look.style);
+	r.look.edge_auto = !hex_u32(edge, r.look.edge);
+	if (r.look.edge_auto)
+		r.look.edge = 0;
+	// the span: about its height, or a bit more than its length, times "size"
+	double size = pct("fly_size", pf.size, 0.4, 2.5, 0.01);
+	double body = d.pack ? std::max(d.pack->half * 1.3, d.pack->top) : 15;
+	r.look.span = std::round(std::clamp(body * size, 6.0, 140.0));
+	r.often = pct("fly_often", pf.often, 0, 1, 0.01);
+	r.high = pct("fly_high", pf.high, 0, 1, 0.01);
+	r.secs = pct("fly_secs", pf.secs, 2, 120, 1);
+	r.flap = pct("fly_flap", pf.flap, 0.25, 4, 0.01);
+	std::string j = text("fly_jumps");
+	r.jumps = j.empty() ? pf.jumps : j == "on";
+	// where the wings join its back: pack.lua's fly.at, else over its shoulders
+	r.at_x = pf.has_at ? pf.at_x : d.pack ? d.pack->head * 0.12 : 0;
+	r.at_y = pf.has_at ? pf.at_y : d.pack ? d.pack->top * 0.74 : 11;
+	d.fly = r;
+}
+
+void make_wings(Pet &d)
+{
+	if (!d.fly.on || (d.wing_made && d.wing_drawn == d.fly.look))
+		return;
+	wings::Strip st = wings::make(d.fly.look);
+	gs_texture_t *t = nullptr;
+	obs_enter_graphics();
+	if (!st.empty()) {
+		const uint8_t *px = st.img.px.data();
+		t = gs_texture_create((uint32_t)st.img.w, (uint32_t)st.img.h, GS_RGBA, 1, &px, 0);
+	}
+	if (d.wing_tex)
+		gs_texture_destroy(d.wing_tex);
+	obs_leave_graphics();
+	d.wing_tex = t;
+	st.img = m3d::Image();   // (only its size is kept)
+	d.wing_meta = st;
+	d.wing_drawn = d.fly.look;
+	d.wing_made = true;
+}
+
 // A raid visitor: the first pet's size and the scene's rules. It has no settings of its own, and
 // is heard only if "raid_guest_sounds" (then like the raid's own sounds).
 void Pet::update_guest(obs_data_t *s)
@@ -749,6 +836,8 @@ void Pet::update_guest(obs_data_t *s)
 		hear = it != L.sfx.end() ? it->second : L.hear;
 	}
 	wont.clear();
+	read_fly(*this, s);
+	make_wings(*this);
 }
 
 // what a hat picture is, to tell when it changes: its bytes, hashed ("": none)
@@ -789,6 +878,7 @@ void Pet::update(obs_data_t *s)
 			fixed.clear();
 			on_frame.clear();
 			wiggling = busy = false;
+			fl = Flight();
 			anim = "idle";
 			at = 0;
 			has_timer = true;
@@ -811,6 +901,8 @@ void Pet::update(obs_data_t *s)
 		hat_pic = pic;
 	}
 	S = px * unit;   // motion unit: one pixel of a 32 px tall pet, on screen
+	read_fly(*this, s);
+	make_wings(*this);
 	floor_px = (double)obs_data_get_int(s, "floor");
 	perch_name = trim(str(s, "perch"));
 	avoid_names = avoid_list(s);

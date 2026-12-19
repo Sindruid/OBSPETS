@@ -192,6 +192,8 @@ void free_gfx(Pet &d)
 		gs_texture_destroy(d.yimg);
 	if (d.hat_tex)
 		gs_texture_destroy(d.hat_tex);
+	if (d.wing_tex)
+		gs_texture_destroy(d.wing_tex);
 	if (d.effect)
 		gs_effect_destroy(d.effect);
 	if (d.tr)
@@ -208,7 +210,7 @@ void free_gfx(Pet &d)
 	d.model_tex = nullptr;
 	d.model_tw = d.model_th = 0;
 	d.model_drawn.of = nullptr;
-	d.tex = d.yimg = d.hat_tex = nullptr;
+	d.tex = d.yimg = d.hat_tex = d.wing_tex = nullptr;
 	d.effect = nullptr;
 	d.tr = d.ytr = d.px_tr = nullptr;
 	d.px_stage = nullptr;
@@ -733,6 +735,44 @@ static void draw_hat(Pet &d, const Cell &cell, double left, double top, double w
 	gs_matrix_pop();
 }
 
+// A wing (wings.hpp), joined to its back: row 0 the near one (over the pet), 1 the far one (behind it,
+// a little forward and up). Pixel for pixel with the pet, with the frame's squash and bob. The sprite
+// is drawn at (left, top), w x h.
+static void draw_wing(Pet &d, int row, double left, double top, double w, double h)
+{
+	const wings::Strip &m = d.wing_meta;
+	const Flight &f = d.fl;
+	if (!d.wing_tex || !m.fw || f.open < 0.12 || !d.fly.on)
+		return;
+	int fi = f.open < 0.5 ? wings::FOLD1 : f.open < 0.9 ? wings::FOLD2 : f.gliding ? wings::GLIDE : (int)(f.flap * wings::FLAPS) % wings::FLAPS;
+	const Pack &P = *d.pack;
+	double kx = w / P.cw, ky = h / P.ch;   // screen px per sprite px
+	// the root, in the cell's pixels from its top-left
+	double cx = P.cw / 2.0 + (P.faces_left ? -d.fly.at_x : d.fly.at_x), cy = P.ch - P.feet - d.fly.at_y;
+	bool flip = (d.face < 0) != P.faces_left;   // (as the pet is drawn)
+	double X = left + (flip ? P.cw - cx : cx) * kx, Y = top + cy * ky;
+	if (row == 1) {
+		X += d.face * 1 * kx;
+		Y -= 1 * ky;
+	}
+	bool wflip = d.face < 0;   // (the wings are drawn for a pet facing right)
+	double ax = wflip ? m.fw - m.rx : m.rx;
+	vec4 v;
+	vec4_set(&v, (float)(fi * m.fw), (float)(row * m.fh), (float)m.fw, (float)m.fh);
+	gs_effect_set_vec4(d.p_frame, &v);
+	vec2 ts;
+	vec2_set(&ts, (float)(m.fw * wings::NFRAMES), (float)(m.fh * 2));
+	gs_effect_set_vec2(d.p_texsize, &ts);
+	gs_effect_set_float(d.p_flip, wflip ? 1.0f : 0.0f);
+	gs_effect_set_texture(d.p_image, d.wing_tex);
+	gs_matrix_push();
+	gs_matrix_translate3f((float)std::floor(X - ax * kx + 0.5), (float)std::floor(Y - m.ry * ky + 0.5), 0);
+	gs_matrix_scale3f((float)(m.fw * kx), (float)(m.fh * ky), 1);
+	while (gs_effect_loop(d.effect, "Sprite"))
+		gs_draw_sprite(nullptr, 0, 1, 1);
+	gs_matrix_pop();
+}
+
 Cell cell_now(const Pet &d)
 {
 	const Pack &P = *d.pack;
@@ -944,6 +984,12 @@ void Pet::render()
 		return;
 	}
 	Cell cell = stunt.flat ? P.spin_cell() : cell_now(*this);   // (frozen: the frame its 3D self was built from)
+	double w = P.cw * px * (1 - sq * 0.6) * stunt.scale, h = P.ch * px * (1 + sq) * stunt.scale;
+	double bb = bobbing ? std::sin(bob / 0.24 * 3.14159265358979) * 1.5 * S : 0;
+	double left = std::floor(x - w / 2 + jx + 0.5), top = std::floor(y - h - bb - stunt.lift - fl.bob + P.feet * px * stunt.scale + 0.5);
+	bool winged = fl.open > 0 && !stunt.solid;
+	if (winged)
+		draw_wing(*this, 1, left, top, w, h);   // the far wing, behind it
 	vec4 v;
 	vec4_set(&v, (float)(cell.col * P.cw), (float)(cell.row * P.ch), (float)P.cw, (float)P.ch);
 	gs_effect_set_vec4(p_frame, &v);
@@ -953,9 +999,6 @@ void Pet::render()
 	bool flip = (face < 0) != P.faces_left;
 	gs_effect_set_float(p_flip, flip ? 1.0f : 0.0f);
 	gs_effect_set_texture(p_image, tex);
-	double w = P.cw * px * (1 - sq * 0.6) * stunt.scale, h = P.ch * px * (1 + sq) * stunt.scale;
-	double bb = bobbing ? std::sin(bob / 0.24 * 3.14159265358979) * 1.5 * S : 0;
-	double left = std::floor(x - w / 2 + jx + 0.5), top = std::floor(y - h - bb - stunt.lift + P.feet * px * stunt.scale + 0.5);
 	// a stunt with no 3D estimate (a frame too big for one): turned like a card instead
 	double card = stunt.solid && !stunt.flat ? std::cos(stunt.angle) : 1;
 	if (card < 0)
@@ -971,6 +1014,8 @@ void Pet::render()
 	while (gs_effect_loop(effect, "Sprite"))
 		gs_draw_sprite(nullptr, 0, 1, 1);
 	gs_matrix_pop();
+	if (winged)
+		draw_wing(*this, 0, left, top, w, h);   // the near wing, over it
 	if (card == 1)
 		draw_hat(*this, cell, left, top, w, h, flip);
 
