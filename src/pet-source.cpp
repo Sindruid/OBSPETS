@@ -2295,7 +2295,7 @@ static std::string account_text(const HubStatus &st, const std::string &pet)
 			     : st.youtube_chat == "idle"	  ? "\nYouTube: OBSPETS looks for your live stream when OBS starts streaming."
 								  : "\nYouTube: waiting for you to go live.";
 		if (yt)   // (as on the settings page: YT_LIMITED_NOTE)
-			s += "\nYouTube support is limited for now, can be slow.";
+			s += "\nSome YouTube features other than reading chat may be limited if usage is high.";
 		if (!st.moods_server_on)
 			s += "\nChat reactions are turned off in the OBSPETS settings (Reactions & AI).";
 		std::string cs = st.credit_state();

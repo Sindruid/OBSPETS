@@ -1151,7 +1151,7 @@ function platformName(pf) {
 // Google names YouTube's delete permission by all it allows: said before its screen (and in pet-source.cpp)
 const YT_DELETE_NOTE = 'Google’s delete permission sounds broad: OBSPETS only uses it to delete chat spam. Untick it and Auto mod just flags spam.';
 // Shown wherever YouTube is: for now it can do less than Twitch and Kick
-const YT_LIMITED_NOTE = 'YouTube support is limited for now, can be slow.';
+const YT_LIMITED_NOTE = 'Some YouTube features other than reading chat may be limited if usage is high.';
 
 function renderBanners() {
 	const wrap = $('#banners');
