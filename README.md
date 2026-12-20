@@ -37,6 +37,7 @@ Sign-in and chat reactions go through the Stream Tools backend at sindruid.com, 
 - **Find it by itself** prefers a visible Sintools Chat, then a source with "chat" in its name or URL.
 - **Auto mod** deletes spam on the platform as soon as it's caught. Its switch and categories belong to the account (kept on sindruid.com), with a switch per source, and it runs whether or not the pet reacts to chat. **On stream** (`automod_show`) picks whether a pet rips the deleted line out of a Sintools Chat (which keeps it crossed out for up to 20 s) or the line just drops out.
 - **Wait for Auto mod** (a Sintools Chat's `automod_hold`, off by default) keeps each line off stream until Auto mod has checked it. Lines it never checks show at once (the streamer, mods, VIPs, bot commands, ignored chatters, another channel's chat), as does everything while Auto mod isn't running, and a line whose check doesn't answer in time.
+- **Text Sintools asks about** (`automod_check`, `Hub::check_text`): before Sintools reads a message out loud that no chat shows (a resub's, a tip's), Auto mod checks it with the next chat lines. Its verdict goes out like a chat line's. Nothing is deleted for it, no pet acts it out, and text whose check fails is never counted as left.
 
 ## The pet's box
 

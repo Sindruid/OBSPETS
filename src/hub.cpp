@@ -2181,21 +2181,58 @@ void Hub::hear(const std::string &pf, const std::string &user, const std::string
 			auto &ig = profiles_[mp].ignore;
 			skip = std::find(ig.begin(), ig.end(), lower(user)) != ig.end();
 		}
-		if (skip) {
+		if (skip)
 			unchecked.push_back(id);
-		} else {
-			lines_.push_back({user, t.substr(0, 300), color, id, pf, trusted, true, false, now_s(), ++line_seq_});
-			while (lines_.size() > CHAT_LINES) {
-				if (lines_.front().is_new) {
-					if (now_s() - am_answered_at_ < 120)
-						am_missed_++;   // (more than CHAT_LINES between two checks: Auto mod never saw it)
-					unchecked.push_back(lines_.front().id);
-				}
-				lines_.pop_front();
-			}
-		}
+		else
+			keep_line({user, t.substr(0, 300), color, id, pf, trusted, true, false, now_s(), ++line_seq_}, unchecked);
 	}
 	ChatSource::checked_all(unchecked);
+}
+
+void Hub::keep_line(Line l, std::vector<std::string> &unchecked)
+{
+	lines_.push_back(std::move(l));
+	while (lines_.size() > CHAT_LINES) {
+		const Line &f = lines_.front();
+		if (f.is_new) {
+			if (now_s() - am_answered_at_ < 120)
+				am_missed_++;   // (more than CHAT_LINES between two checks: Auto mod never saw it)
+			if (!f.check_only)   // (text Sintools asked about isn't left unless it was checked)
+				unchecked.push_back(f.id);
+		}
+		lines_.pop_front();
+	}
+}
+
+std::string Hub::check_text(const std::string &pf, const std::string &user, const std::string &text)
+{
+	std::string t = trim(text);
+	if (t.empty())
+		return "";
+	std::string id;
+	std::vector<std::string> unchecked;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		HubStatus s;
+		automod_state(s);
+		if (s.automod_state != "running")
+			return "";
+		id = "obspets-check-" + std::to_string(line_seq_ + 1);
+		std::string by = trim(user).empty() ? std::string("Someone") : trim(user);
+		if (by.size() > 24) {   // (whole UTF-8 characters)
+			size_t n = 24;
+			while (n > 0 && (static_cast<unsigned char>(by[n]) & 0xC0) == 0x80)
+				n--;
+			by.resize(n);
+		}
+		// (at most 40 characters, like the names sindruid.com reads: the answer's `who` must match it)
+		Line l{by + " (not in chat)", t.substr(0, 300), "", id, pf, false, true, false, now_s(), ++line_seq_};
+		l.check_only = true;
+		l.by = by;
+		keep_line(std::move(l), unchecked);
+	}
+	ChatSource::checked_all(unchecked);
+	return id;
 }
 
 // A check: one question for everything new, as soon as the account's pace allows (at once when
@@ -2328,7 +2365,8 @@ void Hub::mood_tick()
 	std::string err = d ? str(d.get(), "error") : "";
 	if (r.status == 401) {
 		for (auto &b : batch)
-			passed.push_back(b.id);
+			if (!b.check_only)   // (text Sintools asked about counts as left only once it's checked)
+				passed.push_back(b.id);
 		signed_out(r);
 		return;
 	}
@@ -2373,9 +2411,9 @@ void Hub::mood_tick()
 						l.is_new = true;
 						l.judged = false;
 					}
-			// (the rest are never asked about again)
+			// (the rest are never asked about again; text Sintools asked about isn't left unchecked)
 			for (auto &b : batch)
-				if (std::none_of(lines_.begin(), lines_.end(), [&](const Line &l) { return l.seq == b.seq && l.is_new; }))
+				if (!b.check_only && std::none_of(lines_.begin(), lines_.end(), [&](const Line &l) { return l.seq == b.seq && l.is_new; }))
 					passed.push_back(b.id);
 			paused_until_ = now_s() + pause;
 			changed = note != mood_note_;
@@ -2415,7 +2453,18 @@ void Hub::mood_tick()
 				viewer = &*it;
 				break;
 			}
-	bool remove = del && viewer && !viewer->id.empty() && !viewer->platform.empty() && !viewer->trusted && prof.allow_delete;
+	bool bad = del && viewer && !viewer->trusted && prof.allow_delete;
+	bool remove = bad && !viewer->check_only && !viewer->id.empty() && !viewer->platform.empty();
+	// Text Sintools asked about is flagged (Sintools doesn't read it out) when Auto mod picks it, and
+	// along with a chatter it deletes when it's theirs: the same name from the same platform (a resub,
+	// a redemption). A tip's name proves nothing, so it never counts as a chatter's. Nothing is
+	// deleted anywhere for text that isn't in chat.
+	std::vector<std::string> flagged;
+	if (bad)
+		for (auto &b : batch)
+			if (b.check_only && (lower(b.user) == lower(viewer->user) ||
+					     (remove && !b.platform.empty() && b.platform == viewer->platform && lower(b.by) == lower(viewer->user))))
+				flagged.push_back(b.id);
 	// The viewer's other lines go too. sindruid.com confirms a delete by judging the viewer's last few
 	// lines together (spammers split one pitch over several: "Hey king, how's your day?" / "Make your
 	// stream fire with <site>" / "To stop receiving messages, type !noads"), so all of those are the
@@ -2427,7 +2476,7 @@ void Hub::mood_tick()
 		std::lock_guard<std::mutex> g(m_);
 		std::vector<const Line *> mine;
 		for (auto &l : lines_)
-			if (l.at <= asked && lower(l.user) == lower(viewer->user) && l.platform == viewer->platform)
+			if (l.at <= asked && !l.check_only && lower(l.user) == lower(viewer->user) && l.platform == viewer->platform)
 				mine.push_back(&l);
 		if (mine.size() > CONFIRM_LINES)
 			mine.erase(mine.begin(), mine.end() - CONFIRM_LINES);
@@ -2436,8 +2485,19 @@ void Hub::mood_tick()
 				also.push_back(*l);
 	}
 	for (auto &b : batch)
-		if (!remove || (b.id != viewer->id && std::none_of(also.begin(), also.end(), [&](const Line &a) { return a.id == b.id; })))
+		if ((!remove || (b.id != viewer->id && std::none_of(also.begin(), also.end(), [&](const Line &a) { return a.id == b.id; }))) &&
+		    std::find(flagged.begin(), flagged.end(), b.id) == flagged.end())
 			passed.push_back(b.id);
+	if (!flagged.empty()) {
+		info("Auto mod: flagged %zu message(s) from %s that Sintools asked about, so it doesn't read them out", flagged.size(),
+		     viewer->user.c_str());
+		for (auto &id : flagged)
+			ChatSource::strike_all(id, false, false);
+	}
+	if (bad && viewer->check_only)
+		return;   // (nothing in chat to delete or act out)
+	if (viewer && viewer->check_only)
+		viewer = nullptr;   // (a reaction to text in no chat: at nobody on screen)
 	if (remove)
 		kind = "yank";
 	if (kind == "none" || kind.empty()) {

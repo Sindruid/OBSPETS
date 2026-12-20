@@ -238,6 +238,11 @@ public:
 	// ~5 s; not the UI thread). Nothing is deleted and the pet does nothing: the page shows the answer.
 	ChatTry try_chat(PetClient *pet, const std::string &user, const std::string &text);
 	std::string chat_badges(const std::string &channel);   // OBSPETS Chat's badge pictures (blocks; not the UI thread)
+	// Text Sintools asks about before it reads it out (a resub's or a tip's message, which no chat
+	// shows: obs-shared/sintools-chat/account.hpp's "automod_check"). Auto mod checks it with the next
+	// chat lines and broadcasts its verdict like a chat line's, but never deletes anything for it, and
+	// no pet acts it out. -> its id, or "" when Auto mod isn't running. Any thread.
+	std::string check_text(const std::string &pf, const std::string &user, const std::string &text);
 	// The last YouTube chat lines, for an OBSPETS Chat that just loaded: {"lines":[...]} as the
 	// obspet_yt event sends them (oldest first).
 	std::string youtube_recent();
@@ -273,6 +278,11 @@ private:
 		bool judged = false;    // a check that could react has seen it
 		double at = 0;          // when it came in
 		long long seq = 0;      // which one it is (to put a batch back after a failed ask)
+		// Text Sintools asked about (check_text), in no chat: a verdict only. Its `user` is a label no
+		// chat name can be ("name (not in chat)"), because a tipper types any name: Auto mod can't be
+		// steered at a real chatter's lines with it. `by` is the name it came with.
+		bool check_only = false;
+		std::string by;
 	};
 	struct RewardState {
 		Reward r = Reward::Unknown;
@@ -327,6 +337,7 @@ private:
 	void mood_tick();
 	void hear(const std::string &pf, const std::string &user, const std::string &text, const std::string &color,
 		  const std::string &id, bool trusted);
+	void keep_line(Line l, std::vector<std::string> &unchecked);   // (with m_ held) one for the next check
 	void handle_notification(obs_data_t *payload);
 	bool subscribe_all(const std::string &session);
 	std::string chat_color(const std::string &user_id);

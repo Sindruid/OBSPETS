@@ -200,6 +200,11 @@ std::string provider(const std::string &what, const std::string &args)
 	}
 	if (what == "youtube_recent")
 		return Hub::get().youtube_recent();
+	if (what == "automod_check") { // (Sintools, before it reads text out: text-to-speech)
+		Data a = data_json(args);
+		std::string id = a ? Hub::get().check_text(str(a.get(), "platform"), str(a.get(), "user"), str(a.get(), "text")) : "";
+		return id.empty() ? "" : "{\"id\":" + st::jstr(id) + "}";
+	}
 	// one sign-in for both plugins (Sintools asks: never on OBS's UI thread)
 	if (what == "signins")
 		return Hub::get().signins_json();
