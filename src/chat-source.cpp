@@ -20,6 +20,11 @@
 #include <cmath>
 #include <cstring>
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 namespace obspet {
 
 const char *CHAT_SOURCE_ID = "sintools_chat";
@@ -270,6 +275,13 @@ void chat_post_load()
 		return;
 	}
 	ov::engine_register(CHAT_SOURCE_ID, "Sintools Chat (OBSPETS)", false, false);
+	// OBS 32+ files a source type under its plugin only while obs_module_load runs. This one
+	// registers later, so OBS would find no plugin for it, call it missing and draw its name red
+	// in Sources: file it under OBSPETS by hand. (We build against older headers: looked up at run time.)
+	using AddSource = void (*)(obs_module_t *, const char *);
+	HMODULE obs = GetModuleHandleW(L"obs.dll");
+	if (auto add = obs ? reinterpret_cast<AddSource>(GetProcAddress(obs, "obs_module_add_source")) : nullptr)
+		add(obs_current_module(), CHAT_SOURCE_ID);
 }
 
 void chat_loaded()
