@@ -2243,7 +2243,8 @@ function buildPetSceneSection(src) {
 // stream, for your eyes only (src/sintools-chat/mirror.cpp). One setting for all of OBS, not this
 // source's: Sintools runs it when it's installed, and both settings pages work the same switches.
 //   GET  /settings/api/screenmirror           its state
-//   POST /settings/api/screenmirror  {...}    a patch: on, pets, chat, screen, petsFps, chatFps
+//   POST /settings/api/screenmirror  {...}    a patch: on, pets, chat, alerts, screen, petsFps, chatFps, alertsFps
+// (Alerts: Sintools Alerts, so only with Sintools installed: hasAlerts.)
 let mirrorTimer = 0;
 function buildScreenMirrorCard() {
 	let m = null;
@@ -2258,9 +2259,12 @@ function buildScreenMirrorCard() {
 		h('div', { class: 'row-ctrl' }, ctrl));
 	const petsHint = hint('');
 	const chatHint = hint('');
+	const alertsHint = hint('');
 	const onHint = hint('');
 	const [petsIn, petsSw] = toggle('Pets on your screen', (v) => change({ pets: v }));
 	const [chatIn, chatSw] = toggle('Chat on your screen', (v) => change({ chat: v }));
+	const [alertsIn, alertsSw] = toggle('Alerts on your screen', (v) => change({ alerts: v }));
+	const alertsRow = row('Alerts', alertsHint, alertsSw);
 	const [onIn, onSw] = toggle('Showing on your screen', (v) => change({ on: v }));
 	const screenSel = h('select', { 'aria-label': 'Screen to show them on', onchange: () => change({ screen: screenSel.value }) });
 	const onRow = row('Showing', onHint, onSw);
@@ -2288,6 +2292,7 @@ function buildScreenMirrorCard() {
 	};
 	const petsFps = fpsRow('Pets frame rate', 'petsFps', 'pets');
 	const chatFps = fpsRow('Chat frame rate', 'chatFps', 'chat lines');
+	const alertsFps = fpsRow('Alerts frame rate', 'alertsFps', 'alerts');
 	const screenRow = h('div', { class: 'row-item' },
 		h('div', {}, h('div', { class: 'row-label', text: 'Screen' }),
 			hint('Your canvas is fitted to it, centred, so they sit where they do on stream.')),
@@ -2300,8 +2305,10 @@ function buildScreenMirrorCard() {
 			note,
 			row('Pets', petsHint, petsSw),
 			row('Chat', chatHint, chatSw),
+			alertsRow,
 			petsFps.el,
 			chatFps.el,
+			alertsFps.el,
 			onRow,
 			screenRow,
 		),
@@ -2312,6 +2319,7 @@ function buildScreenMirrorCard() {
 		if (!m || m.status === 'busy') return;
 		petsIn.checked = !!m.pets;
 		chatIn.checked = !!m.chat;
+		alertsIn.checked = !!m.alerts;
 		onIn.checked = !!m.on;
 		const live = m.status === 'on' || m.status === 'empty';
 		const f = m.found || {};
@@ -2323,7 +2331,12 @@ function buildScreenMirrorCard() {
 			: !live ? 'On.'
 			: f.chat ? `On: ${count(f.chat, 'chat', 'chats')} in your live scene.`
 			: 'On, but your live scene has no Sintools Chat.';
-		const hotkey = m.runs === 'sintools' ? 'Sintools: show or hide your pets and chat on your screen'
+		alertsRow.hidden = !m.hasAlerts && !m.alerts;
+		alertsHint.textContent = !m.alerts ? 'Every Sintools Alerts in the scene you’re live on. Only the picture: the sound plays once.'
+			: !live ? 'On.'
+			: f.alerts ? `On: ${count(f.alerts, 'alerts source', 'alerts sources')} in your live scene.`
+			: 'On, but your live scene has no Sintools Alerts.';
+		const hotkey = m.runs === 'sintools' ? 'Sintools: show or hide your pets, chat and alerts on your screen'
 			: 'OBSPETS: show or hide your pets and chat on your screen';
 		onHint.textContent = m.status === 'failed'
 			? (m.oldWindows ? 'Windows wouldn’t leave them out of captures, so they stay hidden (your stream would show them twice). It needs Windows 10 version 2004 or newer.'
@@ -2331,11 +2344,13 @@ function buildScreenMirrorCard() {
 			: !m.on ? `Hidden. A hotkey can show them mid-game: OBS Settings → Hotkeys → ${hotkey}.`
 			: `Over your game. Hotkey to hide them: OBS Settings → Hotkeys → ${hotkey}.`;
 		note.textContent = m.runs === 'sintools' ? 'Sintools draws these, so its settings page has the same switches.' : '';
-		onRow.hidden = screenRow.hidden = !m.pets && !m.chat;
+		onRow.hidden = screenRow.hidden = !m.pets && !m.chat && !m.alerts;
 		petsFps.el.hidden = !m.pets;
 		chatFps.el.hidden = !m.chat;
+		alertsFps.el.hidden = !m.alerts;
 		if (m.pets) petsFps.paintFps();
 		if (m.chat) chatFps.paintFps();
+		if (m.alerts) alertsFps.paintFps();
 		const list = m.screens || [];
 		const key = JSON.stringify([list, m.screen]);
 		if (key !== screensKey && document.activeElement !== screenSel) {
@@ -2372,7 +2387,7 @@ function buildScreenMirrorCard() {
 			paint();
 		} catch { /* OBS closing: the page says so */ }
 	}
-	onRow.hidden = screenRow.hidden = petsFps.el.hidden = chatFps.el.hidden = true;
+	onRow.hidden = screenRow.hidden = petsFps.el.hidden = chatFps.el.hidden = alertsFps.el.hidden = alertsRow.hidden = true;
 	clearInterval(mirrorTimer);
 	mirrorTimer = setInterval(refresh, 3000);
 	setTimeout(refresh, 0);
