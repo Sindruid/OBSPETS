@@ -2326,7 +2326,8 @@ function buildScreenMirrorCard() {
 		const hotkey = m.runs === 'sintools' ? 'Sintools: show or hide your pets and chat on your screen'
 			: 'OBSPETS: show or hide your pets and chat on your screen';
 		onHint.textContent = m.status === 'failed'
-			? 'Windows wouldn’t leave them out of captures, so they stay hidden (your stream would show them twice). It needs Windows 10 version 2004 or newer.'
+			? (m.oldWindows ? 'Windows wouldn’t leave them out of captures, so they stay hidden (your stream would show them twice). It needs Windows 10 version 2004 or newer.'
+				: `Windows wouldn’t leave them out of captures (error ${m.error || '?'}), so they stay hidden (your stream would show them twice). Your graphics driver refused: plug your monitor into your graphics card (not the motherboard) and update its driver.`)
 			: !m.on ? `Hidden. A hotkey can show them mid-game: OBS Settings → Hotkeys → ${hotkey}.`
 			: `Over your game. Hotkey to hide them: OBS Settings → Hotkeys → ${hotkey}.`;
 		note.textContent = m.runs === 'sintools' ? 'Sintools draws these, so its settings page has the same switches.' : '';
