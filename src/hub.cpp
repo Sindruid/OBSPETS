@@ -5,6 +5,7 @@
 #include "net.hpp"
 #include "sintools-chat/yt-web.hpp" // (YouTube chat from the public chat page)
 #include "sintools-chat/account.hpp" // (one sign-in for both plugins: ov::borrow, broadcasts)
+#include "sintools-chat/engine.hpp"  // (stream activity in Sintools Chat)
 
 #include <obs-frontend-api.h>
 #include <util/platform.h>
@@ -2604,6 +2605,60 @@ bool Hub::subscribe_all(const std::string &session)
 	return ok > 0;
 }
 
+// Stream activity to Sintools Chat (chats with "Stream activity" on show it as a line of its own).
+// With Sintools loaded, Sintools sends its Activity dock's instead. kind: e's, unless given; text:
+// what happened, unless given
+static void activity_to_chat(const std::string &platform, const HubEvent &e, std::string kind = "", std::string text = "",
+			     const std::string &msg = "")
+{
+	if (ov::other_loaded())
+		return;
+	auto many = [](long long n, const char *one, const char *more) { return std::to_string(n) + " " + (n == 1 ? one : more); };
+	ov::Activity a;
+	a.platform = platform;
+	a.name = e.user;
+	a.color = e.color;
+	a.msg = msg;
+	if (e.t == HubEvent::T::Redeem) {
+		kind = "redeem";
+	} else if (e.t != HubEvent::T::Alert) {
+		return;
+	}
+	if (kind.empty())
+		kind = e.kind;
+	if (kind == "gift" && e.n > 1)
+		kind = "bomb";
+	static const std::map<std::string, std::pair<const char *, std::string>> what = {
+		{"follow", {"Follow", "followed"}}, {"sub", {"Sub", "subscribed"}}, {"resub", {"Resub", "resubscribed"}},
+		{"gift", {"Gift sub", "gifted a sub"}}, {"bomb", {"Gift bomb", ""}}, {"bits", {"Cheer", ""}},
+		{"kicks", {"Kicks", ""}}, {"raid", {"Raid", ""}}, {"host", {"Host", ""}}, {"redeem", {"Redemption", ""}},
+	};
+	auto it = what.find(kind);
+	if (it == what.end())
+		return;
+	a.kind = kind;
+	a.label = it->second.first;
+	if (text.empty()) {
+		text = it->second.second;
+		if (kind == "follow" && platform == "youtube")
+			text = "subscribed"; // (a YouTube "follow" is a free subscription)
+		else if (kind == "bomb")
+			text = "gifted " + many(e.n, "sub", "subs");
+		else if (kind == "bits")
+			text = "cheered " + many(e.n, "bit", "bits");
+		else if (kind == "kicks")
+			text = "sent " + many(e.n, "Kick", "Kicks");
+		else if (kind == "raid")
+			text = "raided with " + many(e.n, "viewer", "viewers");
+		else if (kind == "host")
+			text = "hosted with " + many(e.n, "viewer", "viewers");
+		else if (kind == "redeem")
+			text = "redeemed " + e.title;
+	}
+	a.text = text;
+	ov::engine_activity(a);
+}
+
 void Hub::handle_notification(obs_data_t *payload)
 {
 	obs_data_t *sub = obs_data_get_obj(payload, "subscription");
@@ -2611,6 +2666,7 @@ void Hub::handle_notification(obs_data_t *payload)
 	std::string type = str(sub, "type");
 	HubEvent e;
 	bool send = true;
+	std::string act_kind, act_text, act_msg; // (for Sintools Chat, when it isn't e's)
 	if (type == "channel.follow") {
 		e.kind = "follow";
 		e.user = str(ev, "user_name");
@@ -2621,6 +2677,12 @@ void Hub::handle_notification(obs_data_t *payload)
 	} else if (type == "channel.subscription.message") {
 		e.kind = "sub";
 		e.user = str(ev, "user_name");
+		act_kind = "resub";
+		long long months = obs_data_get_int(ev, "cumulative_months");
+		if (months > 0)
+			act_text = "resubscribed \xC2\xB7 " + std::to_string(months) + (months == 1 ? " month" : " months");
+		Data mm(obs_data_get_obj(ev, "message"));
+		act_msg = mm ? str(mm.get(), "text") : "";
 	} else if (type == "channel.subscription.gift") {
 		e.kind = "gift";
 		e.n = std::max(1, count_of(obs_data_get_int(ev, "total")));
@@ -2675,6 +2737,7 @@ void Hub::handle_notification(obs_data_t *payload)
 		info("Twitch: %s%s%s", e.t == HubEvent::T::Redeem ? "redemption " : e.kind.c_str(),
 		     e.t == HubEvent::T::Redeem ? e.title.c_str() : "", e.user.empty() ? "" : (" from " + e.user).c_str());
 		broadcast(e);
+		activity_to_chat("twitch", e, act_kind, act_text, act_msg);
 	}
 }
 
@@ -3038,6 +3101,8 @@ void Hub::kick_event(const std::string &event, const std::string &data)
 	info("Kick: %s%s%s", e.t == HubEvent::T::Redeem ? "redemption " : e.kind.c_str(),
 	     e.t == HubEvent::T::Redeem ? e.title.c_str() : "", e.user.empty() ? "" : (" from " + e.user).c_str());
 	broadcast(e);
+	// (a Kick host is Sintools' "host"; Kicks are "kicks", the pet's bits)
+	activity_to_chat("kick", e, ev == "StreamHostedEvent" ? "host" : ev == "KicksGifted" ? "kicks" : "");
 }
 
 void Hub::kick_loop()
@@ -3392,6 +3457,7 @@ void Hub::yt_new_subscribers(bool first)
 		e.user = it->first;
 		info("YouTube: follow (subscriber) from %s", it->first.c_str());
 		broadcast(e);
+		activity_to_chat("youtube", e);
 		// ... and to Sintools (its Activity dock and Goals), which leaves YouTube to OBSPETS
 		Data f = data_new();
 		obs_data_set_string(f.get(), "user", it->first.c_str());

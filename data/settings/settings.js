@@ -98,7 +98,7 @@ const CHAT_SECTIONS = [
 	{ id: 'channels', label: 'Channels & Layout' },
 	{ id: 'text', label: 'Text & Names' },
 	{ id: 'background', label: 'Background' },
-	{ id: 'emotes', label: 'Emotes & Highlights' },
+	{ id: 'emotes', label: 'Emotes, Highlights & Activity' },
 	{ id: 'hold', label: 'Auto mod' },
 	{ id: 'filters', label: 'Filters' },
 	{ id: 'account', label: 'Account' },
@@ -3884,7 +3884,7 @@ const LOOK_KEYS = ['theme', 'size', 'font', 'bold', 'italic', 'text_color', 'out
 	'bg_color', 'radius', 'padding', 'gap', 'role_color', 'name_colors', 'name_color', 'readable', 'badges', 'pronouns',
 	'name_line', 'colon', 'emotes_7tv', 'emotes_bttv', 'emotes_ffz', 'emote_scale', 'big_emotes', 'roles', 'mentions',
 	'mention_color', 'highlights', 'first', 'replies', 'me_color', 'hide_users', 'hide_commands', 'hide_links', 'words',
-	'words_mode', 'max', 'fade', 'order', 'align', 'anim', 'history', 'automod_hold'];
+	'words_mode', 'max', 'fade', 'order', 'align', 'anim', 'history', 'automod_hold', 'activity', 'activity_kinds'];
 const followsShared = (src) => src?.settings?.follow !== false;
 function chatCfg(src) {
 	if (!followsShared(src)) return src.settings;
@@ -4337,6 +4337,42 @@ function buildChatEmotesSection(src) {
 		),
 	);
 
+	// Stream activity as lines of their own (look.hpp: activity, activity_kinds; ACTIVITY_KINDS there)
+	const ACT_KINDS = [['follow', 'Follows'], ['sub', 'Subs'], ['resub', 'Resubs'], ['gift', 'Gift subs'], ['bomb', 'Gift bombs'],
+		['raid', 'Raids'], ['bits', 'Cheers'], ['kicks', 'Kicks'], ['host', 'Hosts'], ['redeem', 'Redemptions'],
+		['unlock', 'Emote unlocks'], ['hype', 'Hype trains'], ['power', 'Power-ups'], ['charity', 'Charity'], ['tip', 'Tips'],
+		['shoutout', 'Shoutouts'], ['streak', 'Watch streaks'], ['ad', 'Ad breaks']];
+	const withSintools = !!S.data.chat_look?.shared;
+	const kinds = withSintools ? ACT_KINDS : ACT_KINDS.filter(([id]) => ['follow', 'sub', 'resub', 'gift', 'bomb', 'raid', 'bits', 'kicks', 'host', 'redeem'].includes(id));
+	const actOn = new Set(String(cfg.activity_kinds ?? 'follow,sub,resub,gift,bomb,raid,bits,kicks,host,redeem,hype,charity,tip').split(',').filter(Boolean));
+	const actPick = h('div', { class: 'react-chips pick-chips' },
+		...kinds.map(([id, label]) => {
+			const b = h('button', {
+				type: 'button', class: 'rchip' + (actOn.has(id) ? ' on' : ''), text: label,
+				onclick: () => {
+					if (actOn.has(id)) actOn.delete(id); else actOn.add(id);
+					b.classList.toggle('on', actOn.has(id));
+					patchLook(src, { activity_kinds: ACT_KINDS.map(([x]) => x).filter((x) => actOn.has(x)).join(',') }, { immediate: true });
+				},
+			});
+			return b;
+		}));
+	const actPickRow = makeRow('Which ones', 'Tap to show or hide each kind.', actPick);
+	actPickRow.hidden = !cfg.activity;
+	const actCard = h('div', { class: 'card' },
+		h('div', { class: 'card-hd' },
+			h('h3', { text: 'Stream activity' }),
+			null,
+		),
+		h('div', { class: 'card-body' },
+			makeToggleRow('Show stream activity in the chat',
+				'Follows, subs, raids, cheers and redemptions, each a line of its own among the messages.' +
+				(withSintools ? ' It comes from Sintools\' Activity dock.' : ' (YouTube\'s Super Chats and memberships are in the chat already.)'),
+				!!cfg.activity, (v) => { actPickRow.hidden = !v; patchLook(src, { activity: v }, { immediate: true }); }),
+			actPickRow,
+		),
+	);
+
 	return [
 		h('div', { class: 'sec-head' },
 			h('div', {},
@@ -4346,6 +4382,7 @@ function buildChatEmotesSection(src) {
 		),
 		emotesCard,
 		hlCard,
+		actCard,
 	];
 }
 
