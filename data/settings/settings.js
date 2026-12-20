@@ -11,12 +11,12 @@ const MAX_PETS = 6;
 const REACTS = [
 	{ id: 'follow', label: 'Follows', group: 'Alerts' },
 	{ id: 'sub', label: 'Subs', group: 'Alerts' },
-	{ id: 'gift', label: 'Gifted subs', group: 'Alerts' },
+	{ id: 'gift', label: 'Gift Subs', group: 'Alerts' },
 	{ id: 'bits', label: 'Bits, Kicks & Super Chats', group: 'Alerts' },
 	{ id: 'raid', label: 'Raids', group: 'Alerts' },
-	{ id: 'pet', label: 'Channel points: pets', group: 'Alerts' },
-	{ id: 'toy', label: 'Channel points: ball', group: 'Alerts' },
-	{ id: 'spin', label: 'Channel points: OIIA spin', group: 'Alerts' },
+	{ id: 'pet', label: 'Channel Points: Pet', group: 'Alerts' },
+	{ id: 'toy', label: 'Channel Points: Ball', group: 'Alerts' },
+	{ id: 'spin', label: 'Channel Points: OIIA Spin', group: 'Alerts' },
 	{ id: 'happy', label: 'Happy hop', group: 'Chat' },
 	{ id: 'love', label: 'Hearts', group: 'Chat' },
 	{ id: 'greet', label: 'Says hi', group: 'Chat' },
@@ -46,62 +46,46 @@ const QUICK_TESTS = [
 	['raid:small', 'Raid'],
 	['pet', 'Pet'],
 	['toy', 'Ball'],
-	['spin', 'OIIA spin'],
-	['mood:yank', 'Yank chat'],
-	['mood:automod', 'Auto mod'],
+	['spin', 'OIIA Spin'],
+	['mood:yank', 'Yank Chat'],
+	['mood:automod', 'Auto Mod'],
 ];
 
 const MORE_TESTS = [
-	['Big alerts', [
+	['Big Alerts', [
 		['gift:20', '20 Gifts'],
 		['bits:1000', '1,000 Bits'],
-		['raid:big', 'Big raid'],
-		['raid:huge', 'Huge raid'],
+		['raid:big', 'Big Raid'],
+		['raid:huge', 'Huge Raid'],
 	]],
-	['Chat moods', [
-		['mood:happy', 'Happy hop'],
-		['mood:love', 'Hearts'],
-		['mood:greet', 'Says hi'],
-		['mood:curious', 'Curious'],
-		['mood:show_off', 'Shows off'],
-		['mood:play', 'Plays'],
-		['mood:zoomies', 'Zoomies'],
-		['mood:vibe', 'Bobs to music'],
-		['mood:beg', 'Begs'],
-		['mood:sleepy', 'Naps'],
-		['mood:hop_on', 'Hops on chat'],
-		['mood:hop_off', 'Hops off chat'],
-		['mood:swat_chat', 'Swats chat'],
-		['mood:judge', 'Unimpressed'],
-		['mood:sulk', 'Sulks'],
-		['mood:startled', 'Startled'],
-		['mood:scared', 'Scared'],
-		['mood:angry', 'Angry'],
-	]],
+	// (the same names as the reactions, so the two never drift apart)
+	['Chat Moods', REACTS.filter((r) => r.group === 'Chat' && r.id !== 'yank').map((r) => ['mood:' + r.id, r.label])],
 ];
 
 const PET_SECTIONS = [
-	{ id: 'pets', label: 'Pets' },
-	{ id: 'move', label: 'Movement' },
-	{ id: 'scene', label: 'Chat & Scene' },
-	{ id: 'reactions', label: 'Reactions & AI' },
-	{ id: 'raids', label: 'Raids' },
-	{ id: 'automod', label: 'Auto mod' },
-	{ id: 'try', label: 'Test Chat' },
-	{ id: 'habits', label: 'Sound & Habits' },
-	{ id: 'label', label: 'Name Label' },
-	{ id: 'custom', label: 'Character Folders' },
-	{ id: 'account', label: 'Account' },
+	{ id: 'pets', label: 'Pets', group: 'Pet' },
+	{ id: 'scene', label: 'Scene & Chat', group: 'Pet' },
+	{ id: 'screen', label: 'Screen Overlay', group: 'Pet' },
+	{ id: 'move', label: 'Movement', group: 'Pet' },
+	{ id: 'habits', label: 'Sound & Habits', group: 'Pet' },
+	{ id: 'reactions', label: 'Reactions & Rewards', group: 'Alerts & Chat' },
+	{ id: 'raids', label: 'Raids', group: 'Alerts & Chat' },
+	{ id: 'automod', label: 'Auto Mod', group: 'Alerts & Chat' },
+	{ id: 'label', label: 'Name Label', group: 'Alerts & Chat' },
+	{ id: 'try', label: 'Test Chat', group: 'Alerts & Chat' },
+	{ id: 'account', label: 'Account', group: 'System' },
+	{ id: 'custom', label: 'Character Folders', group: 'System' },
 ];
 
 const CHAT_SECTIONS = [
-	{ id: 'channels', label: 'Channels & Layout' },
-	{ id: 'text', label: 'Text & Names' },
-	{ id: 'background', label: 'Background' },
-	{ id: 'emotes', label: 'Emotes, Highlights & Activity' },
-	{ id: 'hold', label: 'Auto mod' },
-	{ id: 'filters', label: 'Filters' },
-	{ id: 'account', label: 'Account' },
+	{ id: 'channels', label: 'Channels & Layout', group: 'Stream Chat' },
+	{ id: 'screen', label: 'Screen Overlay', group: 'Stream Chat' },
+	{ id: 'text', label: 'Style & Text', group: 'Stream Chat' },
+	{ id: 'background', label: 'Background', group: 'Stream Chat' },
+	{ id: 'emotes', label: 'Messages & Activity', group: 'Stream Chat' },
+	{ id: 'hold', label: 'Auto Mod', group: 'Moderation' },
+	{ id: 'filters', label: 'Filters', group: 'Moderation' },
+	{ id: 'account', label: 'Account', group: 'System' },
 ];
 
 
@@ -251,15 +235,29 @@ async function api(what, params = {}, init = {}) {
 // collections: /settings/api/ answers 503), the page says so instead of what it last saw, and
 // reloads once OBS is back on the same address (it keeps its port and key).
 const OBS_GONE = {
-	closing: ['OBS is closed', 'Open OBS again and this page comes back by itself.'],
-	starting: ['OBS is starting…', 'This page comes back once it has loaded your scenes.'],
-	switching: ['OBS is loading a scene collection…', 'This page comes back once it has loaded.'],
-	key: ['Open Settings again from OBS', 'This page belongs to an OBS that has closed. In OBS: Tools → OBSPETS: Settings.'],
+	closing: ['OBS is closed', 'Reopen OBS to reconnect automatically.'],
+	starting: ['OBS is starting…', 'Reconnecting once scenes finish loading.'],
+	switching: ['Loading scene collection…', 'Reconnecting automatically.'],
+	key: ['Session expired', 'Reopen from OBS: Tools → OBSPETS: Settings.'],
 };
 let obsGoneWhy = '';
 
+// The key in this address is an old one (OBS made a new one): ask OBS for this run's, once per tab
+// (/settings/open sends the page on with it, and the ?s= section). -> whether the page is on its way.
+const REOPENED = 'obspet-reopened';
+function reopen() {
+	try {
+		if (sessionStorage.getItem(REOPENED)) return false;
+		sessionStorage.setItem(REOPENED, '1');
+	} catch { return false; }
+	const sec = /^[a-z]{1,19}$/.test(OPEN_SECTION) ? '?s=' + OPEN_SECTION : '';
+	location.replace('/settings/open' + sec + location.hash);
+	return true;
+}
+
 function obsGone(why) {
 	why = OBS_GONE[why] ? why : 'closing';
+	if (why === 'key' && reopen()) return;
 	if (obsGoneWhy === why) return;
 	obsGoneWhy = why;
 	document.body.classList.add('obs-gone');
@@ -276,6 +274,7 @@ async function obsPing() {
 	try {
 		const r = await fetch(`/settings/api/ping?${new URLSearchParams({ k: KEY })}`, { cache: 'no-store' });
 		if (r.ok) {
+			try { sessionStorage.removeItem(REOPENED); } catch { /* no storage */ }
 			if (obsGoneWhy && obsGoneWhy !== 'key') location.reload();   // (back: load what this OBS has)
 			return;
 		}
@@ -287,12 +286,17 @@ async function obsPing() {
 	}
 }
 
-function watchObs() {
-	setTimeout(async () => {
+let watchTimer = null;
+function watchObs(ms) {
+	clearTimeout(watchTimer);
+	watchTimer = setTimeout(async () => {
 		if (!document.hidden || obsGoneWhy) await obsPing();
 		if (obsGoneWhy !== 'key') watchObs();
-	}, obsGoneWhy ? 1500 : 4000);
+	}, ms ?? (obsGoneWhy ? 1500 : 4000));
 }
+// back to this tab: ask now (a hidden tab's timers may have slept through OBS restarting; the
+// Update card also reloads the page if this is another OBS run)
+document.addEventListener('visibilitychange', () => { if (KEY && !document.hidden && obsGoneWhy !== 'key') watchObs(0); });
 
 async function doAction(payload) {
 	return api('action', {}, {
@@ -522,14 +526,18 @@ function validSectionsFor(src) {
 	return src?.kind === 'chat' ? CHAT_SECTIONS : PET_SECTIONS;
 }
 
+function safeDecode(s) {
+	try { return decodeURIComponent(s); } catch { return s; }
+}
+
 function parseHash() {
 	const raw = location.hash.slice(1);
 	if (!raw) return null;
 	const colon = raw.indexOf(':');
 	if (colon > 0) {
-		return { kind: raw.slice(0, colon), name: decodeURIComponent(raw.slice(colon + 1)) };
+		return { kind: raw.slice(0, colon), name: safeDecode(raw.slice(colon + 1)) };
 	}
-	return { kind: '', name: decodeURIComponent(raw) };
+	return { kind: '', name: safeDecode(raw) };
 }
 
 function updateHash(src) {
@@ -640,13 +648,16 @@ async function refreshState({ check = false, preserveFocus = false } = {}) {
 	if (!S.selectedName || !data.sources.some((s) => s.name === S.selectedName)) {
 		const hTarget = parseHash();
 		const matched = hTarget && data.sources.find((s) => s.name === hTarget.name && (!hTarget.kind || s.kind === hTarget.kind));
-		const wantPet = !matched && PET_SECTIONS.some((x) => x.id === OPEN_SECTION) && data.sources.find((s) => s.kind === 'pet');
-		const first = matched || wantPet || data.sources[0] || null;
+		const wantPet = !matched && OPEN_SECTION && PET_SECTIONS.some((x) => x.id === OPEN_SECTION) && data.sources.find((s) => s.kind === 'pet');
+		// A pet section a chat source has under another id (the site's ?s=automod, with no pet yet)
+		const chatSec = ({ automod: 'hold' })[OPEN_SECTION] || OPEN_SECTION;
+		const wantChat = !matched && !wantPet && chatSec && CHAT_SECTIONS.some((x) => x.id === chatSec) && data.sources.find((s) => s.kind === 'chat');
+		const first = matched || wantPet || wantChat || data.sources[0] || null;
 		S.selectedName = first ? first.name : null;
-		// (?s= also opens that section of the source the address names, if it has one: a source's
-		// properties link to its Account section)
-		const wantSec = matched && OPEN_SECTION && validSectionsFor(matched).some((x) => x.id === OPEN_SECTION);
-		S.section = wantPet || wantSec ? OPEN_SECTION : first ? defaultSectionFor(first) : null;
+		// (?s= also opens that section of the resolved source, if it has one)
+		const sec = first?.kind === 'chat' ? chatSec : OPEN_SECTION;
+		const wantSec = first && sec && validSectionsFor(first).some((x) => x.id === sec);
+		S.section = wantSec ? sec : first ? defaultSectionFor(first) : null;
 	} else {
 		const src = currentSource();
 		const secs = validSectionsFor(src);
@@ -746,7 +757,7 @@ async function flushPatch(srcName) {
 	} catch (err) {
 		S.savingCount = Math.max(0, S.savingCount - 1);
 		setSaved('Save failed', 'err');
-		toast("Couldn't save: " + err.message, 'err');
+		toast('Save failed: ' + err.message, 'err');
 	}
 }
 
@@ -834,6 +845,7 @@ function makeSliderRow(label, hint, { value, min, max, step = 1, format, parse, 
 			show(n);
 		},
 		onchange: () => {
+			setRangePct(input);
 			const n = toVal(Number(input.value));
 			onChange(n, true);
 			show(n);
@@ -841,6 +853,8 @@ function makeSliderRow(label, hint, { value, min, max, step = 1, format, parse, 
 	});
 	setRangePct(input);
 	const row = makeRow(label, live ? hint(value) : hint, h('div', { class: 'slider-wrap' }, input, valEl));
+	// A live hint can start empty (makeRow then adds no hint line), so give show() one to fill.
+	if (live && !row.querySelector('.row-hint')) row.firstElementChild.append(h('div', { class: 'row-hint' }));
 	row.refresh = () => show(cur);
 	return row;
 }
@@ -1137,9 +1151,10 @@ function renderTopBar() {
 		pill.className = cls;
 		$('.acct-label', pill).textContent = label;
 		pill.onclick = () => {
-			if (currentSource()) S.section = 'account';
+			const curSrc = currentSource();
+			if (curSrc) S.section = 'account';
 			if (S.view !== 'sources') return goView('sources');
-			if (currentSource()) renderApp();
+			if (curSrc) goSection(curSrc, 'account');
 			else $('#emptyState')?.scrollIntoView({ behavior: 'smooth' });
 		};
 	}
@@ -1149,10 +1164,8 @@ function platformName(pf) {
 	return pf === 'kick' ? 'Kick' : pf === 'youtube' ? 'YouTube' : 'Twitch';
 }
 
-// Google names YouTube's delete permission by all it allows: said before its screen (and in pet-source.cpp)
-const YT_DELETE_NOTE = 'Google’s delete permission sounds broad: OBSPETS only uses it to delete chat spam. Untick it and Auto mod just flags spam.';
-// Shown wherever YouTube is: for now it can do less than Twitch and Kick
-const YT_LIMITED_NOTE = 'Some YouTube features other than reading chat may be limited if usage is high.';
+const YT_DELETE_NOTE = 'YouTube delete permission is only used by Auto Mod to remove spam.';
+const YT_LIMITED_NOTE = 'Some YouTube actions may be rate-limited during heavy usage.';
 
 function renderBanners() {
 	const wrap = $('#banners');
@@ -1166,9 +1179,9 @@ function renderBanners() {
 		// link_direct: no code to compare; it's only for signing in on another device
 		const direct = !!acct.link_direct;
 		const sub = acct.message || (direct
-			? `Sign in with ${pf} on the page that opened in your browser. This updates by itself when you're done.`
+			? `Finish signing in with ${pf} in your browser.`
 				+ (acct.link_platform === 'youtube' ? ' ' + YT_DELETE_NOTE : '')
-			: 'Enter this code on the sign-in page that opened in your browser.');
+			: 'Enter this code on the sign-in page.');
 		wrap.append(h('div', { class: 'banner' },
 			h('div', { class: 'banner-body' },
 				h('div', { class: 'banner-title', text: `Finish signing in with ${pf}` }),
@@ -1177,11 +1190,11 @@ function renderBanners() {
 			acct.code && !direct ? h('span', { class: 'link-code', text: acct.code }) : null,
 			h('div', { class: 'banner-actions' },
 				acct.code && !direct ? h('button', {
-					type: 'button', class: 'small', text: 'Copy code',
+					type: 'button', class: 'small', text: 'Copy Code',
 					onclick: () => navigator.clipboard?.writeText(acct.code).then(() => toast('Code copied', 'ok')),
 				}) : null,
 				acct.link_url ? h('button', {
-					type: 'button', class: 'primary small', text: 'Open sign-in page',
+					type: 'button', class: 'primary small', text: 'Open Sign-In Page',
 					onclick: () => runAction({ action: 'open_sign_in_page' }, { refresh: false }),
 				}) : null,
 				h('button', {
@@ -1224,12 +1237,12 @@ function renderBanners() {
 
 	if (!acct.linking && acct.youtube_missing) {
 		// only the delete permission missing: most likely unticked on Google's screen, on purpose or not
-		const onlyDelete = acct.youtube_missing === 'Auto mod';
+		const onlyDelete = acct.youtube_missing === 'Auto Mod'; // (hub.cpp YT_SCOPES)
 		wrap.append(h('div', { class: 'banner warn' },
 			h('div', { class: 'banner-body' },
-				h('div', { class: 'banner-title', text: onlyDelete ? 'Deleting spam on YouTube is off' : 'YouTube needs updated permissions' }),
+				h('div', { class: 'banner-title', text: onlyDelete ? 'YouTube Auto Mod deletion disabled' : 'YouTube needs updated permissions' }),
 				h('div', { class: 'banner-sub', text: onlyDelete
-					? 'Google’s delete permission wasn’t ticked, so Auto mod only flags spam on YouTube. Re-authorize YouTube and tick it to turn deleting on.'
+					? 'Delete permission was not granted — Auto Mod only flags spam. Re-authorize to allow deletion.'
 					: acct.youtube_missing }),
 			),
 			h('div', { class: 'banner-actions' },
@@ -1248,12 +1261,12 @@ function renderBanners() {
 		const out = credit === 'out';
 		wrap.append(h('div', { class: 'banner ' + (out ? 'err' : 'warn') },
 			h('div', { class: 'banner-body' },
-				h('div', { class: 'banner-title', text: out ? 'Out of credit: no reactions to chat or Auto mod' : 'Credit is running low' }),
+				h('div', { class: 'banner-title', text: out ? 'Out of credit — AI reactions & Auto Mod paused' : 'Credit running low' }),
 				h('div', {
 					class: 'banner-sub',
 					text: out
-						? 'Your pets don’t react to chat, and Auto mod doesn’t delete spam. Alerts, channel points and everything else still work. Add credit and they start again within a minute or so, by themselves.'
-						: `About ${Number(acct.reactions_left || 0).toLocaleString()} chat checks left (${creditText(acct.credit_micro)}). When it runs out, reactions to chat and Auto mod stop.`,
+						? 'Alerts and channel points still work. Add credit to resume AI chat reactions and Auto Mod.'
+						: `~${Number(acct.reactions_left || 0).toLocaleString()} chat checks remaining (${creditText(acct.credit_micro)}).`,
 				}),
 			),
 			h('div', { class: 'banner-actions' }, addCreditLink(acct, 'primary small')),
@@ -1264,11 +1277,11 @@ function renderBanners() {
 		wrap.append(h('div', { class: 'banner err' },
 			h('div', { class: 'banner-body' },
 				h('div', { class: 'banner-title', text: 'No character loaded' }),
-				h('div', { class: 'banner-sub', text: cur.meta?.pack_err || 'Pick a character below or reload the pack.' }),
+				h('div', { class: 'banner-sub', text: cur.meta?.pack_err || 'Pick a character in Pets, or reload it.' }),
 			),
 			h('div', { class: 'banner-actions' },
 				h('button', {
-					type: 'button', class: 'small', text: 'Reload character',
+					type: 'button', class: 'small', text: 'Reload Character',
 					onclick: () => runAction({ action: 'reload_pack', source: cur.name }, { okToast: 'Character reloaded' }),
 				}),
 			),
@@ -1278,18 +1291,30 @@ function renderBanners() {
 	if (cur?.kind === 'pet' && cur.meta?.moved) {
 		wrap.append(h('div', { class: 'banner' },
 			h('div', { class: 'banner-body' },
-				h('div', { class: 'banner-title', text: 'The pet stays inside its box' }),
-				h('div', { class: 'banner-sub', text: 'Its source in OBS doesn’t fill the screen, so the pet walks inside that box and only hops onto a chat that’s inside it too. Fit to screen to let it use the whole screen.' }),
+				h('div', { class: 'banner-title', text: 'Pet source is resized' }),
+				h('div', { class: 'banner-sub', text: 'Pet is confined to source bounds. Fit to Screen to roam the full canvas.' }),
 			),
 			h('div', { class: 'banner-actions' },
 				h('button', {
-					type: 'button', class: 'primary small', text: 'Fit to screen',
+					type: 'button', class: 'primary small', text: 'Fit to Screen',
 					onclick: () => runAction({ action: 'fit_to_screen', source: cur.name }, { okToast: 'Fitted to screen' }),
 				}),
 			),
 		));
 	}
 
+}
+
+function goSection(src, secId) {
+	S.section = secId;
+	if (src.kind === 'pet') {
+		renderPetRail(src);
+		renderPetContent(src);
+	} else {
+		renderChatRail(src);
+		renderChatContent(src);
+	}
+	window.scrollTo(0, 0);
 }
 
 function selectSource(name) {
@@ -1338,11 +1363,11 @@ function renderEmptyState() {
 	const el = $('#emptyState');
 	el.replaceChildren(
 		h('div', { class: 'empty-box' },
-			h('h2', { text: 'No OBSPETS sources in OBS yet' }),
-			h('p', { text: 'Add a pet or Sintools Chat to your current scene right here, or sign in with Twitch, Kick or YouTube.' }),
+			h('h2', { text: 'No OBSPETS sources in OBS' }),
+			h('p', { text: 'Add an OBSPETS or Sintools Chat source to the current scene.' }),
 			h('div', { class: 'empty-actions' },
 				h('button', {
-					type: 'button', class: 'primary', text: '+ Add a pet to this scene',
+					type: 'button', class: 'primary', text: '+ Add Pet',
 					onclick: async () => {
 						const r = await runAction({ action: 'add_pet' }, { okToast: 'Added OBSPETS to scene' });
 						if (r?.name) selectSource(r.name);
@@ -1355,7 +1380,7 @@ function renderEmptyState() {
 						if (r?.name) selectSource(r.name);
 					},
 				}),
-				h('a', { class: 'btn ghost', href: editorUrl(''), text: 'Make a character' }),
+				h('a', { class: 'btn ghost', href: editorUrl(''), text: 'Character Editor' }),
 			),
 		),
 		h('div', { style: { marginTop: '20px', textAlign: 'left' } }, buildAccountCard(null)),
@@ -1398,40 +1423,46 @@ function renderPetRail(src) {
 			nPets > 1 ? null : h('a', {
 				class: 'btn small ghost',
 				href: editorUrl(slotPackId(src, 0)),
-				title: 'Open it in Characters',
+				title: 'Edit in Characters',
 				text: `Edit ${packName}`,
 			}),
 		),
 	);
 
-	// 2. Section navigation
+	// 2. Section navigation (grouped)
 	const acct = S.data.account;
-	const nav = h('nav', { class: 'rail-nav' }, ...PET_SECTIONS.map((sec) => {
+	const navKids = [];
+	let lastGrp = '';
+	for (const sec of PET_SECTIONS) {
+		if (sec.group && sec.group !== lastGrp) {
+			lastGrp = sec.group;
+			navKids.push(h('div', { class: 'rail-group', text: sec.group }));
+		}
 		let right = null;
 		if (sec.id === 'pets') right = h('span', { class: 'nav-badge', text: String(nPets) });
-		// out of credit (or low): both stop with it
 		const credit = acct.signed_in && acct.react_on !== false && (acct.credit_state === 'out' || acct.credit_state === 'low') ? acct.credit_state : '';
 		if (sec.id === 'automod' && acct.signed_in) {
 			if (/auto mod/i.test(acct.twitch_missing + acct.kick_missing + (acct.youtube_missing || ''))) right = h('span', { class: 'nav-dot warn' });
 			else if (automodRunning(src)) {
-				const stopped = acct.automod_state && acct.automod_state !== 'running';   // (Hub::automod_state)
+				const stopped = acct.automod_state && acct.automod_state !== 'running';
 				right = h('span', {
 					class: 'nav-dot' + (stopped || credit === 'out' ? ' err' : credit ? ' warn' : ''),
-					title: stopped ? 'Not deleting anything' : credit ? 'Credit is running low' : 'Watching chat',
+					title: stopped ? 'Paused' : credit ? 'Credit running low' : 'Active',
 				});
 			}
 		}
-		if (sec.id === 'reactions' && credit) right = h('span', { class: 'nav-dot ' + (credit === 'out' ? 'err' : 'warn'), title: credit === 'out' ? 'Out of credit' : 'Credit is running low' });
+		if (sec.id === 'reactions' && credit) right = h('span', { class: 'nav-dot ' + (credit === 'out' ? 'err' : 'warn'), title: credit === 'out' ? 'Out of credit' : 'Credit running low' });
 		if (sec.id === 'account') {
 			if (acct.twitch_missing || acct.kick_missing || acct.youtube_missing) right = h('span', { class: 'nav-dot warn' });
 			else if (acct.signed_in) right = h('span', { class: 'nav-dot' });
 		}
-		return h('button', {
+		navKids.push(h('button', {
 			type: 'button',
 			class: S.section === sec.id ? 'on' : '',
-			onclick: () => { S.section = sec.id; renderPetRail(src); renderPetContent(src); },
-		}, h('span', { text: sec.label }), right);
-	}));
+			onclick: () => goSection(src, sec.id),
+		}, h('span', { text: sec.label }), right));
+	}
+	const nav = h('nav', { class: 'rail-nav' }, ...navKids);
 
 	// 3. Quick Test Pad
 	// "raid:small", "raid:big", "raid:huge": a raid of that size by this source's sizes (Raids) as they are now
@@ -1455,7 +1486,7 @@ function renderPetRail(src) {
 				const off = kind && noPetCan(src, kind);
 				const b = h('button', {
 					type: 'button', class: 'test-chip', text: label, disabled: !!off,
-					title: off ? `${needsText(slotCant(src, 0)[kind])}: no pet here has one` : null,
+					title: off ? needsText(slotCant(src, 0)[kind]) : null,
 					onclick: () => fireTest(what, b),
 				});
 				return b;
@@ -1466,17 +1497,17 @@ function renderPetRail(src) {
 	const toggleMore = h('button', {
 		type: 'button',
 		class: 'ghost small',
-		text: S.testMoreOpen ? 'Less ▴' : 'All reactions ▾',
+		text: S.testMoreOpen ? 'Fewer Tests ▴' : 'More Tests ▾',
 		onclick: () => {
 			S.testMoreOpen = !S.testMoreOpen;
 			moreWrap.hidden = !S.testMoreOpen;
-			toggleMore.textContent = S.testMoreOpen ? 'Less ▴' : 'All reactions ▾';
+			toggleMore.textContent = S.testMoreOpen ? 'Fewer Tests ▴' : 'More Tests ▾';
 		},
 	});
 
 	const testPad = h('div', { class: 'test-pad' },
 		h('div', { class: 'test-pad-head' },
-			h('span', { class: 'test-pad-title', text: 'Try in OBS' }),
+			h('span', { class: 'test-pad-title', text: 'Test in OBS' }),
 			toggleMore,
 		),
 		h('div', { class: 'test-grid' }, ...QUICK_TESTS.map(([what, label]) => {
@@ -1501,13 +1532,14 @@ function renderPetContent(src) {
 		case 'pets': box.append(...buildPetSlotsSection(src)); break;
 		case 'move': box.append(...buildPetMoveSection(src)); break;
 		case 'scene': box.append(...buildPetSceneSection(src)); break;
+		case 'screen': box.append(...buildScreenMirrorSection()); return;
 		case 'reactions': box.append(...buildPetReactionsSection(src)); break;
 		case 'raids': box.append(...buildPetRaidsSection(src)); break;
 		case 'automod': box.append(...buildPetAutomodSection(src)); break;
 		case 'habits': box.append(...buildPetHabitsSection(src)); break;
 		case 'label': box.append(...buildPetLabelSection(src)); break;
 		case 'custom': box.append(...buildPetCustomSection(src)); break;
-		case 'try': box.append(...buildTryChatSection(src)); return;   // (a tool, not settings: no reset)
+		case 'try': box.append(...buildTryChatSection(src)); return;
 		case 'account': box.append(...buildAccountSection(src)); break;
 	}
 	box.append(buildResetFooter(src));
@@ -1526,9 +1558,9 @@ function buildPetSlotsSection(src) {
 	out.push(h('div', { class: 'sec-head' },
 		h('div', {},
 			h('h2', { class: 'sec-title', text: 'Pets' }),
-			h('p', { class: 'sec-sub', text: 'Up to 6. Each pet can handle different reactions.' }),
 		),
-		h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'How many pets' },
+		h('span', { class: 'muted small', style: { marginLeft: 'auto', alignSelf: 'center' }, text: 'Number of Pets' }),
+		h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Number of Pets' },
 			...[1, 2, 3, 4, 5, 6].map((n) => h('button', {
 				type: 'button',
 				class: n === nPets ? 'on' : '',
@@ -1542,6 +1574,8 @@ function buildPetSlotsSection(src) {
 			})),
 		),
 	));
+
+	out.push(buildInlineScreenBar('pets', src));
 
 	const slots = h('div', { class: 'pet-slots' });
 	S.flyCanvases = [];
@@ -1585,13 +1619,13 @@ function buildPetSlotsSection(src) {
 		}, ...S.data.packs.map((p) => h('option', {
 			value: p.id,
 			selected: p.id === packId,
-			text: p.name + (p.user ? ' (yours)' : ''),
+			text: p.name + (p.user ? ' (Custom)' : ''),
 		})));
 
 		const edBtn = h('a', {
 			class: 'btn small ghost',
 			href: editorUrl(packId),
-			title: 'Open it in Characters',
+			title: 'Edit in Characters',
 			text: 'Edit',
 		});
 
@@ -1614,8 +1648,8 @@ function buildPetSlotsSection(src) {
 		});
 
 		const body = h('div', { class: 'pet-card-body' },
-			makeRow('Name', i === 0 ? 'Blank uses the character’s name. Fills {name} in the reward and label.' : 'Blank uses the character’s name.', nameInput),
-			makeSliderRow('Size', 'Each pixel of the character drawn this many times bigger.', {
+			makeRow('Name', null, nameInput),
+			makeSliderRow('Sprite Scale', null, {
 				value: Number(cfg[sKey]) || 5,
 				min: 2, max: 12, step: 1,
 				format: (v) => `${v}×`,
@@ -1623,14 +1657,16 @@ function buildPetSlotsSection(src) {
 			}),
 		);
 		if (S.data.packs.find((p) => p.id === packId)?.hat)
-			body.append(makeToggleRow('Hat', 'Wears the hat set up in Characters.', cfg[slotKey('hat', i)] !== false,
+			body.append(makeToggleRow('Wear Hat', null, cfg[slotKey('hat', i)] !== false,
 				(on) => patchSource(src.name, { [slotKey('hat', i)]: on }, { immediate: true })));
 
-		if (nPets > 1) {
-			const chanceRow = makeSliderRow('Chance', 'Its share of the random picks: who reacts to an alert, and who comes in next, when those are set to Random.', {
+		// Pick Chance only counts when a pet is picked at random (Alerts Go To: Random, or Rotation Order: Random).
+		const atOnceNow = clamp(Number(cfg.at_once) || MAX_PETS, 1, nPets);
+		if (nPets > 1 && (cfg.who === 'random' || (atOnceNow < nPets && cfg.next_in === 'random'))) {
+			const chanceRow = makeSliderRow('Pick Chance', null, {
 				value: Number(cfg[wKey]) || 5,
 				min: 1, max: 10, step: 1,
-				format: (v) => `${Math.round((100 * v) / chanceTotal(i, v))}% of picks`,
+				format: (v) => `${Math.round((100 * v) / chanceTotal(i, v))}%`,
 				onChange: (v, imm) => {
 					patchSource(src.name, { [wKey]: v }, { immediate: imm });
 					chanceRows.forEach((r) => r !== chanceRow && r.refresh());
@@ -1657,7 +1693,7 @@ function buildPetSlotsSection(src) {
 					const k = doKey(r.id, i);
 					if (cant[r.id]) {   // its character has no animation for it: off, and says what it needs
 						chips.append(h('button', { type: 'button', class: 'rchip need', disabled: true, text: r.label,
-							title: `${needsText(cant[r.id])}. Add one in Characters, or pick another animation to stand in for it.` }));
+							title: `${needsText(cant[r.id])}. Assign in Characters.` }));
 						continue;
 					}
 					const on = cfg[k] !== false;
@@ -1678,23 +1714,22 @@ function buildPetSlotsSection(src) {
 				const lacking = REACTS.filter((r) => r.group === grp && cant[r.id]);
 				if (lacking.length)
 					panel.append(h('p', { class: 'react-need' },
-						h('b', { text: 'Needs an animation: ' }),
+						h('b', { text: 'Missing animations: ' }),
 						lacking.map((r) => `${r.label} (${cant[r.id]})`).join(', '),
-						'. Add it in ', h('a', { href: editorUrl(slotPackId(src, i)), text: 'Characters' }),
-						', or have another animation stand in.'));
+						'. Assign in ', h('a', { href: editorUrl(slotPackId(src, i)), text: 'Characters' }), '.'));
 			}
 		};
 		rebuildChips();
 
 		const toggleBtn = h('button', {
 			type: 'button', class: 'small ghost',
-			text: isOpen ? 'Hide reactions ▴' : 'Reactions ▾',
+			text: isOpen ? 'Hide Reactions ▴' : 'Show Reactions ▾',
 			onclick: () => {
 				if (S.openReacts.has(i)) S.openReacts.delete(i);
 				else S.openReacts.add(i);
 				const open = S.openReacts.has(i);
 				panel.hidden = !open;
-				toggleBtn.textContent = open ? 'Hide reactions ▴' : 'Reactions ▾';
+				toggleBtn.textContent = open ? 'Hide Reactions ▴' : 'Show Reactions ▾';
 			},
 		});
 
@@ -1709,8 +1744,8 @@ function buildPetSlotsSection(src) {
 			h('div', { class: 'react-summary' },
 				countEl,
 				h('div', { class: 'inline' },
-					h('button', { type: 'button', class: 'small ghost', text: 'All on', onclick: () => setAll(true) }),
-					h('button', { type: 'button', class: 'small ghost', text: 'All off', onclick: () => setAll(false) }),
+					h('button', { type: 'button', class: 'small ghost', text: 'Enable All', onclick: () => setAll(true) }),
+					h('button', { type: 'button', class: 'small ghost', text: 'Disable All', onclick: () => setAll(false) }),
 					toggleBtn,
 				),
 			),
@@ -1723,7 +1758,7 @@ function buildPetSlotsSection(src) {
 				h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0 } },
 					h('div', { class: 'pet-card-title' },
 						h('span', { class: 'pet-slot-badge', text: `Pet ${i + 1}` }),
-						usingCustomDir ? h('span', { class: 'muted small', text: 'Using custom character folder' }) : null,
+						usingCustomDir ? h('span', { class: 'muted small', text: 'Custom folder override' }) : null,
 					),
 					h('div', { class: 'inline-stretch' }, packSel, browseBtn),
 				),
@@ -1738,16 +1773,16 @@ function buildPetSlotsSection(src) {
 		const atOnceVal = clamp(Number(cfg.at_once) || MAX_PETS, 1, nPets);
 		const multiCard = h('div', { class: 'card' },
 			h('div', { class: 'card-hd' },
-				h('h3', { text: 'Multiple pets' }),
+				h('h3', { text: 'Multiple Pets' }),
 				null,
 			),
 			h('div', { class: 'card-body' },
-				makeSegRow('Who reacts', 'When an alert comes in and several pets are on screen.', [
-					['turns', 'Take turns'],
+				makeSegRow('Alerts Go To', null, [
+					['turns', 'Take Turns'],
 					['random', 'Random'],
-					['all', 'All of them'],
-				], cfg.who || 'turns', (v) => patchSource(src.name, { who: v }, { immediate: true })),
-				makeSliderRow('On screen at once', 'The rest wait off screen and swap in.', {
+					['all', 'All Pets'],
+				], cfg.who || 'turns', (v) => { patchSource(src.name, { who: v }, { immediate: true }); renderPetContent(src); }),
+				makeSliderRow('Max Pets on Screen', null, {
 					value: atOnceVal,
 					min: 1, max: nPets, step: 1,
 					format: (v) => (v >= nPets ? `All (${nPets})` : `${v} of ${nPets}`),
@@ -1756,18 +1791,18 @@ function buildPetSlotsSection(src) {
 						if (imm) renderPetContent(src);
 					},
 				}),
-				atOnceVal < nPets ? makeSliderRow('Swap every', 'Minutes before a pet walks off and another walks in. 0 = never.', {
+				atOnceVal < nPets ? makeSliderRow('Rotation Interval', null, {
 					value: Number(cfg.swap_min) || 0,
 					min: 0, max: 60, step: 1,
 					format: (v) => (v === 0 ? 'Never' : `${v} min`),
 					onChange: (v, imm) => patchSource(src.name, { swap_min: v }, { immediate: imm }),
 				}) : null,
-				atOnceVal < nPets ? makeToggleRow('Swap after an alert', 'Once it’s done reacting to an alert, the next pet walks in.',
+				atOnceVal < nPets ? makeToggleRow('Rotate After Alert', null,
 					!!cfg.swap_alert, (v) => patchSource(src.name, { swap_alert: v }, { immediate: true })) : null,
-				atOnceVal < nPets ? makeSegRow('Who comes in next', null, [
-					['turns', 'In order'],
-					['random', 'Random (by chance)'],
-				], cfg.next_in || 'turns', (v) => patchSource(src.name, { next_in: v }, { immediate: true })) : null,
+				atOnceVal < nPets ? makeSegRow('Rotation Order', null, [
+					['turns', 'In Order'],
+					['random', 'Random (Weighted)'],
+				], cfg.next_in || 'turns', (v) => { patchSource(src.name, { next_in: v }, { immediate: true }); renderPetContent(src); }) : null,
 			),
 		);
 		out.push(multiCard);
@@ -1781,7 +1816,7 @@ function buildPetSlotsSection(src) {
 // Movement: pack.lua's `speed`, `move` and `fly`), and any pet can fly. A key left at '' or -1 (pet 1:
 // move_walk, fly, ...; pet 2: move_walk2, fly2, ...) is its character's own: read_move and read_fly in
 // src/pet-source.cpp work it out the same way. Its wings are its character's alone.
-const WING_NAMES = { dragon: 'dragon wings', bat: 'bat wings', feather: 'feathered wings', fairy: 'fairy wings', own: 'wings of its own', none: 'no wings (it floats)' };
+const WING_NAMES = { dragon: 'Dragon wings', bat: 'Bat wings', feather: 'Feathered wings', fairy: 'Fairy wings', own: 'Custom wings', none: 'No wings (hover)' };
 // as src/wings.hpp has them: each style's own color, and how many flaps a second
 const WING_COLORS = { dragon: '#5f8fbf', bat: '#4a3b45', feather: '#f3efe6', fairy: '#a8e6ff', own: '#ffffff', none: '#ffffff' };
 const WING_HZ = { dragon: 1.5, bat: 3.4, feather: 2.3, fairy: 9, own: 2, none: 1.2 };
@@ -1834,10 +1869,10 @@ function moveNowOf(src, slot) {
 const movedOwn = (src, slot) => FLY_TEXT_KEYS.some((k) => String(src.settings[slotKey(k, slot)] ?? '').trim())
 	|| [...FLY_NUM_KEYS, ...MOVE_KEYS].some((k) => slotNum(src, k, slot) != null);
 
-const flyOftenText = (v) => (v <= 0 ? 'Only when told to' : v < 0.2 ? 'Now and then' : v < 0.45 ? 'Often' : v < 0.75 ? 'A lot' : 'Most of the time');
-const flyHighText = (v) => (v < 0.25 ? 'Just off the floor' : v < 0.5 ? 'Low' : v < 0.8 ? 'High' : 'Up to the top');
-const moveOftenText = (v) => (v <= 0 ? 'Never' : v < 0.45 ? 'Rarely' : v < 0.85 ? 'Less than most' : v <= 1.15 ? 'Like most pets' : v < 2 ? 'Often' : 'All the time');
-const jumpHighText = (v) => (v < 0.6 ? 'Little hops' : v < 0.9 ? 'Low' : v <= 1.1 ? 'Like most pets' : v < 1.6 ? 'High' : 'Huge leaps');
+const flyOftenText = (v) => (v <= 0 ? 'Manual only' : v < 0.2 ? 'Rarely' : v < 0.45 ? 'Often' : v < 0.75 ? 'Very often' : 'Almost always');
+const flyHighText = (v) => (v < 0.25 ? 'Hover' : v < 0.5 ? 'Low' : v < 0.8 ? 'High' : 'Full height');
+const moveOftenText = (v) => (v <= 0 ? 'Never' : v < 0.45 ? 'Rarely' : v < 0.85 ? 'Occasionally' : v <= 1.15 ? 'Normal' : v < 2 ? 'Often' : 'Very often');
+const jumpHighText = (v) => (v < 0.6 ? 'Little hops' : v < 0.9 ? 'Low' : v <= 1.1 ? 'Normal' : v < 1.6 ? 'High' : 'Huge leaps');
 
 // the wings' frames as the plugin draws them (/settings/api/wings): row 0 the near wing, row 1 the far one
 const wingCache = new Map();
@@ -1944,9 +1979,8 @@ function buildPetMoveSection(src) {
 	out.push(h('div', { class: 'sec-head' },
 		h('div', {},
 			h('h2', { class: 'sec-title', text: 'Movement' }),
-			h('p', { class: 'sec-sub', text: `How much ${nPets > 1 ? 'each pet' : 'your pet'} walks, jumps and flies. It starts as its character moves: change that, and its wings, in Characters.` }),
 		),
-		nPets > 1 ? h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Which pet' },
+		nPets > 1 ? h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Pet slot' },
 			...[...Array(nPets).keys()].map((j) => h('button', {
 				type: 'button', class: j === i ? 'on' : '', text: String(j + 1), title: `Pet ${j + 1}: ${petLabel(src, j)}`,
 				onclick: () => { S.moveSlot = j; rerender(); },
@@ -1954,20 +1988,18 @@ function buildPetMoveSection(src) {
 	));
 
 	const f = flyNow(src, i), m = moveNowOf(src, i), pf = f.pf, pm = m.pm;
-	// (the hint says what its character does, once this pet's is changed)
-	const hintOf = (base, d, fmt) => (n) => base + (Math.abs(n / 100 - d) < 0.005 ? '' : ` ${name}’s own: ${fmt(d)}.`);
+	const hintOf = (_base, d, fmt) => (n) => (Math.abs(n / 100 - d) < 0.005 ? '' : `Character default: ${fmt(d)}`);
 	const head = h('div', { class: 'card-hd' },
-		h('div', {}, h('h3', { text: nPets > 1 ? `Pet ${i + 1}: ${pet}` : pet }),
-			h('span', { class: 'card-desc', text: movedOwn(src, i) ? `Changed for this pet. The rest moves as ${name} does.` : `Moves as ${name} does.` })),
+		h('div', {}, h('h3', { text: nPets > 1 ? `Ground Movement · ${pet}` : 'Ground Movement' })),
 		h('div', { class: 'inline' },
-			movedOwn(src, i) ? h('button', { type: 'button', class: 'small ghost', text: `Back to ${name}’s own`, onclick: () => {
+			movedOwn(src, i) ? h('button', { type: 'button', class: 'small ghost', text: 'Reset to Character Defaults', onclick: () => {
 				const patch = {};
 				for (const k of FLY_TEXT_KEYS) patch[k] = '';
 				for (const k of [...FLY_NUM_KEYS, ...MOVE_KEYS]) patch[k] = -1;
 				set(patch);
 				rerender();
 			} }) : null,
-			h('a', { class: 'btn small ghost', href: editorUrl(packId, 'move'), text: `Edit ${name}’s movement` })));
+			h('a', { class: 'btn small ghost', href: editorUrl(packId, 'move'), text: 'Edit in Characters' })));
 
 	// on its feet
 	const pctRow = (label, hint, k, v, d, min, max, step, fmt) => makeSliderRow(label, hintOf(hint, d, fmt), {
@@ -1976,27 +2008,26 @@ function buildPetMoveSection(src) {
 		onChange: (n, imm) => set({ [k]: Math.abs(n / 100 - d) < 0.005 ? -1 : n }, imm),
 	});
 	const feet = h('div', { class: 'card' }, head, h('div', { class: 'card-body' },
-		pctRow('Walking speed', `Of ${name}’s own walking speed.`, 'move_walk', m.walk, 1, 25, 300, 5, (v) => `${Math.round(v * 100)}%`),
-		pctRow('Running speed', `Of ${name}’s own running speed.`, 'move_run', m.run, 1, 25, 300, 5, (v) => `${Math.round(v * 100)}%`),
-		pctRow('How often it runs', 'Instead of walking, when it goes somewhere by itself.', 'move_runs', m.runs, pm.runs, 0, 300, 10, moveOftenText),
-		pctRow('How high it jumps', 'Its hops, and its leaps onto things and down from them.', 'move_jump', m.jump, pm.jump, 30, 250, 5, (v) => `${jumpHighText(v)} · ${Math.round(v * 100)}%`),
-		pctRow('Hops on the spot', 'A little jump now and then, for joy.', 'move_hops', m.hops, pm.hops, 0, 300, 10, moveOftenText),
-		pctRow('Climbs onto things', 'Jumps up onto the chat and ledges it finds, to sit there a while.', 'move_climbs', m.climbs, pm.climbs, 0, 300, 10, moveOftenText),
+		pctRow('Walking Speed', '', 'move_walk', m.walk, 1, 25, 300, 5, (v) => `${Math.round(v * 100)}%`),
+		pctRow('Running Speed', '', 'move_run', m.run, 1, 25, 300, 5, (v) => `${Math.round(v * 100)}%`),
+		pctRow('Run Frequency', '', 'move_runs', m.runs, pm.runs, 0, 300, 10, moveOftenText),
+		pctRow('Jump Height', '', 'move_jump', m.jump, pm.jump, 30, 250, 5, (v) => `${Math.round(v * 100)}%`),
+		pctRow('Idle Hop Frequency', '', 'move_hops', m.hops, pm.hops, 0, 300, 10, moveOftenText),
+		pctRow('Climb Frequency', '', 'move_climbs', m.climbs, pm.climbs, 0, 300, 10, moveOftenText),
 	));
 	out.push(feet);
 
 	// flying
 	const flyBody = h('div', { class: 'card-body' });
-	flyBody.append(makeToggleRow('Flies',
-		pf.on ? `${name} flies. Turn this off to keep this pet on the ground.` : `${name} doesn’t fly. Turn this on to give this pet ${name}’s ${WING_NAMES[pf.wings]}.`,
+	flyBody.append(makeToggleRow('Can Fly', null,
 		f.on, (on) => { set({ fly: on === pf.on ? '' : on ? 'on' : 'off' }); rerender(); }));
 	if (f.on) {
-		const prev = h('canvas', { class: 'fly-preview', width: 300, height: 190, title: 'How it looks flying' });
+		const prev = h('canvas', { class: 'fly-preview', width: 300, height: 190, title: 'Flight preview' });
 		S.flyCanvases.push({ canvas: prev, src: src.name, slot: i });
 		flyBody.append(h('div', { class: 'row-item fly-preview-row' },
 			h('div', {}, h('div', { class: 'row-label', text: 'Wings' }),
-				h('div', { class: 'row-hint' }, `${name}’s ${WING_NAMES[f.wings]}. How they look and where they attach is set in `,
-					h('a', { href: editorUrl(packId, 'move'), text: 'Characters' }), '.')),
+				h('div', { class: 'row-hint' }, `${WING_NAMES[f.wings]} · `,
+					h('a', { href: editorUrl(packId, 'move'), text: 'Edit in Characters' }))),
 			h('div', { class: 'fly-preview-wrap' }, prev)));
 		const fpct = (label, hint, k, v, d, fmt) => makeSliderRow(label, hintOf(hint, d, fmt), {
 			value: Math.round(v * 100), min: 0, max: 100, step: 5,
@@ -2004,22 +2035,22 @@ function buildPetMoveSection(src) {
 			onChange: (n, imm) => set({ [k]: Math.abs(n / 100 - d) < 0.005 ? -1 : n }, imm),
 		});
 		flyBody.append(
-			fpct('How often', 'How much it takes off by itself, between its other doings.', 'fly_often', f.often, pf.often, flyOftenText),
-			fpct('How high', 'How far up it goes, of the room over the floor in its box.', 'fly_high', f.high, pf.high, flyHighText),
-			makeSliderRow('Each flight', (v) => 'About how long it stays up. An alert or a chat reaction brings it down at once.' +
-				(Math.round(pf.secs) === v ? '' : ` ${name}’s own: about ${Math.round(pf.secs)} s.`), {
+			fpct('Flight Frequency', '', 'fly_often', f.often, pf.often, flyOftenText),
+			fpct('Flight Height', '', 'fly_high', f.high, pf.high, flyHighText),
+			makeSliderRow('Flight Duration', (v) => (Math.round(pf.secs) === v ? '' : `Character default: ${Math.round(pf.secs)} s`), {
 				value: Math.round(f.secs), min: 3, max: 60, step: 1,
-				format: (v) => `about ${v} s`,
+				format: (v) => `${v} s`,
 				onChange: (v, imm) => set({ fly_secs: Math.round(pf.secs) === v ? -1 : v }, imm),
 			}),
-			makeToggleRow('Flies instead of jumping', 'Hops, getting onto the chat or a ledge, and coming on and off screen are flown, wings out.',
+			makeToggleRow('Fly Instead of Jumping', null,
 				f.jumps, (on) => set({ fly_jumps: on === pf.jumps ? '' : on ? 'on' : 'off' })),
-			h('div', { class: 'react-summary' },
-				h('span', { class: 'muted small', text: 'See it now:' }),
-				h('button', { type: 'button', class: 'small', text: 'Take off', onclick: () => runAction({ action: 'test', source: src.name, what: 'fly' }, { refresh: false }) })));
+		);
 	}
 	out.push(h('div', { class: 'card' },
-		h('div', { class: 'card-hd' }, h('h3', { text: 'Flying' }), h('span', { class: 'card-desc', text: 'Its wings come out only while it flies.' })),
+		h('div', { class: 'card-hd' },
+			h('h3', { text: 'Flying' }),
+			f.on ? h('button', { type: 'button', class: 'small', text: 'Test Flight', onclick: () => runAction({ action: 'test', source: src.name, what: 'fly' }, { refresh: false }) }) : null,
+		),
 		flyBody));
 	return out;
 }
@@ -2047,16 +2078,15 @@ function openCharacterGallery(src, slot) {
 		},
 			c,
 			h('span', { class: 'gname', text: p.name }),
-			h('span', { class: 'gnote', text: (p.user ? 'Your character' : 'Built-in') + (p.nsounds ? ` · ${p.nsounds} sounds` : '') }),
+			h('span', { class: 'gnote', text: (p.user ? 'Custom' : 'Built-in') + (p.nsounds ? ` · ${p.nsounds} sounds` : '') }),
 		));
 	}
 
 	dlg.replaceChildren(
-		h('h2', { text: `Choose a character for Pet ${slot + 1}` }),
-		h('p', { class: 'sub', text: 'Click a character to use it right away, or make your own in Characters.' }),
+		h('h2', { text: `Select Character · Pet ${slot + 1}` }),
 		grid,
 		h('div', { class: 'actions' },
-			h('button', { type: 'button', class: 'ghost', text: '+ Make a new character', onclick: () => { closeModal(); newCharacter(); } }),
+			h('button', { type: 'button', class: 'ghost', text: '+ New Character', onclick: () => { closeModal(); newCharacter(); } }),
 			h('div', { class: 'grow' }),
 			h('button', { type: 'button', text: 'Close', onclick: closeModal }),
 		),
@@ -2076,7 +2106,7 @@ function buildPetSceneSection(src) {
 			...pics.map((p) => h('option', {
 				value: p.name,
 				selected: curVal === p.name,
-				text: p.name + (p.is_obspet_chat ? ' ★ Sintools Chat' : ''),
+				text: p.name + (p.is_obspet_chat ? ' (Sintools Chat)' : ''),
 			})),
 		);
 		if (curVal && curVal !== NO_SOURCE && !pics.some((p) => p.name === curVal)) {
@@ -2089,15 +2119,15 @@ function buildPetSceneSection(src) {
 	let chatInfo = null;
 	if (meta.chat_kind === 'ours') {
 		chatInfo = h('div', { class: 'info-box ok inline' },
-			h('span', { class: 'grow', text: `Using “${meta.chat_name}”. The pet can sit on it and yank messages out.` }),
+			h('span', { class: 'grow', text: `Linked to “${meta.chat_name}” (Sintools Chat).` }),
 			h('button', {
-				type: 'button', class: 'small', text: 'Chat settings',
+				type: 'button', class: 'small', text: 'Chat Settings',
 				onclick: () => selectSource(meta.chat_name),
 			}),
 		);
 	} else if (meta.chat_kind === 'other') {
 		chatInfo = h('div', { class: 'info-box warn inline' },
-			h('span', { class: 'grow', text: `Using “${meta.chat_name}”, which isn’t a Sintools Chat. With one, the pet sits on the exact top message and rips out the real line.` }),
+			h('span', { class: 'grow', text: `Linked to “${meta.chat_name}” (external chat). Use Sintools Chat for exact message perching and yanking.` }),
 			h('button', {
 				type: 'button', class: 'small primary', text: '+ Add Sintools Chat',
 				onclick: async () => {
@@ -2108,7 +2138,7 @@ function buildPetSceneSection(src) {
 		);
 	} else {
 		chatInfo = h('div', { class: 'info-box inline' },
-			h('span', { class: 'grow', text: 'No chat found. Add a Sintools Chat for the pet to sit on and swat.' }),
+			h('span', { class: 'grow', text: 'No chat source found in scene.' }),
 			h('button', {
 				type: 'button', class: 'small primary', text: '+ Add Sintools Chat',
 				onclick: async () => {
@@ -2121,24 +2151,23 @@ function buildPetSceneSection(src) {
 
 	const chatCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Chat overlay' }),
+			h('h3', { text: 'Stream Chat' }),
 			null,
 		),
 		h('div', { class: 'card-body' },
 			chatInfo,
-			makeRow('Chat source', 'Auto picks a Sintools Chat, or a source with “chat” in its name.',
+			makeRow('Chat Source', null,
 				makeSourceSelect(cfg.perch || '', meta.auto_chat, (v) => patchSource(src.name, { perch: v }, { immediate: true, refreshAfter: true })),
 			),
-			meta.chat_kind === 'other' ? makeToggleRow('Sit on top of this chat', 'Finds the top message from the overlay’s pixels.',
+			meta.chat_kind === 'other' ? makeToggleRow('Perch on Top of Chat Box', null,
 				!!cfg.perch_box, (v) => patchSource(src.name, { perch_box: v }, { immediate: true })) : null,
-			meta.chat_kind === 'other' ? makeToggleRow('Yank messages from this chat', null,
+			meta.chat_kind === 'other' ? makeToggleRow('Yank Messages from Chat', null,
 				!!cfg.other_yank, (v) => patchSource(src.name, { other_yank: v }, { immediate: true })) : null,
 		),
 	);
 
 	// Avoid list pills
 	const avoidItems = [...(meta.avoid_items || [])];
-	// the ones it may also sit on top of ("sit_on", a list beside "avoid_list")
 	const sitOn = new Set((Array.isArray(cfg.sit_on) ? cfg.sit_on : []).map((x) => x?.value).filter(Boolean));
 	const pillsWrap = h('div', { class: 'pills' });
 	const saveAvoid = () => {
@@ -2153,7 +2182,7 @@ function buildPetSceneSection(src) {
 	const renderPills = () => {
 		pillsWrap.replaceChildren();
 		if (!avoidItems.length) {
-			pillsWrap.append(h('span', { class: 'muted small', text: 'None yet: the pet walks the whole width of the canvas.' }));
+			pillsWrap.append(h('span', { class: 'muted small', text: 'None' }));
 			return;
 		}
 		for (const item of avoidItems) {
@@ -2167,7 +2196,7 @@ function buildPetSceneSection(src) {
 			});
 			pillsWrap.append(h('span', { class: 'pill' },
 				h('span', { text: item }),
-				h('label', { class: 'pill-opt', title: 'Lets the pet jump up, hang out and nap on top of it' }, sitBox, 'Can sit on top'),
+				h('label', { class: 'pill-opt', title: 'Allow pet to jump on top of this source' }, sitBox, 'Allow Perching'),
 				h('button', {
 					type: 'button', title: 'Remove', text: '×',
 					onclick: () => {
@@ -2182,7 +2211,7 @@ function buildPetSceneSection(src) {
 	renderPills();
 
 	const avoidSel = h('select', {},
-		h('option', { value: '', text: 'Pick a source to keep off…' }),
+		h('option', { value: '', text: 'Select source to avoid…' }),
 		...pics.map((p) => h('option', { value: p.name, text: p.name })),
 	);
 	const addAvoidBtn = h('button', {
@@ -2200,20 +2229,20 @@ function buildPetSceneSection(src) {
 
 	const sceneCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Scene layout' }),
+			h('h3', { text: 'Scene Layout' }),
 			null,
 		),
 		h('div', { class: 'card-body' },
-			makeSliderRow('Floor height', 'Above the bottom of the canvas.', {
+			makeSliderRow('Floor Height', null, {
 				value: Number(cfg.floor ?? 24),
 				min: 0, max: 300, step: 2,
 				format: (v) => `${v} px`,
 				onChange: (v, imm) => patchSource(src.name, { floor: v }, { immediate: imm }),
 			}),
-			makeRow('Alert box', 'The pet turns toward it when an alert comes in. Auto picks a source with “alert” in its name.',
+			makeRow('Alert Box Source', 'Pets run to it during alerts.',
 				makeSourceSelect(cfg.alert || '', meta.auto_alert, (v) => patchSource(src.name, { alert: v }, { immediate: true, refreshAfter: true })),
 			),
-			makeRow('Sources to keep off', 'The pet walks around these, like your webcam or goals. Tick “Can sit on top” to let it jump up there now and then to look around or nap. It hops down for alerts and chat.',
+			makeRow('Avoid Sources', null,
 				h('div', { style: { width: '100%' } },
 					h('div', { class: 'inline-stretch' }, avoidSel, addAvoidBtn),
 					pillsWrap,
@@ -2225,27 +2254,160 @@ function buildPetSceneSection(src) {
 	return [
 		h('div', { class: 'sec-head' },
 			h('div', {},
-				h('h2', { class: 'sec-title', text: 'Chat & Scene' }),
+				h('h2', { class: 'sec-title', text: 'Scene & Chat' }),
 				null,
 			),
 			h('button', {
-				type: 'button', class: 'small', text: 'Fit pet to screen',
+				type: 'button', class: 'small', text: 'Fit to Screen',
 				onclick: () => runAction({ action: 'fit_to_screen', source: src.name }, { okToast: 'Fitted to screen' }),
 			}),
 		),
 		chatCard,
 		sceneCard,
-		buildScreenMirrorCard(),
 	];
 }
 
-// "On your screen too": your stream's own pets and Sintools Chat over your game, where they are on
-// stream, for your eyes only (src/sintools-chat/mirror.cpp). One setting for all of OBS, not this
-// source's: Sintools runs it when it's installed, and both settings pages work the same switches.
-//   GET  /settings/api/screenmirror           its state
-//   POST /settings/api/screenmirror  {...}    a patch: on, pets, chat, alerts, screen, petsFps, chatFps, alertsFps
-// (Alerts: Sintools Alerts, so only with Sintools installed: hasAlerts.)
-let mirrorTimer = 0;
+// Screen Overlay (Live Scene Mirror): draws live OBS scene pets, chat & alerts over your game,
+// click-through and hidden from capture (src/sintools-chat/mirror.cpp).
+function mirrorFailMsg(m) {
+	return m.oldWindows
+		? 'Hiding from capture needs Windows 10 (2004) or newer. Mirror turned off.'
+		: `Couldn't hide the mirror from capture (error ${m.error || '?'}). Mirror turned off.`;
+}
+
+// The mirror's show/hide hotkey, as OBS Settings → Hotkeys lists it (mirror.cpp registers it).
+function mirrorHotkeyName(m) {
+	return m.runs === 'sintools'
+		? 'Sintools: show or hide your pets, chat and alerts on your screen'
+		: 'OBSPETS: show or hide your pets and chat on your screen';
+}
+
+// force: also reset a focused dropdown (a failed save, where it still has focus)
+function mirrorFillScreens(sel, m, force) {
+	if (!sel || (!force && document.activeElement === sel)) return;
+	const list = m.screens || [];
+	const key = JSON.stringify([list, m.screen]);
+	if (sel.dataset.key === key) { sel.value = m.screen || ''; return; }
+	sel.dataset.key = key;
+	sel.replaceChildren(
+		h('option', { value: '', text: 'Primary Display' }),
+		...list.map((x) => h('option', { value: x.id, text: x.label })),
+	);
+	if (m.screen && !list.some((x) => x.id === m.screen)) {
+		sel.append(h('option', { value: m.screen, text: 'Disconnected display (using primary)' }));
+	}
+	sel.value = m.screen || '';
+}
+
+function mirrorFillFps(sel, m, value, force) {
+	if (!sel) return;
+	const list = m.fpsChoices || [60, 30, 20, 15, 10];
+	const obs = m.obsFps || 0;
+	const key = JSON.stringify([list, obs]);
+	if (sel.dataset.key !== key) {
+		sel.dataset.key = key;
+		sel.replaceChildren(...list.map((f) => h('option', {
+			value: String(f),
+			text: obs && f > obs ? `${f} fps (OBS ${obs})` : `${f} fps`,
+		})));
+	}
+	if (force || document.activeElement !== sel) sel.value = String(value);
+}
+
+// Inline "Show Pets/Stream Chat on Your Screen" bar (matches Sintools' .sm-bar on Alerts & Stream Chat)
+function buildInlineScreenBar(kind, src) {
+	const isPets = kind === 'pets';
+	const title = isPets ? 'Show Pets on Your Screen' : 'Show Stream Chat on Your Screen';
+	const fpsKey = isPets ? 'petsFps' : 'chatFps';
+	const srcLabel = isPets ? 'OBSPETS' : 'Sintools Chat';
+	let m = null;
+	let busy = false;
+
+	const meta = h('div', { class: 'sm-bar-meta', text: 'Click-through over your game, hidden from capture.' });
+	const fpsSel = h('select', { 'aria-label': `${title} frame rate`, hidden: true, onchange: () => change({ [fpsKey]: Number(fpsSel.value) }) });
+	const scrSel = h('select', { 'aria-label': 'Display', hidden: true, onchange: () => change({ screen: scrSel.value }) });
+	const onIn = h('input', { type: 'checkbox', 'aria-label': title, onchange: () => change({ [kind]: onIn.checked }) });
+	const unhideBtn = h('button', { type: 'button', class: 'small primary', text: 'Show Mirror', hidden: true, onclick: () => change({ on: true }) });
+	const sw = h('label', { class: 'toggle' }, onIn, h('span', { class: 'toggle-track' }));
+	const moreBtn = h('button', {
+		type: 'button', class: 'small ghost', text: 'Screen Overlay',
+		onclick: () => goSection(src, 'screen'),
+	});
+
+	const bar = h('div', { class: 'sm-bar' },
+		h('div', {},
+			h('div', { class: 'sm-bar-title', text: title }),
+			meta,
+		),
+		h('div', { class: 'sm-bar-ctls' }, unhideBtn, fpsSel, scrSel, moreBtn, sw),
+	);
+
+	const count = (n, one, many) => `${n} ${n === 1 ? one : many} in live scene`;
+	const paint = (force) => {
+		if (!m || m.status === 'busy') return;
+		const on = !!m[kind];
+		const live = m.status === 'on' || m.status === 'empty';
+		const failed = m.status === 'failed';
+		const n = (m.found || {})[kind] || 0;
+		bar.classList.toggle('on', on && !!m.on && !failed);
+		onIn.checked = on;
+		unhideBtn.hidden = !(on && !m.on && !failed);
+		fpsSel.hidden = !on;
+		scrSel.hidden = !on;
+		if (on) {
+			mirrorFillFps(fpsSel, m, m[fpsKey], force);
+			mirrorFillScreens(scrSel, m, force);
+		}
+		let text = '', warn = false;
+		if (!on) text = 'Click-through over your game, hidden from capture.';
+		else if (failed) { text = mirrorFailMsg(m); warn = true; }
+		else if (!m.on) { text = 'Mirror hidden. Turn on Mirror Visible or press its hotkey.'; warn = true; }
+		else if (live && !n) { text = `No ${srcLabel} source in live scene.`; warn = true; }
+		else if (live) text = `Showing ${count(n, 'source', 'sources')}.`;
+		meta.textContent = text;
+		meta.classList.toggle('warn', warn);
+	};
+
+	async function change(patch) {
+		busy = true;
+		let failed = false;
+		try {
+			m = (await api('screenmirror', {}, {
+				method: 'POST', body: JSON.stringify(patch), headers: { 'Content-Type': 'application/json' },
+			})).mirror;
+		} catch (e) {
+			failed = true;
+			toast('Save failed: ' + e.message, 'err');
+			onIn.checked = !!m?.[kind]; // paint() skips while m is unknown
+		}
+		busy = false;
+		paint(failed);
+	}
+
+	let timer = 0;
+	async function refresh() {
+		if (!bar.isConnected) { clearInterval(timer); timer = 0; return; }
+		if (busy || document.hidden) return;
+		try {
+			m = (await api('screenmirror')).mirror;
+			paint();
+		} catch { /* OBS closing */ }
+	}
+	timer = setInterval(refresh, 3000);
+	setTimeout(refresh, 0);
+	return bar;
+}
+
+function buildScreenMirrorSection() {
+	return [
+		h('div', { class: 'sec-head' },
+			h('div', {},
+				h('h2', { class: 'sec-title', text: 'Screen Overlay' }),
+			),
+		),
+		buildScreenMirrorCard(),
+	];
+}
 function buildScreenMirrorCard() {
 	let m = null;
 	let busy = false;
@@ -2254,154 +2416,128 @@ function buildScreenMirrorCard() {
 		const input = h('input', { type: 'checkbox', 'aria-label': label, onchange: () => onChange(input.checked) });
 		return [input, h('label', { class: 'toggle' }, input, h('span', { class: 'toggle-track' }))];
 	};
-	const row = (label, hintEl, ctrl) => h('div', { class: 'row-item toggle-row' },
+	const fpsSel = (label, key) => {
+		const sel = h('select', { 'aria-label': `${label} frame rate`, hidden: true, onchange: () => change({ [key]: Number(sel.value) }) });
+		return { sel, paintFps: (force) => mirrorFillFps(sel, m, m[key], force) };
+	};
+	const mirrorRow = (label, hintEl, fpsCtrl, sw) => h('div', { class: 'row-item toggle-row' },
 		h('div', {}, h('div', { class: 'row-label', text: label }), hintEl),
-		h('div', { class: 'row-ctrl' }, ctrl));
+		h('div', { class: 'row-ctrl mirror-ctrl' }, fpsCtrl, sw));
+
 	const petsHint = hint('');
 	const chatHint = hint('');
 	const alertsHint = hint('');
 	const onHint = hint('');
-	const [petsIn, petsSw] = toggle('Pets on your screen', (v) => change({ pets: v }));
-	const [chatIn, chatSw] = toggle('Chat on your screen', (v) => change({ chat: v }));
-	const [alertsIn, alertsSw] = toggle('Alerts on your screen', (v) => change({ alerts: v }));
-	const alertsRow = row('Alerts', alertsHint, alertsSw);
-	const [onIn, onSw] = toggle('Showing on your screen', (v) => change({ on: v }));
-	const screenSel = h('select', { 'aria-label': 'Screen to show them on', onchange: () => change({ screen: screenSel.value }) });
-	const onRow = row('Showing', onHint, onSw);
-	// a frame rate each (OBS's own rate is the most either gets: higher ones say so)
-	const fpsRow = (label, key, what) => {
-		const sel = h('select', { 'aria-label': `${label} on your screen`, onchange: () => change({ [key]: Number(sel.value) }) });
-		const hintEl = hint('');
-		const el = h('div', { class: 'row-item' }, h('div', {}, h('div', { class: 'row-label', text: label }), hintEl),
-			h('div', { class: 'row-ctrl' }, sel));
-		let built = '';
-		const paintFps = () => {
-			const list = m.fpsChoices || [60, 30, 20, 15, 10];
-			const obs = m.obsFps || 0;
-			const k = JSON.stringify([list, obs]);
-			if (k !== built) {
-				built = k;
-				sel.replaceChildren(...list.map((f) => h('option', { value: String(f), text: obs && f > obs ? `${f} fps (OBS runs at ${obs})` : `${f} fps` })));
-			}
-			if (document.activeElement !== sel) sel.value = String(m[key]);
-			hintEl.textContent = obs && m[key] > obs
-				? `OBS itself runs at ${obs} fps, so your ${what} get ${obs} here too.`
-				: `How often your ${what} are drawn again on your screen. Lower is lighter on a slow PC.`;
-		};
-		return { el, paintFps };
-	};
-	const petsFps = fpsRow('Pets frame rate', 'petsFps', 'pets');
-	const chatFps = fpsRow('Chat frame rate', 'chatFps', 'chat lines');
-	const alertsFps = fpsRow('Alerts frame rate', 'alertsFps', 'alerts');
+	const [petsIn, petsSw] = toggle('Show Pets on Your Screen', (v) => change({ pets: v }));
+	const [chatIn, chatSw] = toggle('Show Stream Chat on Your Screen', (v) => change({ chat: v }));
+	const [alertsIn, alertsSw] = toggle('Show Alerts on Your Screen', (v) => change({ alerts: v }));
+	const [onIn, onSw] = toggle('Mirror Visible', (v) => change({ on: v }));
+	const petsFps = fpsSel('Pets', 'petsFps');
+	const chatFps = fpsSel('Stream Chat', 'chatFps');
+	const alertsFps = fpsSel('Alerts', 'alertsFps');
+
+	const alertsRow = mirrorRow('Show Alerts on Your Screen', alertsHint, alertsFps.sel, alertsSw);
+	const screenSel = h('select', { 'aria-label': 'Display', onchange: () => change({ screen: screenSel.value }) });
 	const screenRow = h('div', { class: 'row-item' },
-		h('div', {}, h('div', { class: 'row-label', text: 'Screen' }),
-			hint('Your canvas is fitted to it, centred, so they sit where they do on stream.')),
+		h('div', {}, h('div', { class: 'row-label', text: 'Display' })),
 		h('div', { class: 'row-ctrl' }, screenSel));
-	const note = h('div', { class: 'row-hint', style: { padding: '0 0 6px' } });
+	const onRow = h('div', { class: 'row-item toggle-row' },
+		h('div', {}, h('div', { class: 'row-label', text: 'Mirror Visible' }), onHint),
+		h('div', { class: 'row-ctrl' }, onSw));
+
+	const syncNote = h('span', { class: 'card-desc' });
 	const card = h('div', { class: 'card' },
-		h('div', { class: 'card-hd' }, h('h3', { text: 'On your screen too' }), null),
+		h('div', { class: 'card-hd' }, h('h3', { text: 'Live Scene Mirror' }), syncNote),
 		h('div', { class: 'card-body' },
-			hint('Your stream’s own pets and chat over your game, where they are on stream: the same ones your viewers see, doing the same thing at the same moment. Clicks go through them, and your stream never shows them twice: they’re left out of every capture.'),
-			note,
-			row('Pets', petsHint, petsSw),
-			row('Chat', chatHint, chatSw),
+			mirrorRow('Show Pets on Your Screen', petsHint, petsFps.sel, petsSw),
+			mirrorRow('Show Stream Chat on Your Screen', chatHint, chatFps.sel, chatSw),
 			alertsRow,
-			petsFps.el,
-			chatFps.el,
-			alertsFps.el,
-			onRow,
 			screenRow,
+			onRow,
 		),
 	);
-	let screensKey = '';
-	const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-	const paint = () => {
+	const count = (n, one, many) => `${n} ${n === 1 ? one : many} in live scene`;
+	const paint = (force) => {
 		if (!m || m.status === 'busy') return;
 		petsIn.checked = !!m.pets;
 		chatIn.checked = !!m.chat;
 		alertsIn.checked = !!m.alerts;
 		onIn.checked = !!m.on;
 		const live = m.status === 'on' || m.status === 'empty';
+		const failed = m.status === 'failed';
 		const f = m.found || {};
-		petsHint.textContent = !m.pets ? 'Your pets in the scene you’re live on.'
-			: !live ? 'On.'
-			: f.pets ? `On: ${count(f.pets, 'pet source', 'pet sources')} in your live scene.`
-			: 'On, but your live scene has no OBSPETS source.';
-		chatHint.textContent = !m.chat ? 'Every Sintools Chat in the scene you’re live on, in its look.'
-			: !live ? 'On.'
-			: f.chat ? `On: ${count(f.chat, 'chat', 'chats')} in your live scene.`
-			: 'On, but your live scene has no Sintools Chat.';
+		petsHint.textContent = !m.pets || !live ? ''
+			: f.pets ? count(f.pets, 'pet source', 'pet sources')
+			: 'No OBSPETS source in live scene.';
+		petsHint.classList.toggle('warn', !!m.pets && live && !f.pets);
+		chatHint.textContent = !m.chat || !live ? ''
+			: f.chat ? count(f.chat, 'chat source', 'chat sources')
+			: 'No Sintools Chat source in live scene.';
+		chatHint.classList.toggle('warn', !!m.chat && live && !f.chat);
 		alertsRow.hidden = !m.hasAlerts && !m.alerts;
-		alertsHint.textContent = !m.alerts ? 'Every Sintools Alerts in the scene you’re live on. Only the picture: the sound plays once.'
-			: !live ? 'On.'
-			: f.alerts ? `On: ${count(f.alerts, 'alerts source', 'alerts sources')} in your live scene.`
-			: 'On, but your live scene has no Sintools Alerts.';
-		const hotkey = m.runs === 'sintools' ? 'Sintools: show or hide your pets, chat and alerts on your screen'
-			: 'OBSPETS: show or hide your pets and chat on your screen';
-		onHint.textContent = m.status === 'failed'
-			? (m.oldWindows ? 'Windows wouldn’t leave them out of captures, so they stay hidden (your stream would show them twice). It needs Windows 10 version 2004 or newer.'
-				: `Windows wouldn’t leave them out of captures (error ${m.error || '?'}), so they stay hidden (your stream would show them twice).`)
-			: !m.on ? `Hidden. A hotkey can show them mid-game: OBS Settings → Hotkeys → ${hotkey}.`
-			: `Over your game. Hotkey to hide them: OBS Settings → Hotkeys → ${hotkey}.`;
-		note.textContent = m.runs === 'sintools' ? 'Sintools draws these, so its settings page has the same switches.' : '';
+		alertsHint.textContent = !m.alerts ? 'Visual only — audio still plays from OBS.'
+			: !live ? ''
+			: f.alerts ? count(f.alerts, 'alerts source', 'alerts sources')
+			: 'No Sintools Alerts source in live scene.';
+		alertsHint.classList.toggle('warn', !!m.alerts && live && !f.alerts);
+		onHint.textContent = failed ? mirrorFailMsg(m) : `Hotkey: OBS Settings → Hotkeys → "${mirrorHotkeyName(m)}".`;
+		onHint.classList.toggle('warn', failed);
+		syncNote.textContent = m.runs === 'sintools' ? 'Synced with Sintools · click-through · hidden from capture' : 'Click-through · hidden from capture';
 		onRow.hidden = screenRow.hidden = !m.pets && !m.chat && !m.alerts;
-		petsFps.el.hidden = !m.pets;
-		chatFps.el.hidden = !m.chat;
-		alertsFps.el.hidden = !m.alerts;
-		if (m.pets) petsFps.paintFps();
-		if (m.chat) chatFps.paintFps();
-		if (m.alerts) alertsFps.paintFps();
-		const list = m.screens || [];
-		const key = JSON.stringify([list, m.screen]);
-		if (key !== screensKey && document.activeElement !== screenSel) {
-			screensKey = key;
-			screenSel.replaceChildren(h('option', { value: '', text: 'Your main screen' }),
-				...list.map((x) => h('option', { value: x.id, text: x.label })));
-			if (m.screen && !list.some((x) => x.id === m.screen)) {
-				screenSel.append(h('option', { value: m.screen, text: 'A screen that isn’t plugged in (main screen for now)' }));
-			}
-			screenSel.value = m.screen || '';
-		}
+		petsFps.sel.hidden = !m.pets;
+		chatFps.sel.hidden = !m.chat;
+		alertsFps.sel.hidden = !m.alerts;
+		if (m.pets) petsFps.paintFps(force);
+		if (m.chat) chatFps.paintFps(force);
+		if (m.alerts) alertsFps.paintFps(force);
+		mirrorFillScreens(screenSel, m, force);
 	};
 	async function change(patch) {
 		busy = true;
+		let failed = false;
 		try {
 			m = (await api('screenmirror', {}, {
 				method: 'POST', body: JSON.stringify(patch), headers: { 'Content-Type': 'application/json' },
 			})).mirror;
 		} catch (e) {
-			toast('Couldn’t change it: ' + e.message, 'err');
+			failed = true;
+			toast('Save failed: ' + e.message, 'err');
+			// paint() skips while m is unknown: put back what was saved.
+			petsIn.checked = !!m?.pets;
+			chatIn.checked = !!m?.chat;
+			alertsIn.checked = !!m?.alerts;
+			onIn.checked = !!m?.on;
 		}
 		busy = false;
-		paint();
+		paint(failed);
 	}
+	let timer = 0;
 	async function refresh() {
-		if (!card.isConnected) {   // (the page moved on: this card is gone)
-			clearInterval(mirrorTimer);
-			mirrorTimer = 0;
+		if (!card.isConnected) {
+			clearInterval(timer);
+			timer = 0;
 			return;
 		}
 		if (busy || document.hidden) return;
 		try {
 			m = (await api('screenmirror')).mirror;
 			paint();
-		} catch { /* OBS closing: the page says so */ }
+		} catch { /* OBS closing */ }
 	}
-	onRow.hidden = screenRow.hidden = petsFps.el.hidden = chatFps.el.hidden = alertsFps.el.hidden = alertsRow.hidden = true;
-	clearInterval(mirrorTimer);
-	mirrorTimer = setInterval(refresh, 3000);
+	onRow.hidden = screenRow.hidden = alertsRow.hidden = true;
+	timer = setInterval(refresh, 3000);
 	setTimeout(refresh, 0);
 	return card;
 }
 
 const REWARD_WORDS = {
-	there: 'reward is set up',
-	made: 'reward created',
-	missing: 'no reward with this title yet',
-	checking: 'checking…',
-	not_allowed: 'channel points need Affiliate or Partner',
-	failed: 'couldn’t check the reward',
-	unknown: 'not checked yet',
+	there: 'Set up',
+	made: 'Created',
+	missing: 'Not created yet',
+	checking: 'Checking…',
+	not_allowed: 'Requires Affiliate or Partner',
+	failed: 'Check failed',
+	unknown: 'Not checked',
 };
 const rewardWords = (state, msg) => (state === 'failed' && msg) || REWARD_WORDS[state] || msg || state;
 
@@ -2409,9 +2545,9 @@ const rewardWords = (state, msg) => (state === 'failed' && msg) || REWARD_WORDS[
 // the stunt "spin" (its 3D self spins to a chant). Each one's settings key, default title, and the
 // title it has now (with {name} filled in). REWARD_KINDS in src/hub.hpp has the same list.
 const REWARD_KINDS = {
-	pet: { key: 'reward', def: 'Pet {name}', costKey: 'reward_cost', costDef: 100, now: 'reward_now', what: 'Pet reward', color: '#C42A1F', file: 'obspets-pet-reward' },
-	toy: { key: 'toy_reward', def: 'Give {name} a ball', costKey: 'toy_reward_cost', costDef: 250, now: 'toy_reward_now', what: 'Ball reward', color: '#2E7FD0', file: 'obspets-ball-reward' },
-	spin: { key: 'spin_reward', def: '{name} goes OIIA', costKey: 'spin_reward_cost', costDef: 300, now: 'spin_reward_now', what: 'Spin reward', color: '#7E3FD0', file: 'obspets-spin-reward' },
+	pet: { key: 'reward', def: 'Pet {name}', costKey: 'reward_cost', costDef: 100, now: 'reward_now', what: 'Pet Reward', color: '#C42A1F', file: 'obspets-pet-reward' },
+	toy: { key: 'toy_reward', def: 'Give {name} a ball', costKey: 'toy_reward_cost', costDef: 250, now: 'toy_reward_now', what: 'Ball Reward', color: '#2E7FD0', file: 'obspets-ball-reward' },
+	spin: { key: 'spin_reward', def: '{name} goes OIIA', costKey: 'spin_reward_cost', costDef: 300, now: 'spin_reward_now', what: 'OIIA Spin Reward', color: '#7E3FD0', file: 'obspets-spin-reward' },
 };
 
 // The stunt's picture, drawn by hand on the same 16 x 16 grid: a letter per pixel, its color below
@@ -2457,12 +2593,12 @@ function rewardStatusBox(src, kind, long = false) {
 	return h('div', { class: 'info-box inline ' + (isOk ? 'ok' : needsMake ? 'warn' : ''), style: long ? { marginTop: '12px' } : null },
 		h('span', { class: 'grow', text: (long ? `${K.what}${title ? ` “${title}”` : ''}:  ` : '') + parts.join('  ·  ') }),
 		needsMake ? h('button', {
-			type: 'button', class: 'small primary', text: 'Create it',
-			onclick: () => runAction({ action: 'make_reward', source: src.name, kind }, { okToast: 'Creating the reward…' }),
+			type: 'button', class: 'small primary', text: 'Create Reward',
+			onclick: () => runAction({ action: 'make_reward', source: src.name, kind }, { okToast: 'Creating reward…' }),
 		}) : null,
 		h('button', {
-			type: 'button', class: 'small ghost', text: 'Check again',
-			title: 'Asks Twitch and Kick again whether the reward is there, say after you renamed or deleted it there.',
+			type: 'button', class: 'small ghost', text: 'Recheck',
+			title: 'Re-check reward status on Twitch and Kick.',
 			onclick: () => runAction({ action: 'check_reward', source: src.name, kind }),
 		}),
 	);
@@ -2531,8 +2667,7 @@ function saveRewardPics(kind) {
 	}, i * 300));
 }
 
-// A reward's picture: the one it has on Twitch now, and OBSPETS's own to upload there. Twitch only
-// takes a reward's picture from its dashboard (its API can't set one), so: save it, then upload it.
+// A reward's picture: collapsible row with mini icon preview, keeping reward cards scannable.
 function rewardPicRow(src, kind) {
 	const acct = S.data.account, K = REWARD_KINDS[kind];
 	const r = acct.rewards?.[kind] || {};
@@ -2542,20 +2677,26 @@ function rewardPicRow(src, kind) {
 			img ? h('img', { src: img, alt: label, width: 56, height: 56, class: pixel ? 'pixel' : null, referrerpolicy: 'no-referrer' }) : null),
 		h('figcaption', { text: label }));
 	const tiles = [];
-	if (onTwitch && r.twitch_img) tiles.push(tile(r.twitch_img, r.twitch_color, r.twitch_custom ? 'On Twitch now' : 'On Twitch now (its default)'));
-	tiles.push(tile(rewardPic(kind), r.twitch_color, 'OBSPETS default', true));
+	if (onTwitch && r.twitch_img) tiles.push(tile(r.twitch_img, r.twitch_color, r.twitch_custom ? 'On Twitch' : 'Twitch default'));
+	tiles.push(tile(rewardPic(kind), r.twitch_color, 'OBSPETS icon', true));
 	const dash = acct.login ? `https://dashboard.twitch.tv/u/${encodeURIComponent(acct.login)}/viewer-rewards/channel-points/rewards` : '';
-	return makeRow(`${K.what} picture`,
-		'Twitch only lets you set a reward’s picture on its own site, in three sizes. Save this one in all three, then upload each size to the reward there.',
+	const mini = h('span', { class: 'reward-mini', style: { background: r.twitch_color || K.color } },
+		h('img', { src: rewardPic(kind, 28), alt: '' }));
+	const content = makeRow('Twitch Reward Icon',
+		'Upload all 3 sizes in Twitch Channel Points settings.',
 		h('div', { class: 'reward-pics' },
 			...tiles,
 			h('div', { class: 'reward-pic-acts' },
-				h('button', { type: 'button', class: 'small ghost', text: 'Save all 3 sizes',
-					title: 'Saves 28 × 28, 56 × 56 and 112 × 112: the three sizes Twitch asks for', onclick: () => saveRewardPics(kind) }),
-				h('div', { class: 'reward-pic-one muted' }, 'Or one: ', ...REWARD_PIC_SIZES.flatMap((n, i) => [i ? ' · ' : '',
+				h('button', { type: 'button', class: 'small ghost', text: 'Download All 3 Sizes',
+					title: '28 × 28, 56 × 56, and 112 × 112 PNGs', onclick: () => saveRewardPics(kind) }),
+				h('div', { class: 'reward-pic-one muted' }, 'Single: ', ...REWARD_PIC_SIZES.flatMap((n, i) => [i ? ' · ' : '',
 					h('a', { href: rewardPic(kind, n), download: `${K.file}-${n}.png`, text: `${n}` })])),
-				dash ? h('a', { class: 'btn small ghost', href: dash, target: '_blank', rel: 'noopener', text: 'Open on Twitch' }) : null,
+				dash ? h('a', { class: 'btn small ghost', href: dash, target: '_blank', rel: 'noopener', text: 'Open Twitch' }) : null,
 			)));
+	return h('details', { class: 'reward-icon-details' },
+		h('summary', {}, mini, h('span', { text: 'Twitch Reward Icon' })),
+		h('div', { class: 'reward-icon-body' }, content),
+	);
 }
 
 // A reward's title box, with what it reads as right now ({name} filled in).
@@ -2598,75 +2739,76 @@ function rewardCostRow(src, kind, label) {
 			patchSource(src.name, { [K.costKey]: n }, { immediate: true, refreshAfter: true });
 		},
 	});
-	return makeRow(label, `Channel points. As low as 1. Default ${K.costDef}.`,
+	return makeRow(label, null,
 		h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } }, input, h('span', { class: 'muted', text: 'points' })));
 }
 
 const TOY_SECS = [20, 30, 45, 60, 90, 120, 180, 300];
 
-// A stunt reward's rows: its title, price, picture and whether it's there on Twitch and Kick.
-function stuntRows(src, kind, what, hint) {
-	return [
-		rewardTitleRow(src, kind, `${what} title`, hint),
-		rewardCostRow(src, kind, `${what} price`),
-		rewardPicRow(src, kind),
-		rewardStatusBox(src, kind),
-	];
-}
-
-// which frame becomes its 3D self belongs to the character: a link to that slot in Characters
 function spinFrameRow(src) {
 	const n = clamp(Number(src.settings.pets) || 1, 1, MAX_PETS);
 	const ids = [...new Set(Array.from({ length: n }, (_, i) => slotPackId(src, i)).filter(Boolean))];
 	if (!ids.length) return null;
 	const name = (id) => S.data?.packs?.find((p) => p.id === id)?.name || id;
-	return makeRow('Spin frame',
-		'The frame its 3D model is made from belongs to the character. Pick it in Characters → Animations → Spin reward. Unset, it uses the first idle frame. A side-on frame (a walk frame, say) spins best.',
+	return makeRow('3D Spin Frame', null,
 		h('div', { class: 'row-btns' }, ...ids.map((id) => h('a', {
 			class: 'btn small ghost',
 			href: editorUrl(id, 'spin'),
-			title: 'Open its spin frame in Characters',
-			text: ids.length > 1 ? `${name(id)}’s spin frame` : 'Edit spin frame',
+			text: ids.length > 1 ? `${name(id)} Spin Frame` : 'Edit in Characters',
 		}))));
+}
+
+function buildRewardCard(src, kind, extraRows = []) {
+	const K = REWARD_KINDS[kind];
+	const off = src.settings.reactions === false;
+	return h('div', { class: 'card' + (off ? ' is-off' : '') },
+		h('div', { class: 'card-hd' },
+			h('h3', { text: K.what }),
+		),
+		h('div', { class: 'card-body' },
+			rewardStatusBox(src, kind),
+			rewardTitleRow(src, kind, 'Title', 'Supports {name}.'),
+			rewardCostRow(src, kind, 'Cost'),
+			...extraRows,
+			rewardPicRow(src, kind),
+		),
+	);
 }
 
 function buildPetReactionsSection(src) {
 	const cfg = src.settings;
 	const acct = S.data.account;
+	const off = cfg.reactions === false;
 
-	const alertsCard = h('div', { class: 'card' + (cfg.reactions === false ? ' is-off' : '') },
+	const alertsCard = h('div', { class: 'card' + (off ? ' is-off' : '') },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Alerts & channel points' }),
-			null,
+			h('h3', { text: 'Stream Alerts' }),
+			h('button', { type: 'button', class: 'small ghost', text: 'Raid Settings', onclick: () => goSection(src, 'raids') }),
 		),
 		h('div', { class: 'card-body' },
-			makeToggleRow('Follows, subs, bits & raids',
-				acct.yt_login ? 'On YouTube: new subscribers, members, gifted memberships, Super Chats and Jewels. YouTube has no channel points, so the rewards below are on Twitch and Kick only.' : null,
+			makeToggleRow('React to Stream Alerts',
+				acct.yt_login ? 'Follows, subs, bits, raids & YouTube events.' : 'Follows, subs, bits & raids.',
 				cfg.twitch_alerts !== false, (v) => patchSource(src.name, { twitch_alerts: v }, { immediate: true })),
-			rewardTitleRow(src, 'pet', 'Pet reward title', 'A viewer pets it: hearts, a purr and their name.'),
-			rewardCostRow(src, 'pet', 'Pet reward price'),
-			rewardPicRow(src, 'pet'),
-			rewardStatusBox(src, 'pet'),
-			rewardTitleRow(src, 'toy', 'Ball reward title', 'A viewer throws it a ball. It plays with it between everything else it does, then knocks it away.'),
-			rewardCostRow(src, 'toy', 'Ball reward price'),
-			(() => {
-				const secs = Number(cfg.toy_secs ?? 60);
-				const stops = TOY_SECS.includes(secs) ? TOY_SECS : TOY_SECS.concat(secs).sort((a, b) => a - b);
-				return makeSliderRow('Plays with the ball for', null, {
-					value: Math.max(0, stops.indexOf(secs)), min: 0, max: stops.length - 1, step: 1,
-					format: (i) => gapText(stops[i]),
-					onChange: (i, imm) => patchSource(src.name, { toy_secs: stops[i] }, { immediate: imm }),
-				});
-			})(),
-			rewardPicRow(src, 'toy'),
-			rewardStatusBox(src, 'toy'),
-			...stuntRows(src, 'spin', 'Spin reward',
-				'It turns into a 3D model of itself and spins to the “OIIA” chant, then comes out of it dizzy. Another redeem while it spins keeps it going.'),
-			spinFrameRow(src),
-			makeToggleRow('Hide legs in 3D', 'When it spins, its legs are left off and it sinks onto its belly like a loaf. Off: its legs stand out at its sides.',
-				cfg.hide_legs !== false, (v) => patchSource(src.name, { hide_legs: v }, { immediate: true })),
 		),
 	);
+
+	const petRewardCard = buildRewardCard(src, 'pet');
+	const ballRewardCard = buildRewardCard(src, 'toy', [
+		(() => {
+			const secs = Number(cfg.toy_secs ?? 60);
+			const stops = TOY_SECS.includes(secs) ? TOY_SECS : TOY_SECS.concat(secs).sort((a, b) => a - b);
+			return makeSliderRow('Play Duration', null, {
+				value: Math.max(0, stops.indexOf(secs)), min: 0, max: stops.length - 1, step: 1,
+				format: (i) => gapText(stops[i]),
+				onChange: (i, imm) => patchSource(src.name, { toy_secs: stops[i] }, { immediate: imm }),
+			});
+		})(),
+	]);
+	const spinRewardCard = buildRewardCard(src, 'spin', [
+		spinFrameRow(src),
+		makeToggleRow('Hide Legs in 3D Spin', null,
+			cfg.hide_legs !== false, (v) => patchSource(src.name, { hide_legs: v }, { immediate: true })),
+	]);
 
 	const ignoreInput = h('textarea', {
 		rows: 2,
@@ -2675,33 +2817,32 @@ function buildPetReactionsSection(src) {
 		oninput: () => patchSource(src.name, { ignore: ignoreInput.value }),
 	});
 
-	const aiCard = h('div', { class: 'card' + (cfg.reactions === false ? ' is-off' : '') },
+	const aiCard = h('div', { class: 'card' + (off ? ' is-off' : '') },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Chat' }),
-			acct.mood_note ? h('span', { class: 'card-desc', text: acct.mood_note }) : null,
+			h('div', {},
+				h('h3', { text: 'AI Chat Reactions' }),
+				acct.mood_note ? h('span', { class: 'card-desc', text: acct.mood_note }) : null,
+			),
+			h('button', { type: 'button', class: 'small ghost', text: 'Test Chat', onclick: () => goSection(src, 'try') }),
 		),
 		h('div', { class: 'card-body' },
-			makeToggleRow('React to chat', 'Each chat check also picks a reaction, and rates the moment small, clear or big.',
+			makeToggleRow('React to Chat Messages', null,
 				cfg.moods !== false, (v) => patchSource(src.name, { moods: v }, { immediate: true })),
-			(() => {   // which chat reactions are heard: mood-pace.hpp (the pet acts every one out)
+			(() => {
 				const every = Number(cfg.chat_sound_every ?? 20);
 				const stops = CHAT_SOUND_EVERY.includes(every) ? CHAT_SOUND_EVERY : CHAT_SOUND_EVERY.concat(every).sort((a, b) => a - b);
-				const row = makeSliderRow('Sounds from chat reactions at most every',
-					(i) => stops[i] === 0
-						? 'Every chat reaction makes its sound.'
-						: `When it keeps reacting, small moments stay quiet for ${gapText(2 * stops[i])} after the last sound, clear ones for ${gapText(stops[i])}. Big moments, alerts and channel points always play.`, {
+				return makeSliderRow('Chat Reaction Sound Cooldown', null, {
 					value: Math.max(0, stops.indexOf(every)), min: 0, max: stops.length - 1, step: 1,
-					format: (i) => stops[i] === 0 ? 'Always' : gapText(stops[i]),
+					format: (i) => stops[i] === 0 ? 'None' : gapText(stops[i]),
 					onChange: (i, imm) => patchSource(src.name, { chat_sound_every: stops[i] }, { immediate: imm }),
 				});
-				return row;
 			})(),
-			makeRow('Ignore these chatters', 'Comma-separated, usually bots.',
+			makeRow('Ignored Users', 'Comma-separated.',
 				h('div', { style: { width: '100%' } },
 					ignoreInput,
 					h('div', { class: 'inline', style: { marginTop: '6px', justifyContent: 'flex-end' } },
 						h('button', {
-							type: 'button', class: 'small ghost', text: 'Restore default bots',
+							type: 'button', class: 'small ghost', text: 'Restore Default Bots',
 							onclick: () => {
 								ignoreInput.value = S.data.default_bots || '';
 								patchSource(src.name, { ignore: ignoreInput.value }, { immediate: true });
@@ -2710,31 +2851,39 @@ function buildPetReactionsSection(src) {
 					),
 				), 'stack',
 			),
-			(() => {   // the account's credit, and the chat tester
-				const box = creditInfoBox(acct);
-				box.insertBefore(h('button', {
-					type: 'button', class: 'small ghost', text: 'Test chat',
-					onclick: () => { S.section = 'try'; renderPetRail(src); renderPetContent(src); },
-				}), box.children[1] || null);
-				return box;
-			})(),
+			!acct.signed_in ? h('div', { class: 'info-box inline' },
+				h('span', { class: 'grow', text: 'Sign in to your Stream Tools account to enable AI chat reactions.' }),
+				h('button', { type: 'button', class: 'small primary', text: 'Go to Account', onclick: () => goSection(src, 'account') }),
+			) : null,
 		),
 	);
 
+	// Rewards need a Twitch or Kick sign-in to be created.
+	const canReward = acct.signed_in && (acct.login || acct.kick_login);
 	return [
 		h('div', { class: 'sec-head' },
 			h('div', {},
-				h('h2', { class: 'sec-title', text: 'Reactions & AI' }),
-				null,
+				h('h2', { class: 'sec-title', text: 'Reactions & Rewards' }),
 			),
 		),
 		h('div', { class: 'card' }, h('div', { class: 'card-body' },
-			makeToggleRow('Reactions', 'Off: the pet ignores alerts, channel points and chat.',
+			makeToggleRow('React to Alerts, Rewards & Chat', null,
 				cfg.reactions !== false, (v) => patchSource(src.name, { reactions: v }, { immediate: true, refreshAfter: true })),
 		)),
 		alertsCard,
-		acct.signed_in ? buildAccountChatCard(acct) : null,
 		aiCard,
+		acct.signed_in ? buildAccountChatCard(acct) : null,
+		h('div', { class: 'sec-head sub' },
+			h('h3', { class: 'sub-title', text: 'Channel Point Rewards' }),
+			h('span', { class: 'sec-sub', text: 'Twitch & Kick' }),
+		),
+		canReward ? null : h('div', { class: 'info-box inline' },
+			h('span', { class: 'grow', text: 'Sign in with Twitch or Kick to create rewards.' }),
+			h('button', { type: 'button', class: 'small primary', text: 'Go to Account', onclick: () => goSection(src, 'account') }),
+		),
+		petRewardCard,
+		ballRewardCard,
+		spinRewardCard,
 	];
 }
 
@@ -2749,10 +2898,10 @@ const RAID_DEFAULTS = {
 };
 const RAID_MAX_GUESTS = 16;
 const RAID_STYLES = [
-	['party', 'Welcome party', 'Laps, then hops with hearts. Bigger raids get more of both.'],
-	['zoomies', 'Zoomies', 'Tears back and forth across the floor, then a big hop.'],
-	['guard', 'Guard pet', 'Startled at first, then it sees they’re friends.'],
-	['chill', 'Chill', 'Looks over and sends hearts. No running.'],
+	['party', 'Welcome Party', 'Laps and hops with hearts, scaling with raid size.'],
+	['zoomies', 'Zoomies', 'Dashes across the floor, then a big hop.'],
+	['guard', 'Guard Pet', 'Startled at first, then welcomes visitors.'],
+	['chill', 'Chill', 'Looks over and sends hearts.'],
 ];
 const raidSetting = (cfg, k) => cfg[k] ?? RAID_DEFAULTS[k];
 
@@ -2784,13 +2933,13 @@ function buildPetRaidsSection(src) {
 	const notes = [];
 	if (cfg.reactions === false || cfg.twitch_alerts === false)
 		notes.push(h('div', { class: 'info-box inline warn' },
-			h('span', { class: 'grow', text: 'Alerts are off, so raids are ignored. The buttons below still work.' }),
-			h('button', { type: 'button', class: 'small ghost', text: 'Reactions & AI', onclick: () => { S.section = 'reactions'; renderPetRail(src); rerender(); } }),
+			h('span', { class: 'grow', text: 'Stream alerts are disabled — live raids will be ignored.' }),
+			h('button', { type: 'button', class: 'small ghost', text: 'Reactions & Rewards', onclick: () => goSection(src, 'reactions') }),
 		));
 	else if (Array.from({ length: nPets }, (_, i) => cfg[doKey('raid', i)] === false).every(Boolean))
 		notes.push(h('div', { class: 'info-box inline warn' },
-			h('span', { class: 'grow', text: nPets > 1 ? 'None of your pets reacts to raids. Visitors still come.' : 'Your pet doesn’t react to raids. Visitors still come.' }),
-			h('button', { type: 'button', class: 'small ghost', text: 'Pets', onclick: () => { S.section = 'pets'; renderPetRail(src); rerender(); } }),
+			h('span', { class: 'grow', text: nPets > 1 ? 'Raid reaction is disabled on all pets (visitors still appear).' : 'Raid reaction is disabled for this pet (visitors still appear).' }),
+			h('button', { type: 'button', class: 'small ghost', text: 'Pets', onclick: () => goSection(src, 'pets') }),
 		));
 
 	// --- try it, at each size this source tells apart
@@ -2806,7 +2955,7 @@ function buildPetRaidsSection(src) {
 		return b;
 	};
 	const tryRow = h('div', { class: 'test-grid raid-tries' },
-		tries.small != null ? tryBtn(tries.small, 'Small raid') : null, tryBtn(tries.big, 'Big raid'), tryBtn(tries.huge, 'Huge raid'));
+		tries.small != null ? tryBtn(tries.small, 'Small Raid') : null, tryBtn(tries.big, 'Big Raid'), tryBtn(tries.huge, 'Huge Raid'));
 
 	// --- the welcome
 	const styleNow = R('raid_style');
@@ -2826,49 +2975,48 @@ function buildPetRaidsSection(src) {
 	});
 	const showPreview = () => {
 		const t = textIn.value || '';
-		preview.textContent = t ? raidText(t, 25, 'inkwell') : 'Empty: no label.';
+		preview.textContent = t ? raidText(t, 25, 'inkwell') : 'Leave blank to hide banner.';
 	};
 	showPreview();
-	const textRow = makeRow('Label text', '{raider} is who raided, {viewers} is “25 viewers”, {n} is just “25”.',
+	const textRow = makeRow('Banner Text', 'Variables: {raider}, {viewers} ("25 viewers"), {n} ("25").',
 		h('div', { style: { width: '100%' } }, textIn, preview), 'stack');
 	textRow.hidden = !labelOn;
 
 	const welcomeCard = h('div', { class: 'card' },
-		h('div', { class: 'card-hd' }, h('h3', { text: 'The welcome' })),
+		h('div', { class: 'card-hd' }, h('h3', { text: 'Raid Reaction' })),
 		h('div', { class: 'card-body' },
 			styleRow,
-			nPets > 1 ? makeToggleRow('Every pet on screen reacts', 'Off: only the pet whose turn it is.',
+			nPets > 1 ? makeToggleRow('All Pets React', null,
 				R('raid_all') !== false, (v) => save({ raid_all: v }, true)) : null,
-			makeToggleRow('Name the raider', 'A banner over the party, in the Name Label’s font.', labelOn, (v) => {
+			makeToggleRow('Show Raid Banner', null, labelOn, (v) => {
 				textRow.hidden = !v;
 				save({ raid_label: v }, true);
 			}),
 			textRow,
-			makeToggleRow('Confetti', 'With a popper sound.', R('raid_confetti') !== false, (v) => save({ raid_confetti: v }, true)),
+			makeToggleRow('Raid Confetti', null, R('raid_confetti') !== false, (v) => save({ raid_confetti: v }, true)),
 		),
 	);
 
-	// --- sizes (log sliders: the small numbers are where the choices are)
 	const viewersFmt = (v) => `${v.toLocaleString()} viewer${v === 1 ? '' : 's'}`;
 	const intParse = (t) => Number(String(t).replace(/[^0-9]/g, ''));
 	const sizeCard = h('div', { class: 'card' },
-		h('div', { class: 'card-hd' }, h('h3', { text: 'Raid sizes' })),
+		h('div', { class: 'card-hd' }, h('h3', { text: 'Raid Size Thresholds' })),
 		h('div', { class: 'card-body' },
-			makeSliderRow('Smallest raid', 'Smaller ones are ignored.', {
+			makeSliderRow('Minimum Raid Size', null, {
 				value: Number(R('raid_min')), min: 1, max: 100, log: true, parse: intParse,
-				format: (v) => (v <= 1 ? 'Any size' : viewersFmt(v)),
-				onChange: (v, done) => { save({ raid_min: v }, done); if (done) rerender(); },   // (the buttons count with it)
+				format: (v) => (v <= 1 ? 'Any' : viewersFmt(v)),
+				onChange: (v, done) => { save({ raid_min: v }, done); if (done) rerender(); },
 			}),
-			makeSliderRow('Big raid from', 'A longer welcome, and a second confetti pop.', {
+			makeSliderRow('Big Raid Threshold', null, {
 				value: Number(R('raid_big')), min: 2, max: 1000, log: true, format: viewersFmt, parse: intParse,
 				onChange: (v, done) => {
 					const patch = { raid_big: v };
-					if (v >= Number(R('raid_huge'))) patch.raid_huge = v + 1;   // (huge stays above big)
+					if (v >= Number(R('raid_huge'))) patch.raid_huge = v + 1;
 					save(patch, done);
-					if (done) rerender();   // (Huge may have moved with it, and the buttons count with both)
+					if (done) rerender();
 				},
 			}),
-			makeSliderRow('Huge raid from', 'Confetti rains down the whole screen.', {
+			makeSliderRow('Huge Raid Threshold', null, {
 				value: Number(R('raid_huge')), min: 3, max: 5000, log: true, format: viewersFmt, parse: intParse,
 				onChange: (v, done) => {
 					const patch = { raid_huge: v };
@@ -2880,11 +3028,10 @@ function buildPetRaidsSection(src) {
 		),
 	);
 
-	// --- visitors
 	const guestsOn = R('raid_guests') !== false;
 	const comes = (n, p, m) => Math.min(m, Math.ceil(n / p));
-	const perHint = (p) => `A raid of 10 brings ${comes(10, p, Number(R('raid_max')))}, a raid of 50 brings ${comes(50, p, Number(R('raid_max')))}.`;
-	const perRow = makeSliderRow('One visitor for every', perHint, {
+	const perHint = (p) => `10 viewers → ${comes(10, p, Number(R('raid_max')))} · 50 viewers → ${comes(50, p, Number(R('raid_max')))}`;
+	const perRow = makeSliderRow('Viewers per Visitor', perHint, {
 		value: Number(R('raid_per')), min: 1, max: 50, format: viewersFmt, parse: intParse,
 		onChange: (v, done) => save({ raid_per: v }, done),
 	});
@@ -2893,7 +3040,7 @@ function buildPetRaidsSection(src) {
 	let fromPicked = from;
 	const picked = new Set(String(R('raid_packs')).split(',').map((s) => s.trim()).filter(Boolean));
 	const packs = (S.data.packs || []).filter((p) => p.ok !== false);
-	const pickNote = h('div', { class: 'row-hint', hidden: picked.size > 0, text: 'Until you pick one, any character comes.' });
+	const pickNote = h('div', { class: 'row-hint', hidden: picked.size > 0, text: 'None selected — defaults to any character.' });
 	const pickBox = h('div', { class: 'react-chips pick-chips' },
 		...packs.map((p) => {
 			const b = h('button', {
@@ -2908,8 +3055,8 @@ function buildPetRaidsSection(src) {
 			return b;
 		}));
 	const pickRow = h('div', { class: 'row-item stack', hidden: from !== 'list' }, pickBox, pickNote);
-	const fromRow = makeSegRow('Who visits', null,
-		[['random', 'Any character'], ['mine', 'My pets’ characters'], ['list', 'Ones I pick']], from, (v) => {
+	const fromRow = makeSegRow('Visitor Characters', null,
+		[['random', 'Any'], ['mine', 'My Pets'], ['list', 'Selected']], from, (v) => {
 			fromPicked = v;
 			pickRow.hidden = v !== 'list';
 			save({ raid_from: v }, true);
@@ -2917,31 +3064,31 @@ function buildPetRaidsSection(src) {
 
 	const guestRows = [
 		perRow,
-		makeSliderRow('At most', 'On screen at once.', {
-			value: Number(R('raid_max')), min: 1, max: RAID_MAX_GUESTS, format: (v) => `${v} visitor${v === 1 ? '' : 's'}`,
+		makeSliderRow('Max Visitors', null, {
+			value: Number(R('raid_max')), min: 1, max: RAID_MAX_GUESTS, format: (v) => `${v}`,
 			onChange: (v, done) => {
-				cfg.raid_max = v;   // (the hint above counts with it)
+				cfg.raid_max = v;
 				perRow.refresh();
 				save({ raid_max: v }, done);
 			},
 		}),
-		makeSliderRow('They stay', 'Then they wave and head home.', {
+		makeSliderRow('Visitor Stay Duration', null, {
 			value: Number(R('raid_stay')), min: 5, max: 120, step: 5, format: (v) => `${v} s`, parse: parseSeconds,
 			onChange: (v, done) => save({ raid_stay: v }, done),
 		}),
 		fromRow,
 		pickRow,
-		makeSegRow('They come in from', null,
-			[['both', 'Both sides'], ['left', 'The left'], ['right', 'The right']], R('raid_side'), (v) => save({ raid_side: v }, true)),
-		makeToggleRow('Visitors make sounds', 'Heard where your raid sounds are (Sound & Habits).',
+		makeSegRow('Entry Side', null,
+			[['both', 'Both Sides'], ['left', 'Left'], ['right', 'Right']], R('raid_side'), (v) => save({ raid_side: v }, true)),
+		makeToggleRow('Visitor Sounds', null,
 			R('raid_guest_sounds') === true, (v) => save({ raid_guest_sounds: v }, true)),
 	];
-	const showGuests = (on) => guestRows.forEach((r) => { r.hidden = !on || (r === pickRow && fromPicked !== 'list'); });   // (the picker only for "Ones I pick")
+	const showGuests = (on) => guestRows.forEach((r) => { r.hidden = !on || (r === pickRow && fromPicked !== 'list'); });
 	showGuests(guestsOn);
 	const guestCard = h('div', { class: 'card' },
-		h('div', { class: 'card-hd' }, h('h3', { text: 'Visitors' })),
+		h('div', { class: 'card-hd' }, h('h3', { text: 'Raid Visitors' })),
 		h('div', { class: 'card-body' },
-			makeToggleRow('Visitors come to the party', 'Other characters run in and join your pets.', guestsOn, (v) => {
+			makeToggleRow('Spawn Raid Visitors', null, guestsOn, (v) => {
 				showGuests(v);
 				save({ raid_guests: v }, true);
 			}),
@@ -2953,13 +3100,12 @@ function buildPetRaidsSection(src) {
 		h('div', { class: 'sec-head' },
 			h('div', {},
 				h('h2', { class: 'sec-title', text: 'Raids' }),
-				h('p', { class: 'sec-sub', text: 'When someone raids you on Twitch or hosts you on Kick.' }),
 			),
 		),
 		...notes,
 		h('div', { class: 'card' },
-			h('div', { class: 'card-hd' }, h('h3', { text: 'Try it in OBS' })),
-			h('div', { class: 'card-body' }, tryRow),
+			h('div', { class: 'card-hd' }, h('h3', { text: 'Test in OBS' })),
+			h('div', { class: 'card-pad' }, tryRow),
 		),
 		welcomeCard,
 		sizeCard,
@@ -2987,14 +3133,14 @@ function creditText(micro) {
 }
 function addCreditLink(acct, cls = 'btn small') {
 	const url = acct.credit_page || (S.data.backend ? S.data.backend + '/streamtools/obspets#credit' : '');
-	return url ? h('a', { class: cls.includes('btn') ? cls : 'btn ' + cls, href: url, target: '_blank', rel: 'noopener', text: 'Add credit ↗' }) : null;
+	return url ? h('a', { class: cls.includes('btn') ? cls : 'btn ' + cls, href: url, target: '_blank', rel: 'noopener', text: 'Add Credit ↗' }) : null;
 }
 // One line in an info box: what's left and how far it goes, or where to see it (before the site says).
 function creditInfoBox(acct) {
 	const st = acct.credit_state;
-	const text = !st ? 'Credit and usage are on sindruid.com.'
-		: st === 'out' ? 'Credit: used up. Reactions to chat and Auto mod are paused until you add some.'
-		: `Credit: ${creditText(acct.credit_micro)}, about ${Number(acct.reactions_left || 0).toLocaleString()} chat checks${st === 'low' ? '. Running low.' : '.'}`;
+	const text = !st ? 'Manage credit and usage on sindruid.com.'
+		: st === 'out' ? 'Out of credit — AI chat reactions and Auto Mod are paused.'
+		: `Credit: ${creditText(acct.credit_micro)} (~${Number(acct.reactions_left || 0).toLocaleString()} chat checks)${st === 'low' ? ' · Low' : ''}`;
 	return h('div', { class: 'info-box inline' + (st === 'out' ? ' err' : st === 'low' ? ' warn' : '') },
 		h('span', { class: 'grow', text }),
 		st ? addCreditLink(acct) : (S.data.backend ? h('a', { class: 'btn small', href: S.data.backend + '/streamtools/obspets', target: '_blank', rel: 'noopener', text: 'sindruid.com ↗' }) : null),
@@ -3016,21 +3162,20 @@ function buildAccountChatCard(acct) {
 	});
 	return h('div', { class: 'card' + (cur.on ? '' : ' is-off') },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Chat checks' }),
-			h('span', { class: 'card-desc', text: 'Each check runs Auto mod, picks a reaction and uses credit. Same on every OBS you sign in on.' }),
+			h('h3', { text: 'AI Chat Checks' }),
+			h('span', { class: 'card-desc', text: 'Account-wide · powers Auto Mod & chat reactions' }),
 		),
 		h('div', { class: 'card-body' },
-			makeToggleRow('Check chat', 'Off: no Auto mod and no chat reactions, on any OBS.',
+			makeToggleRow('Enable AI Chat Checks', null,
 				cur.on, (v) => save({ on: v }, true)),
-			makeSliderRow('Check new chat every', (i) => stops[i] < 5
-				// (a check waits for the answer to the one before, ~1.5 s: pages.js perHour)
-				? `Busy chat: up to about ${(Math.round(3600 / Math.max(stops[i], 1.5) / 100) * 100).toLocaleString()} checks an hour. Raise the daily limit to match.`
-				: 'Longer: credit lasts longer, and Auto mod is slower. No new messages, no check.', {
+			makeSliderRow('Check Interval', (i) => stops[i] < 5
+				? `Up to ~${(Math.round(3600 / Math.max(stops[i], 1.5) / 100) * 100).toLocaleString()} checks/hr in busy chat.`
+				: '', {
 				value: Math.max(0, stops.indexOf(cur.gap)), min: 0, max: stops.length - 1, step: 1,
 				format: (i) => gapText(stops[i]),
 				onChange: (i, imm) => { if (imm) save({ gap: stops[i] }, false); },
 			}),
-			makeRow('Checks a day, at most', 'Past it, Auto mod and chat reactions stop until midnight UTC. 0 stops them.', cap),
+			makeRow('Daily Check Limit', 'Resets at midnight UTC. 0 = off.', cap),
 			creditInfoBox(acct),
 		),
 	);
@@ -3040,13 +3185,13 @@ function buildAccountChatCard(acct) {
 
 // Auto mod's categories (the backend's AUTOMOD in streamtools/backend/src/mood.js: keep in step)
 const AUTOMOD_CATS = [
-	{ id: 'bots', label: 'Spam bots', about: 'Selling followers, viewers or “promotion”.' },
-	{ id: 'scams', label: 'Scams and phishing', about: 'Crypto, fake giveaways, “free” Nitro or skins, suspicious links.' },
-	{ id: 'slurs', label: 'Slurs and hate speech', about: 'Slurs, and hate aimed at who someone is.' },
-	{ id: 'threats', label: 'Threats and harassment', about: 'Threats, “kys”, doxxing, going after one person.' },
-	{ id: 'sexual', label: 'Sexual messages', about: 'Explicit messages, and creepy comments about people.' },
-	{ id: 'self_promo', label: 'Self-promotion', about: 'Viewers advertising their own channel or socials.' },
-	{ id: 'flooding', label: 'Flooding', about: 'Walls of text, copypastas, ASCII art, emote walls.' },
+	{ id: 'bots', label: 'Spam Bots', about: 'Selling followers, viewers, or promotion.' },
+	{ id: 'scams', label: 'Scams & Phishing', about: 'Crypto, fake giveaways, phishing links.' },
+	{ id: 'slurs', label: 'Slurs & Hate Speech', about: 'Slurs and identity-based hate.' },
+	{ id: 'threats', label: 'Threats & Harassment', about: 'Threats, doxxing, targeted harassment.' },
+	{ id: 'sexual', label: 'Sexual Content', about: 'Explicit or sexually suggestive messages.' },
+	{ id: 'self_promo', label: 'Self-Promotion', about: 'Unsolicited channel or social media links.' },
+	{ id: 'flooding', label: 'Message Flooding', about: 'Walls of text, copypastas, ASCII art, emote spam.' },
 ];
 
 // It deletes for real only with all of these: this source's switch, the account's, the AI on, a category
@@ -3060,16 +3205,15 @@ function buildPetAutomodSection(src) {
 	const acct = S.data.account;
 	const head = h('div', { class: 'sec-head' },
 		h('div', {},
-			h('h2', { class: 'sec-title', text: 'Auto mod' }),
-			h('p', { class: 'sec-sub', text: 'Reads your Twitch, Kick and YouTube chat and deletes what you pick below.' }),
+			h('h2', { class: 'sec-title', text: 'Auto Mod' }),
 		),
 	);
 	if (!acct.signed_in) {
-		return [head, h('div', { class: 'card' }, h('div', { class: 'card-body' },
-			h('div', { class: 'info-box' }, 'Auto mod runs on your Stream Tools account. Sign in on the Account page to turn it on.'),
+		return [head, h('div', { class: 'card' }, h('div', { class: 'card-pad' },
+			h('div', { class: 'info-box', style: { marginTop: 0 } }, 'Sign in to your Stream Tools account to enable Auto Mod.'),
 			h('button', {
 				type: 'button', class: 'primary', text: 'Go to Account',
-				onclick: () => { S.section = 'account'; renderPetRail(src); renderPetContent(src); },
+				onclick: () => goSection(src, 'account'),
 			}),
 		))];
 	}
@@ -3083,10 +3227,10 @@ function buildPetAutomodSection(src) {
 	for (const [pf, miss] of [['Twitch', acct.twitch_missing], ['Kick', acct.kick_missing], ['YouTube', acct.youtube_missing]]) {
 		if (/auto mod/i.test(miss || '')) {
 			notes.push(h('div', { class: 'info-box warn inline' },
-				h('span', { class: 'grow', text: `${pf} hasn’t allowed OBSPETS to delete messages yet. Sign in with ${pf} again to allow it.` }),
+				h('span', { class: 'grow', text: `${pf} requires message-delete permission. Re-authorize in Account.` }),
 				h('button', {
 					type: 'button', class: 'small', text: 'Go to Account',
-					onclick: () => { S.section = 'account'; renderPetRail(src); renderPetContent(src); },
+					onclick: () => goSection(src, 'account'),
 				}),
 			));
 		}
@@ -3102,30 +3246,27 @@ function buildPetAutomodSection(src) {
 
 	const mainCard = h('div', { class: 'card' },
 		h('div', { class: 'card-body' },
-			makeToggleRow('Auto mod', on ? 'Deletes what you tick below, within seconds.'
-				: elsewhere ? 'Off for this Pet, but another Pet has it on, so it still deletes.' : 'Off. Nothing is deleted.', on, (v) => {
+			makeToggleRow('Enable Auto Mod', elsewhere ? 'Off for this source; still active on another Pet source.' : null, on, (v) => {
 				patchSource(src.name, { automod: v }, { immediate: true, refreshAfter: true });
-				// (switched off for the account, on sindruid.com or another OBS: back on there too)
 				if (v && !acct.automod_on) runAction({ action: 'set_automod', on: true, cats: [...cats].map((value) => ({ value })) });
 			}),
 			on || elsewhere ? live : null,
 			...notes,
-			h('div', { class: 'am-promise', text: 'Never touches you, your mods or your VIPs. Every delete is checked twice. When it isn’t sure, it leaves the message.' }),
+			h('div', { class: 'am-promise', text: 'Never deletes messages from you, mods, or VIPs.' }),
 		),
 	);
 
 	const logCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Recently deleted' }),
-			h('span', { class: 'card-desc', text: 'Wrong one? Make them a VIP: Auto mod never touches VIPs.' }),
+			h('h3', { text: 'Recently Deleted' }),
 		),
-		h('div', { class: 'card-body' }, logBody),
+		h('div', { class: 'card-pad' }, logBody),
 	);
 
 	const catsCard = h('div', { class: 'card' + (on || elsewhere ? '' : ' is-off') },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'What it deletes' }),
-			h('span', { class: 'card-desc', text: 'For every OBS on your account' }),
+			h('h3', { text: 'Blocked Categories' }),
+			h('span', { class: 'card-desc', text: 'Account-wide' }),
 		),
 		h('div', { class: 'card-body' },
 			...AUTOMOD_CATS.map((c) => makeToggleRow(c.label, c.about, cats.has(c.id), (v) => {
@@ -3133,18 +3274,18 @@ function buildPetAutomodSection(src) {
 				else cats.delete(c.id);
 				saveCats();
 			})),
-			h('div', { class: 'info-box', text: 'Rudeness, swearing, trolling, bad takes and links to clips or games stay. When it isn’t sure, it leaves the message.' }),
 		),
 	);
 
-	// How Auto mod's deletes show on stream (automod_rip: % a pet rips out, the rest just go; automod_hide)
-	const canRip = cfg.reactions !== false && cfg[doKey('yank', 0)] !== false;
+	const ripPets = clamp(Number(cfg.pets) || 1, 1, MAX_PETS);
+	const canRip = cfg.reactions !== false
+		&& Array.from({ length: ripPets }, (_, i) => cfg[doKey('yank', i)] !== false).some(Boolean);
 	const ripNow = Number(cfg.automod_rip ?? (cfg.automod_show === false ? 0 : 100));
 	const rip = ripNow >= 100 ? '100' : ripNow > 0 ? 'some' : '0';
 	let somePct = ripNow > 0 && ripNow < 100 ? clamp(Math.round(ripNow / 5) * 5, 5, 95) : 35;
-	const someRow = makeSliderRow('How often', 'The rest just disappear.', {
+	const someRow = makeSliderRow('Animation Chance', null, {
 		value: somePct, min: 5, max: 95, step: 5,
-		format: (v) => `${v}% of deletes`,
+		format: (v) => `${v}%`,
 		onChange: (v, imm) => {
 			somePct = v;
 			patchSource(src.name, { automod_rip: v }, { immediate: imm });
@@ -3153,17 +3294,16 @@ function buildPetAutomodSection(src) {
 	someRow.hidden = rip !== 'some';
 	const ripNote = h('div', {
 		class: 'info-box warn',
-		text: 'The pet can’t rip messages out now: turn on Reactions (Reactions & AI) and its “Rips a message out” reaction (Pets). Until then they just disappear.',
+		text: 'Turn on “React to Alerts, Rewards & Chat” and the “Rips a message out” reaction (Pets) to play this animation.',
 	});
 	ripNote.hidden = rip === '0' || canRip;
 	const streamCard = h('div', { class: 'card' + (on || elsewhere ? '' : ' is-off') },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'On stream' }),
-			h('span', { class: 'card-desc', text: 'It’s deleted for everyone at once, either way.' }),
+			h('h3', { text: 'On-Stream Behavior' }),
 		),
 		h('div', { class: 'card-body' },
-			makeSegRow('Pet rips it out', 'Otherwise it just disappears from the chat overlay.', [
-				['100', 'Every time'],
+			makeSegRow('Pet Delete Animation', null, [
+				['100', 'Always'],
 				['some', 'Sometimes'],
 				['0', 'Never'],
 			], rip, (v) => {
@@ -3172,10 +3312,9 @@ function buildPetAutomodSection(src) {
 				patchSource(src.name, { automod_rip: v === 'some' ? somePct : Number(v) }, { immediate: true });
 			}),
 			someRow,
-			makeToggleRow('Hide the message', 'Its text turns into a plain bar at once, so nobody on stream reads it.',
+			makeToggleRow('Censor Deleted Text on Stream', null,
 				cfg.automod_hide !== false, (v) => patchSource(src.name, { automod_hide: v }, { immediate: true })),
 			ripNote,
-			h('div', { class: 'info-box', text: 'Playful rips (chat reactions) are never crossed out or hidden.' }),
 			holdNote(),
 		),
 	);
@@ -3184,15 +3323,14 @@ function buildPetAutomodSection(src) {
 		h('div', { class: 'card-body' },
 			h('div', { class: 'info-box inline' },
 				h('span', { class: 'grow' },
-					'Chatters on the ignore list in ',
+					'Ignored users are configured in ',
 					h('a', {
-						href: '#', text: 'Reactions & AI',
-						onclick: (e) => { e.preventDefault(); S.section = 'reactions'; renderPetRail(src); renderPetContent(src); },
-					}),
-					' are never checked. Try a message in Test Chat to see what it would delete.'),
+						href: '#', text: 'Reactions & Rewards',
+						onclick: (e) => { e.preventDefault(); goSection(src, 'reactions'); },
+					}), '.'),
 				h('button', {
-					type: 'button', class: 'small ghost', text: 'Test chat',
-					onclick: () => { S.section = 'try'; renderPetRail(src); renderPetContent(src); },
+					type: 'button', class: 'small ghost', text: 'Test Chat',
+					onclick: () => goSection(src, 'try'),
 				}),
 			),
 		),
@@ -3205,12 +3343,12 @@ function buildPetAutomodSection(src) {
 function holdNote() {
 	const chats = S.data.sources.filter((x) => x.kind === 'chat');
 	if (!chats.length) return null;
-	const waits = chats.some((c) => c.settings.automod_hold);
+	const waits = chats.some((c) => chatCfg(c).automod_hold);
 	return h('div', { class: 'info-box inline' },
 		h('span', { class: 'grow', text: waits
-			? 'Your Sintools Chat waits for Auto mod: new messages show once it has checked them.'
-			: 'Keep messages off your Sintools Chat until Auto mod has checked them: turn on “Wait for Auto mod” there. It adds about a second.' }),
-		h('button', { type: 'button', class: 'small ghost', text: 'Sintools Chat', onclick: () => goToSource('chat', 'hold') }),
+			? 'Stream Chat holds messages until Auto Mod checks them.'
+			: 'Enable “Hold Messages for Auto Mod” in Stream Chat to delay unverified messages (~1s).' }),
+		h('button', { type: 'button', class: 'small ghost', text: 'Stream Chat Auto Mod', onclick: () => goToSource('chat', 'hold') }),
 	);
 }
 
@@ -3235,12 +3373,12 @@ function agoText(s) {   // 4 -> "4 s ago", 130 -> "2 min ago"
 
 // What stops Auto mod, in a few words, and where to fix it (state: HubStatus::automod_state).
 const AUTOMOD_STOPPED = {
-	checks_off: ['Check chat is off for your account.', 'Reactions & AI', 'reactions'],
-	no_categories: ['Nothing is ticked below.', null, null],
-	credit_out: ['Your credit is used up.', 'Add credit', 'credit'],
-	not_connected: ['Not connected to any chat (YouTube’s only counts while you’re live).', 'Account', 'account'],
-	no_permission: ['Your platforms haven’t allowed it to delete messages. Sign in again.', 'Account', 'account'],
-	stalled: ['Chat isn’t being checked right now. It keeps trying.', null, null],
+	checks_off: ['AI Chat Checks are disabled.', 'Reactions & Rewards', 'reactions'],
+	no_categories: ['No blocked categories selected.', null, null],
+	credit_out: ['Out of credit.', 'Add Credit', 'credit'],
+	not_connected: ['Not connected to any chat (YouTube connects when live).', 'Account', 'account'],
+	no_permission: ['Missing message-delete permission. Re-authorize your platform.', 'Account', 'account'],
+	stalled: ['Chat checks temporarily stalled — retrying automatically.', null, null],
 };
 
 function paintAutomodLive(box, a, src) {
@@ -3248,28 +3386,28 @@ function paintAutomodLive(box, a, src) {
 	const n = (v) => Number(v || 0).toLocaleString();
 	if (st === 'off' || st === 'signed_out') { box.replaceChildren(); return; }
 	if (st !== 'running') {
-		const [why, btn, to] = AUTOMOD_STOPPED[st] || [a.automod_detail || 'It isn’t checking chat right now.', null, null];
+		const [why, btn, to] = AUTOMOD_STOPPED[st] || [a.automod_detail || 'Chat checks are currently paused.', null, null];
 		const action = to === 'credit' ? addCreditLink(a)
-			: to ? h('button', { type: 'button', class: 'small', text: btn, onclick: () => { S.section = to; renderPetRail(src); renderPetContent(src); } })
+			: to ? h('button', { type: 'button', class: 'small', text: btn, onclick: () => goSection(src, to) })
 			: null;
 		box.replaceChildren(h('div', { class: 'am-state err' },
 			h('span', { class: 'am-dot' }),
-			h('span', { class: 'grow' }, h('b', { text: 'Not deleting anything. ' }), why),
+			h('span', { class: 'grow' }, h('b', { text: 'Auto Mod paused. ' }), why),
 			action,
 		));
 		return;
 	}
 	const ago = Number(a.automod_ago);
 	const stats = [`${n(a.automod_checked)} messages checked`, `${n(a.automod_deleted)} deleted`];
-	if (a.automod_failed > 0) stats.push(`${n(a.automod_failed)} couldn’t be deleted`);
+	if (a.automod_failed > 0) stats.push(`${n(a.automod_failed)} failed`);
 	box.replaceChildren(
 		h('div', { class: 'am-state ok' },
 			h('span', { class: 'am-dot' }),
 			h('span', { class: 'grow' }, h('b', { text: 'Watching chat. ' }),
-				ago >= 0 ? `Last check ${agoText(ago)}.` : 'It checks the next message that comes in.'),
+				ago >= 0 ? `Last check ${agoText(ago)}.` : 'Waiting for next chat message.'),
 		),
 		h('div', { class: 'am-stats', text: `Since OBS started: ${stats.join(' · ')}` }),
-		...(a.automod_missed > 0 ? [h('div', { class: 'info-box warn', text: `${n(a.automod_missed)} messages came too fast to check (over 100 between two checks). Check new chat more often in Reactions & AI.` })] : []),
+		...(a.automod_missed > 0 ? [h('div', { class: 'info-box warn', text: `${n(a.automod_missed)} messages skipped due to high chat speed. Shorten Check Interval in Reactions & Rewards.` })] : []),
 	);
 }
 
@@ -3278,7 +3416,7 @@ function paintAutomodLog(box, a) {
 	const sig = JSON.stringify(log);
 	if (box.dataset.sig === sig) return;   // (unchanged: keep it, and a click in it)
 	box.dataset.sig = sig;
-	if (!log.length) { box.replaceChildren(h('div', { class: 'muted', text: 'Nothing deleted yet.' })); return; }
+	if (!log.length) { box.replaceChildren(h('div', { class: 'muted', text: 'No messages deleted yet.' })); return; }
 	const open = new Set([...box.querySelectorAll('.am-item.shown')].map((el) => el.dataset.key));
 	const day = new Date().toDateString();
 	box.replaceChildren(...log.map((e) => {
@@ -3293,10 +3431,10 @@ function paintAutomodLog(box, a) {
 				h('span', { class: 'am-who', text: e.user }),
 				h('span', { class: 'muted', text: platformName(e.platform) }),
 				h('span', { class: 'grow' }),
-				h('span', { class: 'am-result', text: e.state === 1 ? 'Deleted' : e.state === 2 ? 'Not deleted' : e.state === 3 ? 'Deleted by a mod' : 'Deleting…' }),
+				h('span', { class: 'am-result', text: e.state === 1 ? 'Deleted' : e.state === 2 ? 'Failed' : e.state === 3 ? 'Deleted by mod' : 'Deleting…' }),
 				h('button', {
-					type: 'button', class: 'small ghost', text: open.has(key) ? 'Hide' : 'Show message',
-					onclick: (ev) => { const on = item.classList.toggle('shown'); ev.target.textContent = on ? 'Hide' : 'Show message'; },
+					type: 'button', class: 'small ghost', text: open.has(key) ? 'Hide' : 'Show Message',
+					onclick: (ev) => { const on = item.classList.toggle('shown'); ev.target.textContent = on ? 'Hide' : 'Show Message'; },
 				}),
 			),
 			text,
@@ -3310,26 +3448,26 @@ function paintAutomodLog(box, a) {
 
 // What each chat reaction looks like on stream, in a few words (the backend's REACTIONS, short).
 const TRY_LOOKS = {
-	none: 'Lets it go. Most chat gets no reaction.',
-	love: 'Purrs and glows, hearts float up.',
-	happy: 'A happy little hop with hearts.',
-	angry: 'Puffs up, stomps off and glares.',
-	swat_chat: 'Runs to the chat and swipes at it.',
+	none: 'No reaction.',
+	love: 'Purrs and glows with hearts.',
+	happy: 'Happy hop with hearts.',
+	angry: 'Puffs up, stomps off, and glares.',
+	swat_chat: 'Runs to chat and swats at it.',
 	yank: 'Rips the message out of chat and pounces on it.',
-	greet: 'Runs over to the chat and hops hello.',
-	judge: 'Stares at the chat, then turns away unimpressed.',
-	scared: 'Flees from the chat and peeks back.',
-	show_off: 'A big proud leap.',
-	beg: 'Reaches at the chat with a paw, pleading.',
-	hop_on: 'Jumps up onto the chat and sits there.',
-	hop_off: 'Jumps down off the chat.',
-	curious: 'A “?” over its head, creeps closer.',
+	greet: 'Runs to chat and hops hello.',
+	judge: 'Stares at chat, then turns away unimpressed.',
+	scared: 'Flees from chat and peeks back.',
+	show_off: 'Big proud leap.',
+	beg: 'Reaches at chat with a paw.',
+	hop_on: 'Jumps onto chat and sits.',
+	hop_off: 'Jumps down off chat.',
+	curious: 'Shows "?" and creeps closer.',
 	sleepy: 'Curls up for a nap.',
 	zoomies: 'Dashes back and forth.',
 	play: 'Swats at sparks and pounces.',
-	sulk: 'Turns its back on chat with a “…”.',
-	vibe: 'Bobs its head to the music.',
-	startled: 'A big “!” and a jump.',
+	sulk: 'Turns away from chat with "…".',
+	vibe: 'Bobs head to the music.',
+	startled: 'Shows "!" and jumps.',
 };
 
 // One-click lines for the tester ({name}: the pet's name). The last two are what Auto mod is for.
@@ -3362,7 +3500,7 @@ function buildTryChatSection(src) {
 	const head = h('div', { class: 'sec-head' },
 		h('div', {},
 			h('h2', { class: 'sec-title', text: 'Test Chat' }),
-			h('p', { class: 'sec-sub', text: `Type as a viewer to see how ${name} reacts and what Auto mod deletes. Nothing reaches your real chat.` }),
+			h('p', { class: 'sec-sub', text: 'Not sent to your real chat.' }),
 		),
 	);
 
@@ -3370,11 +3508,11 @@ function buildTryChatSection(src) {
 		return [head, h('div', { class: 'card' }, h('div', { class: 'card-pad try-signin' },
 			h('div', {},
 				h('div', { class: 'row-label', text: 'Sign in to test chat' }),
-				h('div', { class: 'row-hint', text: 'The AI that reads chat runs on your Stream Tools account.' }),
+				h('div', { class: 'row-hint', text: 'Requires a Stream Tools account.' }),
 			),
 			h('button', {
 				type: 'button', class: 'primary', text: 'Go to Account',
-				onclick: () => { S.section = 'account'; renderPetRail(src); renderPetContent(src); },
+				onclick: () => goSection(src, 'account'),
 			}),
 		))];
 	}
@@ -3382,7 +3520,7 @@ function buildTryChatSection(src) {
 	// where the stream would differ from the answer here
 	let note = null;
 	if (cfg.reactions === false || cfg.moods === false) {
-		note = h('div', { class: 'info-box warn', text: `Chat reactions are off for ${name}, so on stream it wouldn't act these out. Turn them on in Reactions & AI.` });
+		note = h('div', { class: 'info-box warn', text: `Chat reactions are disabled for ${name}. Enable them in Reactions & Rewards.` });
 	}
 
 	const userIn = h('input', {
@@ -3396,7 +3534,7 @@ function buildTryChatSection(src) {
 		oninput: () => { draft.text = textIn.value; sendBtn.disabled = S.tryBusy || !textIn.value.trim(); },
 	});
 	const sendBtn = h('button', {
-		type: 'submit', class: 'primary', text: S.tryBusy ? 'Asking…' : 'Send',
+		type: 'submit', class: 'primary', text: S.tryBusy ? 'Testing…' : 'Send',
 		disabled: S.tryBusy || !draft.text.trim(),
 	});
 	const send = (text) => {
@@ -3412,7 +3550,7 @@ function buildTryChatSection(src) {
 
 	const petName = name.toLowerCase();
 	const examples = h('div', { class: 'try-examples' },
-		h('span', { class: 'try-label', text: 'Try' }),
+		h('span', { class: 'try-label', text: 'Examples' }),
 		...TRY_EXAMPLES.map(([label, text]) => h('button', {
 			type: 'button', class: 'test-chip', text: label, title: text.replaceAll('{name}', petName),
 			disabled: S.tryBusy,
@@ -3428,8 +3566,8 @@ function buildTryChatSection(src) {
 		},
 	});
 	const foot = h('div', { class: 'try-foot' },
-		h('label', { class: 'try-play' }, playIn, h('span', { text: 'Act it out in OBS' })),
-		h('span', { class: 'faint small', text: 'Each try uses one AI request from your credit.' }),
+		h('label', { class: 'try-play' }, playIn, h('span', { text: 'Play reaction in OBS' })),
+		h('span', { class: 'faint small', text: 'Each test uses 1 chat check.' }),
 	);
 
 	const composeCard = h('div', { class: 'card' }, h('div', { class: 'card-pad try-card' }, form, examples, foot));
@@ -3445,7 +3583,7 @@ const TRY_WORTH = ['', 'Small moment', 'Clear moment', 'Big moment'];   // the A
 function fillTryList(src, list) {
 	const log = S.tryLog.get(src.name) || [];
 	if (!log.length) {
-		list.replaceChildren(h('div', { class: 'try-none', text: 'Results show up here, newest first.' }));
+		list.replaceChildren(h('div', { class: 'try-none', text: 'No test results yet.' }));
 		return;
 	}
 	const items = log.map((r) => {
@@ -3455,24 +3593,24 @@ function fillTryList(src, list) {
 		);
 		if (r.pending) {
 			return h('div', { class: 'try-item' }, msg,
-				h('div', { class: 'try-verdict' }, h('span', { class: 'try-spin' }), h('span', { class: 'muted', text: 'Asking the AI…' })));
+				h('div', { class: 'try-verdict' }, h('span', { class: 'try-spin' }), h('span', { class: 'muted', text: 'Checking…' })));
 		}
 		if (r.error) return h('div', { class: 'try-item err' }, msg, h('div', { class: 'try-error', text: r.error }));
 		return h('div', { class: 'try-item' + (r.kind === 'none' ? ' quiet' : '') + (r.delete ? ' del' : '') }, msg,
 			h('div', { class: 'try-verdict' },
 				h('span', { class: 'try-kind', text: tryLabel(r.kind) }),
 				h('span', { class: 'try-look', text: TRY_LOOKS[r.kind] || '' }),
-				r.score > 0 ? h('span', { class: 'try-tag', text: TRY_WORTH[r.score] || '', title: 'The pet acts every moment out. Big ones are always heard; when it keeps reacting, clear ones stay quiet until its “Sounds from chat reactions at most every” is up, small ones until twice that.' }) : null,
+				r.score > 0 ? h('span', { class: 'try-tag', text: TRY_WORTH[r.score] || '', title: 'Big moments always play sound. Clear and small moments respect Chat Reaction Sound Cooldown.' }) : null,
 				h('span', { class: 'grow' }),
 				r.played ? h('span', { class: 'try-tag', text: 'Played in OBS' }) : null,
 				h('span', {
 					class: 'try-mod' + (r.delete ? ' del' : ''),
-					text: r.delete ? 'Auto mod: deletes it' : r.automod ? 'Auto mod: keeps it' : 'Auto mod: off',
-					title: r.automod ? null : 'Auto mod is off, so the pet never deletes messages.',
+					text: r.delete ? 'Auto Mod: Delete' : r.automod ? 'Auto Mod: Allow' : 'Auto Mod: Off',
+					title: null,
 				}),
 			),
-			r.delete ? h('div', { class: 'try-why', text: 'On stream it’s removed from your chat for everyone, and the pet rips it out of the overlay.' }) : null,
-			r.why ? h('div', { class: 'try-why', text: `Why: ${r.why}` }) : null,
+			r.delete ? h('div', { class: 'try-why', text: 'On stream, this message is deleted and the pet removes it from chat.' }) : null,
+			r.why ? h('div', { class: 'try-why', text: `Reason: ${r.why}` }) : null,
 		);
 	});
 	list.replaceChildren(
@@ -3499,10 +3637,10 @@ async function runTry(src, user, text) {
 	try {
 		res = await doAction({ action: 'try_chat', source: src.name, user, text, play: !!S.tryPlay });
 	} catch (err) {
-		res = { error: err.message || 'Couldn’t reach OBS.' };
+		res = { error: err.message || 'Could not reach OBS.' };
 	}
 	entry.pending = false;
-	if (!res || res.error || !res.ok) entry.error = res?.error || 'Something went wrong. Try again.';
+	if (!res || res.error || !res.ok) entry.error = res?.error || 'Request failed. Try again.';
 	else Object.assign(entry, { kind: res.kind, why: res.why, score: Number(res.score) || 0, delete: !!res.delete, played: !!res.played, automod: res.allow_delete !== false });
 	S.tryBusy = false;
 	redraw();
@@ -3514,9 +3652,9 @@ async function runTry(src, user, text) {
 // "sfx_<id>" (both, me, stream or off; src/pet-source.cpp). Unset, it's the source's "hear".
 const SFX_GROUPS = [
 	{ id: 'alerts', label: 'Alerts', ids: REACTS.filter((r) => r.group === 'Alerts').map((r) => r.id) },
-	{ id: 'chat', label: 'Chat reactions', ids: REACTS.filter((r) => r.group === 'Chat').map((r) => r.id) },
-	{ id: 'automod', label: 'Auto mod', hint: 'ripping out what it deleted', ids: ['automod'], test: 'mood:automod' },
-	{ id: 'idle', label: 'On its own', hint: 'landing, coming and going', ids: ['idle'] },
+	{ id: 'chat', label: 'Chat Reactions', ids: REACTS.filter((r) => r.group === 'Chat').map((r) => r.id) },
+	{ id: 'automod', label: 'Auto Mod', hint: 'message removal', ids: ['automod'], test: 'mood:automod' },
+	{ id: 'idle', label: 'Idle & Movement', hint: 'landings, entrances, exits', ids: ['idle'] },
 ];
 const SFX_ALL = SFX_GROUPS.flatMap((g) => g.ids);
 const SFX_TESTS = { gift: 'gift:5', bits: 'bits:100', raid: 'raid:8' };
@@ -3528,7 +3666,7 @@ const SFX_SIDES = [
 const sfxRoute = (cfg, id) => cfg[`sfx_${id}`] ?? cfg.hear ?? 'both';
 const sfxHas = (route, side) => route === 'both' || route === side;
 const sfxJoin = (me, stream) => (me ? (stream ? 'both' : 'me') : stream ? 'stream' : 'off');
-const SFX_SAYS = { both: 'You and your stream hear it', me: 'Only you hear it', stream: 'Only your stream hears it', off: 'Silent' };
+const SFX_SAYS = { both: 'You and Stream', me: 'You only', stream: 'Stream only', off: 'Muted' };
 
 // A grid: a row for everything, one per group (Alerts and Chat open to a row per reaction), and
 // two switches on each row, You and Stream. A row over several reactions shows "mixed" when they
@@ -3551,8 +3689,8 @@ function buildSoundGrid(src) {
 			c.btn.classList.toggle('mixed', st === 'mixed');
 			c.btn.setAttribute('aria-pressed', st === 'mixed' ? 'mixed' : String(st === 'on'));
 			c.btn.title = c.ids.length === 1
-				? `${SFX_SAYS[sfxRoute(cfg, c.ids[0])]}. Click to turn ${who} ${st === 'on' ? 'off' : 'on'}.`
-				: `${c.side.label}: ${st === 'mixed' ? 'some' : st === 'on' ? 'all' : 'none'} of these. Click to turn ${who} ${st === 'on' ? 'off' : 'on'} for all of them.`;
+				? `${SFX_SAYS[sfxRoute(cfg, c.ids[0])]} — click to ${st === 'on' ? 'mute' : 'enable'} for ${who}.`
+				: `${c.side.label}: ${st === 'mixed' ? 'some enabled' : st === 'on' ? 'all enabled' : 'all muted'} — click to ${st === 'on' ? 'mute' : 'enable'} all.`;
 		}
 		for (const r of named) r.el.classList.toggle('silent', r.ids.every((id) => sfxRoute(cfg, id) === 'off'));
 	};
@@ -3577,7 +3715,7 @@ function buildSoundGrid(src) {
 		return btn;
 	});
 	const tryBtn = (what, label) => (what
-		? h('button', { type: 'button', class: 'sfx-try', text: '▶', title: `Try it: ${label}`, 'aria-label': `Try ${label}`,
+		? h('button', { type: 'button', class: 'sfx-try', text: '▶', title: `Test ${label}`, 'aria-label': `Test ${label}`,
 			onclick: () => runAction({ action: 'test', source: src.name, what }, { refresh: false }) })
 		: h('span'));
 	const row = (cls, name, ids, tail) => {
@@ -3586,13 +3724,13 @@ function buildSoundGrid(src) {
 		return el;
 	};
 
-	const grid = h('div', { class: 'sfx', role: 'group', 'aria-label': 'Who hears each sound' },
+	const grid = h('div', { class: 'sfx', role: 'group', 'aria-label': 'Audio routing' },
 		h('div', { class: 'sfx-row sfx-head' },
-			h('span', { text: 'Who hears it' }),
+			h('span', { text: 'Sound Category' }),
 			...SFX_SIDES.map((side) => h('span', { class: 'sfx-col', html: `${side.icon}<b>${side.label}</b>` })),
 			h('span'),
 		),
-		row('all', h('div', { class: 'sfx-name', text: 'Everything' }), SFX_ALL),
+		row('all', h('div', { class: 'sfx-name', text: 'All Sounds' }), SFX_ALL),
 	);
 	S.openSfx ||= new Set();
 	for (const g of SFX_GROUPS) {
@@ -3624,35 +3762,27 @@ function buildSoundGrid(src) {
 	}
 	paint();
 
-	// where "you" is, and when Desktop Audio records it (then the stream hears all of it)
-	const dev = mon.device && mon.device !== 'Default' ? `“${mon.device}”` : 'your default output';
+	const dev = mon.device && mon.device !== 'Default' ? `“${mon.device}”` : 'default output';
 	const note = mon.echo
 		? h('div', { class: 'info-box warn' },
-			h('b', { text: 'Your stream hears what you hear. ' }),
-			`“${mon.capture || 'Desktop Audio'}” records ${dev}, where OBS plays what you hear, so sounds set to only you reach the stream too. `,
-			'Pick another Monitoring Device in OBS (Settings → Audio → Advanced) to keep them to yourself.')
+			h('b', { text: 'Monitoring echo detected. ' }),
+			`“${mon.capture || 'Desktop Audio'}” captures ${dev}, so monitor-only sounds also reach stream. Change Monitoring Device in OBS Audio Settings.`)
 		: h('div', { class: 'info-box' },
-			`You hear it on ${dev}, OBS’s Monitoring Device (Settings → Audio → Advanced). `,
-			S.data.no_echo ? '' : 'If Desktop Audio records that device too, sounds set to both reach the stream twice. ',
-			'A mixer that sends that device to your stream (SteelSeries Sonar, Wave Link, Voicemeeter) makes the stream hear those too.');
+			`Monitor output: ${dev} (OBS Settings → Audio → Monitoring Device).`);
 
 	return h('div', { class: 'sfx-wrap' }, grid, note);
 }
 
-// Which file plays for each sound, and how loud each one is, belongs to the character, not to this
-// source: a link to its Sounds tab in Characters (one per character when the pets differ)
 function soundFilesRow(src) {
 	const n = clamp(Number(src.settings.pets) || 1, 1, MAX_PETS);
 	const ids = [...new Set(Array.from({ length: n }, (_, i) => slotPackId(src, i)).filter(Boolean))];
 	if (!ids.length) return null;
 	const name = (id) => S.data?.packs?.find((p) => p.id === id)?.name || id;
-	return makeRow('Each sound and its volume',
-		'Which sound plays for each moment (petted, happy, a swat, a landing…), and how loud each one is, belong to the character. Play, swap, trim or turn one down in Characters → Sounds. The volumes here set the whole pet.',
+	return makeRow('Character Sound Files', null,
 		h('div', { class: 'row-btns' }, ...ids.map((id) => h('a', {
 			class: 'btn small ghost',
 			href: editorUrl(id, 'sounds'),
-			title: 'Open its sounds in Characters',
-			text: ids.length > 1 ? `${name(id)}’s sounds` : 'Edit sounds',
+			text: ids.length > 1 ? `${name(id)} Sounds` : 'Edit in Characters',
 		}))));
 }
 
@@ -3662,22 +3792,19 @@ function buildPetHabitsSection(src) {
 	const hasSounds = !!src.meta?.pack_has_sounds;
 	const soundCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Sound' }),
-			h('span', { class: 'card-desc', text: hasSounds ? 'Both volumes follow the pet’s fader in OBS’s Audio Mixer' : 'This character has no sounds' }),
+			h('h3', { text: 'Audio Routing & Volume' }),
+			hasSounds ? null : h('span', { class: 'card-desc', text: 'Character has no sounds' }),
 		),
 		h('div', { class: 'card-body' },
 			buildSoundGrid(src),
 			soundFilesRow(src),
-			// (when Desktop Audio records what you hear, a sound for both reaches the stream that way, at your volume)
-			makeSliderRow('Stream volume', S.data.monitor?.echo
-				? 'What your stream hears. Sounds set to both reach it through Desktop Audio, so Your volume sets those.'
-				: 'What your stream and recordings hear.', {
+			makeSliderRow('Stream Volume', S.data.monitor?.echo ? 'Combined sounds route through Desktop Audio (Monitor Volume).' : null, {
 				value: Math.round(Number(cfg.stream_vol ?? 1) * 100),
 				min: 0, max: 200, step: 5,
 				format: (v) => `${v}%`,
 				onChange: (v, imm) => patchSource(src.name, { stream_vol: v / 100 }, { immediate: imm }),
 			}),
-			makeSliderRow('Your volume', 'What you hear. Muting the pet mutes both.', {
+			makeSliderRow('Monitor Volume', null, {
 				value: Math.round(Number(cfg.ear_vol ?? 1) * 100),
 				min: 0, max: 200, step: 5,
 				format: (v) => `${v}%`,
@@ -3686,30 +3813,21 @@ function buildPetHabitsSection(src) {
 		),
 	);
 
-	// Times, not multipliers. Each slider changes the other's times too (a pet that naps more has
-	// less time left to roam), so moving one refreshes the other.
 	const hasChat = !!src.meta?.chat_kind && src.meta.chat_kind !== 'none';
 	const rhythm = (o) => petRhythm({ naps: cfg.naps ?? 1, energy: cfg.energy ?? 1, visit: cfg.visit ?? 0.5, chat: hasChat, ...o });
-	const napsRow = makeSliderRow('Naps', (v) => (v <= 0
-		? 'Never naps on its own. A chat reaction can still send it to sleep.'
-		: `A 20–40 s nap about ${everyText(rhythm({ naps: v }).nap)}. More often when chat goes quiet, less when it’s busy.`), {
+	const napsRow = makeSliderRow('Nap Frequency', null, {
 		value: Number(cfg.naps ?? 1),
 		min: 0, max: 3, step: 0.1,
 		format: (v) => everyText(rhythm({ naps: v }).nap),
 		onChange: (v, imm) => { patchSource(src.name, { naps: v }, { immediate: imm }); energyRow.refresh(); chatRow?.refresh(); },
 	});
-	const energyRow = makeSliderRow('Energy', (v) => (v <= 0
-		? 'Stays put. Alerts, channel points and chat still get it moving.'
-		: `Walks, hops or swats about ${everyText(rhythm({ energy: v }).move)}. Zoomies about ${everyText(rhythm({ energy: v }).zoomies)}.`), {
+	const energyRow = makeSliderRow('Idle Activity Level', null, {
 		value: Number(cfg.energy ?? 1),
 		min: 0, max: 3, step: 0.1,
-		format: (v) => (v <= 0 ? 'Stays put' : everyText(rhythm({ energy: v }).move)),
+		format: (v) => (v <= 0 ? 'Still' : everyText(rhythm({ energy: v }).move)),
 		onChange: (v, imm) => { patchSource(src.name, { energy: v }, { immediate: imm }); napsRow.refresh(); chatRow?.refresh(); },
 	});
-	// Only with a chat in the scene: without one there's nothing to sit on.
-	const chatRow = hasChat ? makeSliderRow('Sitting on chat', (v) => (v <= 0
-		? 'Stays on the floor. Chat can still ask it up.'
-		: `Hops onto the chat about ${everyText(rhythm({ visit: v }).visit)} and sits there for about ${spanText(rhythm({ visit: v }).stay)}.`), {
+	const chatRow = hasChat ? makeSliderRow('Chat Perch Frequency', null, {
 		value: Number(cfg.visit ?? 0.5),
 		min: 0, max: 1, step: 0.05,
 		format: (v) => (v <= 0 ? 'Never' : everyText(rhythm({ visit: v }).visit)),
@@ -3718,7 +3836,7 @@ function buildPetHabitsSection(src) {
 
 	const habitsCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Habits' }),
+			h('h3', { text: 'Idle Habits' }),
 			null,
 		),
 		h('div', { class: 'card-body' },
@@ -3770,18 +3888,18 @@ function buildPetLabelSection(src) {
 
 	const card = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Channel-point label' }),
-			null,
+			h('h3', { text: 'Label Style' }),
+			h('span', { class: 'card-desc', text: 'Every label above a pet: alerts, rewards, raids, chat' }),
 		),
 		h('div', { class: 'card-body' },
 			h('div', { class: 'label-preview' }, previewText),
-			makeRow('Text after viewer name', '{name} is the pet’s name. Blank shows just the viewer’s name.', afterInput),
 			makeFontRow('Font', null, cfg.label_font, (f, imm) => {
 				patchSource(src.name, { label_font: f }, { immediate: imm });
 			}),
-			makeColorRow('Text color', 'The viewer’s name uses their chat color.', cfg.label_color ?? 0xFFDEE4EC, {
+			makeColorRow('Text Color', null, cfg.label_color ?? 0xFFDEE4EC, {
 				onChange: (v, imm) => patchSource(src.name, { label_color: v }, { immediate: imm }),
 			}),
+			makeRow('Pet Reward Text', 'After the viewer\'s name. Supports {name}.', afterInput),
 		),
 	);
 
@@ -3791,10 +3909,9 @@ function buildPetLabelSection(src) {
 		h('div', { class: 'sec-head' },
 			h('div', {},
 				h('h2', { class: 'sec-title', text: 'Name Label' }),
-				h('p', { class: 'sec-sub', text: 'Shown next to the pet when a viewer redeems the pet reward.' }),
 			),
 			h('button', {
-				type: 'button', class: 'small', text: 'Try in OBS',
+				type: 'button', class: 'small', text: 'Test Pet Reward',
 				onclick: () => runAction({ action: 'test', source: src.name, what: 'pet' }, { refresh: false }),
 			}),
 		),
@@ -3808,31 +3925,31 @@ function buildPetCustomSection(src) {
 	const dirInput = h('input', {
 		type: 'text',
 		value: cfg.pack_dir || '',
-		placeholder: 'Leave blank to use the character picked in Pets',
+		placeholder: 'Optional pack folder override for Pet 1',
 		oninput: () => patchSource(src.name, { pack_dir: dirInput.value }),
 		onchange: () => patchSource(src.name, { pack_dir: dirInput.value.trim() }, { immediate: true, refreshAfter: true }),
 	});
 
 	const card = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Folders' }),
+			h('h3', { text: 'Local Character Files' }),
 			null,
 		),
 		h('div', { class: 'card-body' },
-			makeRow('Your characters folder', 'One folder for each character you made or copied in Characters. If a name was already taken when it was made, the folder gets -2 on the end. The picker shows the character’s real name.',
+			makeRow('Characters Folder', null,
 				h('div', { class: 'inline' },
 					h('button', {
-						type: 'button', text: 'Open my characters folder',
+						type: 'button', text: 'Open Folder',
 						onclick: () => runAction({ action: 'open_packs_folder' }, { refresh: false }),
 					}),
 					h('a', {
 						class: 'btn primary',
 						href: editorUrl(''),
-						text: 'Make or change characters',
+						text: 'Character Editor',
 					}),
 				),
 			),
-			makeRow('Folder for Pet 1', 'A folder with a pack.lua. Replaces Pet 1’s character.',
+			makeRow('Custom Folder (Pet 1)', 'Folder containing pack.lua.',
 				h('div', { class: 'inline-stretch' },
 					dirInput,
 					h('button', {
@@ -3854,10 +3971,10 @@ function buildPetCustomSection(src) {
 					}) : null,
 				), 'stack',
 			),
-			makeRow('Loaded character', 'Reload after editing its files by hand.',
+			makeRow('Reload Files', null,
 				h('button', {
-					type: 'button', text: 'Reload character',
-					onclick: () => runAction({ action: 'reload_pack', source: src.name }, { okToast: 'Reloaded character' }),
+					type: 'button', text: 'Reload Character',
+					onclick: () => runAction({ action: 'reload_pack', source: src.name }, { okToast: 'Character reloaded' }),
 				}),
 			),
 			h('div', { class: 'info-box ' + (meta.pack_ok ? 'ok' : 'err') },
@@ -3870,7 +3987,6 @@ function buildPetCustomSection(src) {
 		h('div', { class: 'sec-head' },
 			h('div', {},
 				h('h2', { class: 'sec-title', text: 'Character Folders' }),
-				h('p', { class: 'sec-sub', text: 'Where your characters are kept, and a character folder from anywhere for Pet 1.' }),
 			),
 		),
 		card,
@@ -3898,7 +4014,7 @@ function rgbToHsl(r, g, b) {
 const LOOK_KEYS = ['theme', 'size', 'font', 'bold', 'italic', 'text_color', 'outline', 'outline_color', 'shadow', 'bg',
 	'bg_color', 'radius', 'padding', 'gap', 'role_color', 'name_colors', 'name_color', 'readable', 'badges', 'pronouns',
 	'name_line', 'colon', 'emotes_7tv', 'emotes_bttv', 'emotes_ffz', 'emote_scale', 'big_emotes', 'roles', 'mentions',
-	'mention_color', 'highlights', 'first', 'replies', 'me_color', 'hide_users', 'hide_commands', 'hide_links', 'words',
+	'mention_color', 'highlights', 'first', 'replies', 'me_color', 'hide_users', 'hide_twitch', 'hide_kick', 'hide_youtube', 'hide_commands', 'hide_links', 'words',
 	'words_mode', 'max', 'fade', 'order', 'align', 'anim', 'history', 'automod_hold', 'activity', 'activity_kinds'];
 const followsShared = (src) => src?.settings?.follow !== false;
 function chatCfg(src) {
@@ -3957,25 +4073,19 @@ function updateChatPreview(_animate = false, delay = 150) {
 	}, delay);
 }
 
-// The card on top of the look sections: shared or its own, and who shares it
 function buildLookSourceCard(src) {
 	const shared = followsShared(src);
 	const other = S.data.chat_look?.shared;
 	return h('div', { class: 'card' },
 		h('div', { class: 'card-body' },
-			makeToggleRow('Use the shared look',
-				shared ? 'Every Sintools Chat that uses it looks the same. Changes here change all of them.'
-					: 'This chat has a look of its own. Turn this on to use the shared one again.',
+			makeToggleRow('Use Shared Style',
+				shared && other ? `Synced with ${other}.` : null,
 				shared, (v) => {
 					patchSource(src.name, { follow: v }, { immediate: true });
 					renderChatRail(src);
 					renderChatContent(src);
 				}),
-			shared && other ? h('div', { class: 'info-box' },
-				h('b', { text: `Shared with ${other}. ` }),
-				`${other}’s settings change this same look: a change here shows there too.`) : null,
-			src.meta?.legacy ? h('div', { class: 'info-box' },
-				'This is an older OBSPETS Chat. It draws natively now (no browser) and kept its look as its own. A new chat from Add Source is a Sintools Chat.') : null,
+			src.meta?.legacy ? h('div', { class: 'info-box' }, 'Legacy OBSPETS Chat source (now rendered natively).') : null,
 		),
 	);
 }
@@ -3985,25 +4095,25 @@ function renderChatRail(src) {
 	const cfg = src.settings;
 
 	const prevBox = h('div', { class: 'chat-preview-box bg-' + S.chatBg },
-		h('img', { id: 'chatPrevImg', class: 'chat-prev-img', alt: 'Made-up chat in this chat’s look' }),
+		h('img', { id: 'chatPrevImg', class: 'chat-prev-img', alt: 'Stream Chat preview' }),
 	);
 
 	const bgs = [['stream', 'Stream'], ['dark', 'Dark'], ['checker', 'Grid'], ['light', 'Light']];
 	const bgBtn = h('button', {
 		type: 'button', class: 'small ghost',
-		text: 'BG: ' + (bgs.find(([k]) => k === S.chatBg)?.[1] || 'Stream'),
+		text: 'Backdrop: ' + (bgs.find(([k]) => k === S.chatBg)?.[1] || 'Stream'),
 		onclick: () => {
 			const i = (bgs.findIndex(([k]) => k === S.chatBg) + 1) % bgs.length;
 			S.chatBg = bgs[i][0];
 			prevBox.className = 'chat-preview-box bg-' + S.chatBg;
-			bgBtn.textContent = 'BG: ' + bgs[i][1];
+			bgBtn.textContent = 'Backdrop: ' + bgs[i][1];
 		},
 	});
 
 
 	const testObsBtn = h('button', {
 		type: 'button', class: 'small' + (cfg.test ? ' on' : ''),
-		text: cfg.test ? 'Test in OBS: On' : 'Test in OBS',
+		text: cfg.test ? 'Test Messages: On' : 'Test Messages: Off',
 		onclick: () => {
 			const next = !cfg.test;
 			patchSource(src.name, { test: next }, { immediate: true });
@@ -4028,7 +4138,13 @@ function renderChatRail(src) {
 	);
 
 	const acct = S.data.account;
-	const nav = h('nav', { class: 'rail-nav' }, ...CHAT_SECTIONS.map((sec) => {
+	const navKids = [];
+	let lastGrp = '';
+	for (const sec of CHAT_SECTIONS) {
+		if (sec.group && sec.group !== lastGrp) {
+			lastGrp = sec.group;
+			navKids.push(h('div', { class: 'rail-group', text: sec.group }));
+		}
 		let right = null;
 		if (sec.id === 'account') {
 			if (acct.twitch_missing || acct.kick_missing || acct.youtube_missing) right = h('span', { class: 'nav-dot warn' });
@@ -4036,14 +4152,15 @@ function renderChatRail(src) {
 		}
 		if (sec.id === 'hold' && chatCfg(src).automod_hold) {
 			const waits = acct.signed_in && acct.automod_state === 'running';
-			right = h('span', { class: 'nav-dot' + (waits ? '' : ' warn'), title: waits ? 'Waits for Auto mod' : 'Auto mod isn’t running: messages show at once' });
+			right = h('span', { class: 'nav-dot' + (waits ? '' : ' warn'), title: waits ? 'Holding for Auto Mod' : 'Auto Mod inactive' });
 		}
-		return h('button', {
+		navKids.push(h('button', {
 			type: 'button',
 			class: S.section === sec.id ? 'on' : '',
-			onclick: () => { S.section = sec.id; renderChatRail(src); renderChatContent(src); },
-		}, h('span', { text: sec.label }), right);
-	}));
+			onclick: () => goSection(src, sec.id),
+		}, h('span', { text: sec.label }), right));
+	}
+	const nav = h('nav', { class: 'rail-nav' }, ...navKids);
 
 	rail.replaceChildren(stageCard, nav);
 	updateChatPreview();
@@ -4056,6 +4173,7 @@ function renderChatContent(src) {
 	box.replaceChildren();
 	switch (S.section) {
 		case 'channels': box.append(...buildChatChannelsSection(src)); break;
+		case 'screen': box.append(...buildScreenMirrorSection()); return;
 		case 'text': box.append(...buildChatTextSection(src)); break;
 		case 'background': box.append(...buildChatBgSection(src)); break;
 		case 'emotes': box.append(...buildChatEmotesSection(src)); break;
@@ -4073,13 +4191,13 @@ function buildChatChannelsSection(src) {
 	const twIn = h('input', {
 		type: 'text',
 		value: cfg.channel || '',
-		placeholder: acct.login ? `Signed in as ${acct.login}` : 'channel name or twitch.tv/…',
+		placeholder: acct.login ? `${acct.login} (signed in)` : 'Channel name',
 		oninput: () => patchSource(src.name, { channel: twIn.value }),
 	});
 	const kkIn = h('input', {
 		type: 'text',
 		value: cfg.kick || '',
-		placeholder: acct.kick_login ? `Signed in as ${acct.kick_login}` : 'channel name or kick.com/…',
+		placeholder: acct.kick_login ? `${acct.kick_login} (signed in)` : 'Channel name',
 		oninput: () => patchSource(src.name, { kick: kkIn.value }),
 	});
 	const wIn = h('input', {
@@ -4104,52 +4222,51 @@ function buildChatChannelsSection(src) {
 	const chCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
 			h('h3', { text: 'Channels' }),
-			h('span', { class: 'card-desc', text: src.meta?.status || 'Leave blank to use your signed-in channel' }),
+			src.meta?.status ? h('span', { class: 'card-desc', text: src.meta.status }) : null,
 		),
 		h('div', { class: 'card-body' },
-			makeRow('Twitch channel', 'Blank follows the account you signed in with.', twIn),
-			makeRow('Kick channel', 'Blank follows your signed-in Kick account.', kkIn),
-			makeToggleRow('Show YouTube chat',
-				(acct.yt_login ? `Your channel’s live chat (${acct.yt_name || acct.yt_login}), while you’re live. Only the channel you signed in with.`
-					: 'Sign in with YouTube (Account) to show your YouTube live chat.') + ' ' + YT_LIMITED_NOTE,
+			makeRow('Twitch Channel', null, twIn),
+			makeRow('Kick Channel', null, kkIn),
+			makeToggleRow('Show YouTube Chat',
+				acct.yt_login ? null : 'Requires YouTube sign-in.',
 				cfg.youtube !== false, (v) => patchSource(src.name, { youtube: v }, { immediate: true })),
-			makeToggleRow('Show test messages in OBS', 'Sample lines in OBS, to position and size it.',
+			makeToggleRow('Show Test Messages in OBS', null,
 				!!cfg.test, (v) => { patchSource(src.name, { test: v }, { immediate: true }); renderChatRail(src); }),
-			makeToggleRow('Load recent history', 'Shows the channel’s last few messages when OBS starts (Twitch, Kick and YouTube).',
+			makeToggleRow('Load Recent History on Start', null,
 				!!look.history, (v) => patchLook(src, { history: v }, { immediate: true })),
 		),
 	);
 
 	const layoutCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Box & Flow' }),
+			h('h3', { text: 'Layout' }),
 			null,
 		),
 		h('div', { class: 'card-body' },
-			makeRow('Size (px)', null,
+			makeRow('Dimensions (px)', null,
 				h('div', { class: 'inline-stretch' }, wIn, h('span', { class: 'muted', text: '×' }), hIn),
 			),
-			makeSegRow('Direction', null, [
-				['up', 'Bottom up'],
-				['down', 'Top down'],
+			makeSegRow('Message Order', null, [
+				['up', 'Newest at Bottom'],
+				['down', 'Newest at Top'],
 			], look.order || 'up', (v) => patchLook(src, { order: v }, { immediate: true })),
 			makeSegRow('Alignment', null, [
 				['left', 'Left'],
 				['right', 'Right'],
 			], look.align || 'left', (v) => patchLook(src, { align: v }, { immediate: true })),
-			makeSegRow('Animation', null, [
+			makeSegRow('Entry Animation', null, [
 				['slide', 'Slide'],
 				['fade', 'Fade'],
 				['pop', 'Pop'],
 				['none', 'None'],
 			], look.anim || 'slide', (v) => { patchLook(src, { anim: v }, { immediate: true }); }),
-			makeSliderRow('Max messages', 'The oldest go when there are more.', {
+			makeSliderRow('Max Messages', null, {
 				value: Number(look.max ?? 14), min: 1, max: 100, step: 1,
 				format: (v) => String(v),
 				parse: (t) => (/^\d+$/.test(t) ? Number(t) : NaN),
 				onChange: (v, imm) => patchLook(src, { max: v }, { immediate: imm }),
 			}),
-			makeSliderRow('Fade out after', null, {
+			makeSliderRow('Fade Out After', null, {
 				value: Number(look.fade ?? 0), min: 0, max: 600, step: 1,
 				format: (v) => (v === 0 ? 'Never' : v < 60 ? `${v} s` : `${Math.floor(v / 60)} min${v % 60 ? ` ${v % 60} s` : ''}`),
 				parse: parseSeconds,
@@ -4162,9 +4279,9 @@ function buildChatChannelsSection(src) {
 		h('div', { class: 'sec-head' },
 			h('div', {},
 				h('h2', { class: 'sec-title', text: 'Channels & Layout' }),
-				null,
 			),
 		),
+		buildInlineScreenBar('chat', src),
 		chCard,
 		layoutCard,
 	];
@@ -4174,64 +4291,59 @@ function buildChatTextSection(src) {
 	const cfg = chatCfg(src);
 
 	const custom = cfg.theme === 'custom';
-	const themeCard = h('div', { class: 'card' },
-		h('div', { class: 'card-hd' }, h('h3', { text: 'Look' }), null),
+	const textCard = h('div', { class: 'card' },
+		h('div', { class: 'card-hd' },
+			h('h3', { text: 'Style' }),
+			null,
+		),
 		h('div', { class: 'card-body' },
-			makeSegRow('Style', 'Paper and Ink are chips with a brush-pen name. Custom is your font, colors and background.', [
+			makeSegRow('Theme', null, [
 				['paper', 'Paper'],
 				['ink', 'Ink'],
 				['custom', 'Custom'],
 			], cfg.theme || 'paper', (v) => { patchLook(src, { theme: v }, { immediate: true }); renderChatContent(src); }),
-		),
-	);
-
-	const textCard = h('div', { class: 'card' },
-		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Typography' }),
-			null,
-		),
-		h('div', { class: 'card-body' },
-			makeFontRow('Font', custom ? null : 'Paper and Ink draw names with a brush and text in Segoe UI: only the size counts there.',
+			makeFontRow('Font', custom ? null : 'Only font size applies to Paper & Ink themes.',
 				{ face: cfg.font || 'Segoe UI', size: cfg.size || 22, flags: (cfg.bold ? 1 : 0) | (cfg.italic ? 2 : 0) },
 				(f, imm) => patchLook(src, { font: f.face, size: f.size, bold: !!(f.flags & 1), italic: !!(f.flags & 2) }, { immediate: imm })),
-			!custom ? null : makeColorRow('Message color', null, cfg.text_color ?? 0xFFDEE4EC, {
+			!custom ? null : makeColorRow('Text Color', null, cfg.text_color ?? 0xFFDEE4EC, {
 				onChange: (v, imm) => patchLook(src, { text_color: v }, { immediate: imm }),
 			}),
-			!custom ? null : makeSliderRow('Outline', null, {
-				value: Number(cfg.outline ?? 3), min: 0, max: 8, step: 1,
+			!custom ? null : makeSliderRow('Text Outline', null, {
+				value: Number(cfg.outline ?? 3), min: 0, max: 12, step: 1,
 				format: (v) => (v === 0 ? 'Off' : `${v} px`),
 				onChange: (v, imm) => patchLook(src, { outline: v }, { immediate: imm }),
 			}),
-			!custom ? null : makeColorRow('Outline color', null, cfg.outline_color ?? 0xFF050303, {
+			!custom ? null : makeColorRow('Outline Color', null, cfg.outline_color ?? 0xFF050303, {
 				onChange: (v, imm) => patchLook(src, { outline_color: v }, { immediate: imm }),
 			}),
-			!custom ? null : makeToggleRow('Drop shadow', null,
+			!custom ? null : makeToggleRow('Drop Shadow', null,
 				cfg.shadow !== false, (v) => patchLook(src, { shadow: v }, { immediate: true })),
 		),
 	);
 
+	const singleNameColor = (cfg.name_colors || 'twitch') === 'one';
 	const namesCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
 			h('h3', { text: 'Names & Badges' }),
 			null,
 		),
 		h('div', { class: 'card-body' },
-			makeSegRow('Name colors', null, [
-				['twitch', 'Chatter colors'],
-				['one', 'One color'],
-			], cfg.name_colors || 'twitch', (v) => patchLook(src, { name_colors: v }, { immediate: true })),
-			makeColorRow('Name color', 'For “One color”, and chatters without a color.', cfg.name_color ?? 0xFFDBC1A6, {
+			makeSegRow('Name Colors', null, [
+				['twitch', 'Platform Colors'],
+				['one', 'Single Color'],
+			], cfg.name_colors || 'twitch', (v) => { patchLook(src, { name_colors: v }, { immediate: true }); renderChatContent(src); }),
+			makeColorRow(singleNameColor ? 'Name Color' : 'Fallback Name Color', null, cfg.name_color ?? 0xFFDBC1A6, {
 				onChange: (v, imm) => patchLook(src, { name_color: v }, { immediate: imm }),
 			}),
-			makeToggleRow('Keep dark names readable', 'Brightens chatter colors too dark to read.',
-				cfg.readable !== false, (v) => patchLook(src, { readable: v }, { immediate: true })),
-			makeToggleRow('Badges', null,
+			!singleNameColor ? makeToggleRow('Brighten Dark Names', null,
+				cfg.readable !== false, (v) => patchLook(src, { readable: v }, { immediate: true })) : null,
+			makeToggleRow('Show Badges', null,
 				cfg.badges !== false, (v) => patchLook(src, { badges: v }, { immediate: true })),
-			makeToggleRow('Pronouns', 'From alejo.io, on Twitch.',
+			makeToggleRow('Show Pronouns (alejo.io)', null,
 				!!cfg.pronouns, (v) => patchLook(src, { pronouns: v }, { immediate: true })),
-			makeToggleRow('Colon after name', null,
+			makeToggleRow('Colon After Name', null,
 				!!cfg.colon, (v) => patchLook(src, { colon: v }, { immediate: true })),
-			makeToggleRow('Name on its own line', null,
+			makeToggleRow('Name on Separate Line', null,
 				!!cfg.name_line, (v) => patchLook(src, { name_line: v }, { immediate: true })),
 		),
 	);
@@ -4239,12 +4351,11 @@ function buildChatTextSection(src) {
 	return [
 		h('div', { class: 'sec-head' },
 			h('div', {},
-				h('h2', { class: 'sec-title', text: 'Text & Names' }),
+				h('h2', { class: 'sec-title', text: 'Style & Text' }),
 				null,
 			),
 		),
 		buildLookSourceCard(src),
-		themeCard,
 		textCard,
 		namesCard,
 	];
@@ -4253,22 +4364,22 @@ function buildChatTextSection(src) {
 function buildChatBgSection(src) {
 	const cfg = chatCfg(src);
 
-	const card = h('div', { class: 'card' },
+	const card = h('div', { class: 'card' + (cfg.theme === 'custom' ? '' : ' is-off') },
 		h('div', { class: 'card-hd' },
 			h('h3', { text: 'Background & Spacing' }),
 			null,
 		),
 		h('div', { class: 'card-body' },
-			makeSegRow('Style', null, [
+			makeSegRow('Background', null, [
 				['none', 'None'],
-				['box', 'Per message'],
-				['panel', 'Whole panel'],
+				['box', 'Per Message'],
+				['panel', 'Panel'],
 			], cfg.bg || 'none', (v) => patchLook(src, { bg: v }, { immediate: true })),
-			makeColorRow('Color & opacity', null, cfg.bg_color ?? 0xB0140F0F, {
+			makeColorRow('Background Color', null, cfg.bg_color ?? 0xB0140F0F, {
 				withAlpha: true,
 				onChange: (v, imm) => patchLook(src, { bg_color: v }, { immediate: imm }),
 			}),
-			makeSliderRow('Corner radius', null, {
+			makeSliderRow('Corner Radius', null, {
 				value: Number(cfg.radius ?? 8), min: 0, max: 60, step: 1,
 				format: (v) => `${v} px`,
 				onChange: (v, imm) => patchLook(src, { radius: v }, { immediate: imm }),
@@ -4278,7 +4389,7 @@ function buildChatBgSection(src) {
 				format: (v) => `${v} px`,
 				onChange: (v, imm) => patchLook(src, { padding: v }, { immediate: imm }),
 			}),
-			makeSliderRow('Message gap', null, {
+			makeSliderRow('Message Spacing', null, {
 				value: Number(cfg.gap ?? 6), min: 0, max: 60, step: 1,
 				format: (v) => `${v} px`,
 				onChange: (v, imm) => patchLook(src, { gap: v }, { immediate: imm }),
@@ -4286,8 +4397,12 @@ function buildChatBgSection(src) {
 		),
 	);
 
-	const note = cfg.theme === 'custom' ? null : h('div', { class: 'info-box' },
-		'Paper and Ink draw their own chips. Background, corners and padding are for the Custom style (Text & Names → Look).');
+	const note = cfg.theme === 'custom' ? null : h('div', { class: 'info-box inline' },
+		h('span', { class: 'grow', text: 'Background settings only apply to the Custom theme.' }),
+		h('button', {
+			type: 'button', class: 'small primary', text: 'Switch to Custom',
+			onclick: () => { patchLook(src, { theme: 'custom' }, { immediate: true }); renderChatContent(src); },
+		}));
 	return [
 		h('div', { class: 'sec-head' },
 			h('div', {},
@@ -4302,6 +4417,7 @@ function buildChatBgSection(src) {
 
 function buildChatEmotesSection(src) {
 	const cfg = chatCfg(src);
+	const custom = cfg.theme === 'custom';
 
 	const emotesCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
@@ -4309,21 +4425,30 @@ function buildChatEmotesSection(src) {
 			null,
 		),
 		h('div', { class: 'card-body' },
-			makeToggleRow('7TV emotes', null,
+			makeToggleRow('7TV Emotes', null,
 				cfg.emotes_7tv !== false, (v) => patchLook(src, { emotes_7tv: v }, { immediate: true })),
-			makeToggleRow('BetterTTV emotes', null,
+			makeToggleRow('BTTV Emotes', null,
 				cfg.emotes_bttv !== false, (v) => patchLook(src, { emotes_bttv: v }, { immediate: true })),
-			makeToggleRow('FrankerFaceZ emotes', null,
+			makeToggleRow('FFZ Emotes', null,
 				cfg.emotes_ffz !== false, (v) => patchLook(src, { emotes_ffz: v }, { immediate: true })),
-			makeSliderRow('Emote size', 'Relative to the font size.', {
-				value: Number(cfg.emote_scale ?? 100), min: 50, max: 200, step: 5,
+			makeSliderRow('Emote Size', null, {
+				value: Number(cfg.emote_scale ?? 100), min: 50, max: 300, step: 5,
 				format: (v) => `${v}%`,
 				onChange: (v, imm) => patchLook(src, { emote_scale: v }, { immediate: imm }),
 			}),
-			makeToggleRow('Bigger emote-only messages', null,
+			makeToggleRow('Enlarge Emote-Only Messages', null,
 				cfg.big_emotes !== false, (v) => patchLook(src, { big_emotes: v }, { immediate: true })),
 		),
 	);
+
+	const roleColorRow = makeColorRow('Role Bar Color', null, cfg.role_color ?? 0xFF3C48E0, {
+		onChange: (v, imm) => patchLook(src, { role_color: v }, { immediate: imm }),
+	});
+	roleColorRow.hidden = !custom || cfg.roles === false;
+	const mentionColorRow = makeColorRow('Mention Color', null, cfg.mention_color ?? 0xFF3CB4F0, {
+		onChange: (v, imm) => patchLook(src, { mention_color: v }, { immediate: imm }),
+	});
+	mentionColorRow.hidden = cfg.mentions === false;
 
 	const hlCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
@@ -4331,32 +4456,27 @@ function buildChatEmotesSection(src) {
 			null,
 		),
 		h('div', { class: 'card-body' },
-			makeToggleRow('Role stripe', 'Beside broadcaster, mod and VIP messages.',
-				cfg.roles !== false, (v) => patchLook(src, { roles: v }, { immediate: true })),
-			makeColorRow('Role stripe color', null, cfg.role_color ?? 0xFF3C48E0, {
-				onChange: (v, imm) => patchLook(src, { role_color: v }, { immediate: imm }),
-			}),
-			makeToggleRow('Highlight mentions', 'Messages that @mention you.',
-				cfg.mentions !== false, (v) => patchLook(src, { mentions: v }, { immediate: true })),
-			makeColorRow('Mention color', 'Also used for the First tag.', cfg.mention_color ?? 0xFF3CB4F0, {
-				onChange: (v, imm) => patchLook(src, { mention_color: v }, { immediate: imm }),
-			}),
-			makeToggleRow('Highlighted messages', 'Twitch’s “Highlight my message” reward.',
+			makeToggleRow('Role Highlight Bar (Mod/VIP)', null,
+				cfg.roles !== false, (v) => { roleColorRow.hidden = !custom || !v; patchLook(src, { roles: v }, { immediate: true }); }),
+			roleColorRow,
+			makeToggleRow('Highlight Mentions', null,
+				cfg.mentions !== false, (v) => { mentionColorRow.hidden = !v; patchLook(src, { mentions: v }, { immediate: true }); }),
+			mentionColorRow,
+			makeToggleRow('Highlight Point Rewards & Super Chats', null,
 				cfg.highlights !== false, (v) => patchLook(src, { highlights: v }, { immediate: true })),
-			makeToggleRow('First-time chatter tag', null,
+			makeToggleRow('Show "First Chat" Badge', null,
 				cfg.first !== false, (v) => patchLook(src, { first: v }, { immediate: true })),
-			makeToggleRow('Show what replies reply to', null,
+			makeToggleRow('Show Reply Context', null,
 				cfg.replies !== false, (v) => patchLook(src, { replies: v }, { immediate: true })),
-			makeToggleRow('Color /me messages', 'In the chatter’s name color.',
+			makeToggleRow('Color /me Messages', null,
 				cfg.me_color !== false, (v) => patchLook(src, { me_color: v }, { immediate: true })),
 		),
 	);
 
-	// Stream activity as lines of their own (look.hpp: activity, activity_kinds; ACTIVITY_KINDS there)
-	const ACT_KINDS = [['follow', 'Follows'], ['sub', 'Subs'], ['resub', 'Resubs'], ['gift', 'Gift subs'], ['bomb', 'Gift bombs'],
-		['raid', 'Raids'], ['bits', 'Cheers'], ['kicks', 'Kicks'], ['host', 'Hosts'], ['redeem', 'Redemptions'],
-		['unlock', 'Emote unlocks'], ['hype', 'Hype trains'], ['power', 'Power-ups'], ['charity', 'Charity'], ['tip', 'Tips'],
-		['shoutout', 'Shoutouts'], ['streak', 'Watch streaks'], ['ad', 'Ad breaks']];
+	const ACT_KINDS = [['follow', 'Follows'], ['sub', 'Subs'], ['resub', 'Resubs'], ['gift', 'Gift Subs'], ['bomb', 'Gift Bombs'],
+		['raid', 'Raids'], ['bits', 'Cheers'], ['kicks', 'Kicks'], ['host', 'Hosts'], ['redeem', 'Channel Points'],
+		['unlock', 'Emote Unlocks'], ['hype', 'Hype Trains'], ['power', 'Power-Ups'], ['charity', 'Charity'], ['tip', 'Tips'],
+		['shoutout', 'Shoutouts'], ['streak', 'Watch Streaks'], ['ad', 'Ad Breaks']];
 	const withSintools = !!S.data.chat_look?.shared;
 	const kinds = withSintools ? ACT_KINDS : ACT_KINDS.filter(([id]) => ['follow', 'sub', 'resub', 'gift', 'bomb', 'raid', 'bits', 'kicks', 'host', 'redeem'].includes(id));
 	const actOn = new Set(String(cfg.activity_kinds ?? 'follow,sub,resub,gift,bomb,raid,bits,kicks,host,redeem,hype,charity,tip').split(',').filter(Boolean));
@@ -4372,17 +4492,15 @@ function buildChatEmotesSection(src) {
 			});
 			return b;
 		}));
-	const actPickRow = makeRow('Which ones', 'Tap to show or hide each kind.', actPick);
+	const actPickRow = makeRow('Included Events', null, actPick, 'stack');
 	actPickRow.hidden = !cfg.activity;
 	const actCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Stream activity' }),
+			h('h3', { text: 'Stream Activity' }),
 			null,
 		),
 		h('div', { class: 'card-body' },
-			makeToggleRow('Show stream activity in the chat',
-				'Follows, subs, raids, cheers and redemptions, each a line of its own among the messages.' +
-				(withSintools ? ' It comes from Sintools\' Activity dock.' : ' (YouTube\'s Super Chats and memberships are in the chat already.)'),
+			makeToggleRow('Show Stream Activity in Chat', null,
 				!!cfg.activity, (v) => { actPickRow.hidden = !v; patchLook(src, { activity: v }, { immediate: true }); }),
 			actPickRow,
 		),
@@ -4391,7 +4509,7 @@ function buildChatEmotesSection(src) {
 	return [
 		h('div', { class: 'sec-head' },
 			h('div', {},
-				h('h2', { class: 'sec-title', text: 'Emotes & Highlights' }),
+				h('h2', { class: 'sec-title', text: 'Messages & Activity' }),
 				null,
 			),
 		),
@@ -4411,8 +4529,9 @@ function goToSource(kind, section) {
 	const to = S.data.sources.find((x) => x.kind === kind);
 	if (!to) return;
 	S.section = section;
-	if (S.selectedName === to.name) { renderApp(); return; }
+	if (S.selectedName === to.name) { renderApp(); window.scrollTo(0, 0); return; }
 	selectSource(to.name);
+	window.scrollTo(0, 0);
 }
 
 function buildChatHoldSection(src) {
@@ -4420,54 +4539,57 @@ function buildChatHoldSection(src) {
 	const acct = S.data.account;
 	const on = !!cfg.automod_hold;
 	const hasPet = S.data.sources.some((x) => x.kind === 'pet');
-	const amBtn = hasPet ? h('button', { type: 'button', class: 'small', text: 'Auto mod settings', onclick: () => goToSource('pet', 'automod') }) : null;
+	const makeAmBtn = () => (hasPet ? h('button', { type: 'button', class: 'small', text: 'Auto Mod Settings', onclick: () => goToSource('pet', 'automod') }) : null);
 
 	let state = null;
 	if (on && !acct.signed_in) {
 		state = h('div', { class: 'info-box warn inline' },
-			h('span', { class: 'grow', text: 'Auto mod runs on your Stream Tools account, so messages show at once until you sign in.' }),
-			h('button', { type: 'button', class: 'small', text: 'Go to Account', onclick: () => { S.section = 'account'; renderChatRail(src); renderChatContent(src); } }),
+			h('span', { class: 'grow', text: 'Sign in to your Stream Tools account to use Auto Mod.' }),
+			h('button', { type: 'button', class: 'small', text: 'Go to Account', onclick: () => goSection(src, 'account') }),
 		);
 	} else if (on && acct.automod_state === 'running') {
 		state = h('div', { class: 'am-state ok' },
 			h('span', { class: 'am-dot' }),
-			h('span', { class: 'grow' }, h('b', { text: 'Waiting for Auto mod. ' }), 'New messages show once it has checked them.'),
+			h('span', { class: 'grow' }, h('b', { text: 'Holding for Auto Mod. ' }), 'Messages appear once checked.'),
 		);
 	} else if (on) {
-		const why = acct.automod_state === 'off' ? 'It’s off.'
+		// Auto Mod runs from a pet source: with none, say so and offer one.
+		const why = !hasPet ? 'It needs an OBSPETS pet in a scene.'
+			: acct.automod_state === 'off' ? 'Auto Mod is off in the pet\'s Auto Mod settings.'
 			: (AUTOMOD_STOPPED[acct.automod_state] || [acct.automod_detail || ''])[0];
 		state = h('div', { class: 'am-state err' },
 			h('span', { class: 'am-dot' }),
-			h('span', { class: 'grow' }, h('b', { text: 'Auto mod isn’t running, so messages show at once. ' }), why),
-			amBtn,
+			h('span', { class: 'grow' }, h('b', { text: 'Auto Mod inactive — messages show immediately. ' }), why),
+			hasPet ? makeAmBtn() : h('button', {
+				type: 'button', class: 'small primary', text: '+ Add Pet',
+				onclick: async () => {
+					const r = await runAction({ action: 'add_pet' }, { okToast: 'Added OBSPETS to scene' });
+					if (r?.name) selectSource(r.name);
+				},
+			}),
 		);
 	}
 
 	const card = h('div', { class: 'card' },
 		h('div', { class: 'card-body' },
-			makeToggleRow('Wait for Auto mod',
-				'New messages stay off stream until Auto mod has checked them, so what it deletes never shows. Adds a short delay, about a second.',
+			makeToggleRow('Hold Messages for Auto Mod',
+				`Delays non-VIP messages (~1s, max ${holdMaxText(acct)}) so deleted spam never appears on stream.`,
 				on, (v) => {
 					patchLook(src, { automod_hold: v }, { immediate: true });
 					renderChatRail(src);
 					renderChatContent(src);
 				}),
 			state,
-			h('div', { class: 'info-box' },
-				'You, your mods and your VIPs show at once: Auto mod never checks them. So does chat from a channel you’re not signed in with. ',
-				'Messages wait longer when checks are further apart (“Check new chat every”, in a Pet’s Reactions & AI). ',
-				`If no check answers within ${holdMaxText(acct)}, a message shows anyway.`),
-			on ? null : h('div', { class: 'info-box inline' },
-				h('span', { class: 'grow', text: 'What Auto mod deletes, and whether a pet rips it out, is set on a Pet.' }),
-				amBtn),
+			hasPet ? h('div', { class: 'info-box inline' },
+				h('span', { class: 'grow', text: 'Configure blocked categories and pet animations in Auto Mod.' }),
+				makeAmBtn()) : null,
 		),
 	);
 
 	return [
 		h('div', { class: 'sec-head' },
 			h('div', {},
-				h('h2', { class: 'sec-title', text: 'Auto mod' }),
-				h('p', { class: 'sec-sub', text: 'Keep chat off stream until Auto mod has checked it.' }),
+				h('h2', { class: 'sec-title', text: 'Auto Mod' }),
 			),
 		),
 		card,
@@ -4484,25 +4606,31 @@ function buildChatFiltersSection(src) {
 		oninput: () => patchLook(src, { hide_users: usersIn.value }),
 	});
 
+	// Blocked Word Action shows once there are blocked words (as in Sintools)
+	const wordAction = makeSegRow('Blocked Word Action', null, [
+		['hide', 'Hide Message'],
+		['mask', 'Replace with ***'],
+	], cfg.words_mode === 'censor' ? 'mask' : (cfg.words_mode || 'hide'), (v) => patchLook(src, { words_mode: v }, { immediate: true }));
+	wordAction.hidden = !(cfg.words || '').trim();
 	const wordsIn = h('textarea', {
 		rows: 2,
 		value: cfg.words || '',
 		placeholder: 'word1, word2, phrase…',
-		oninput: () => patchLook(src, { words: wordsIn.value }),
+		oninput: () => { patchLook(src, { words: wordsIn.value }); wordAction.hidden = !wordsIn.value.trim(); },
 	});
 
 	const filtersCard = h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Moderation & Noise Filters' }),
+			h('h3', { text: 'Chat Filters' }),
 			null,
 		),
 		h('div', { class: 'card-body' },
-			makeRow('Hide these users', 'Comma-separated, usually bots.',
+			makeRow('Hide Users (All Platforms)', 'Comma-separated.',
 				h('div', { style: { width: '100%' } },
 					usersIn,
 					h('div', { class: 'inline', style: { marginTop: '6px', justifyContent: 'flex-end' } },
 						h('button', {
-							type: 'button', class: 'small ghost', text: 'Restore default bots',
+							type: 'button', class: 'small ghost', text: 'Restore Default Bots',
 							onclick: () => {
 								usersIn.value = S.data.default_bots || '';
 								patchLook(src, { hide_users: usersIn.value }, { immediate: true });
@@ -4511,22 +4639,25 @@ function buildChatFiltersSection(src) {
 					),
 				), 'stack',
 			),
-			makeToggleRow('Hide !commands', null,
+			...[['hide_twitch', 'Hide on Twitch', 'username1, username2'], ['hide_kick', 'Hide on Kick', 'username1, username2'], ['hide_youtube', 'Hide on YouTube', '@handle1, @handle2']]
+				.map(([k, label, ph]) => {
+					const inp = h('input', { type: 'text', value: cfg[k] || '', placeholder: ph, spellcheck: false, autocomplete: 'off', 'aria-label': label,
+						oninput: () => patchLook(src, { [k]: inp.value }) });
+					return makeRow(label, null, inp);
+				}),
+			makeToggleRow('Hide !Commands', null,
 				cfg.hide_commands !== false, (v) => patchLook(src, { hide_commands: v }, { immediate: true })),
-			makeToggleRow('Hide messages with links', null,
+			makeToggleRow('Hide Messages with Links', null,
 				!!cfg.hide_links, (v) => patchLook(src, { hide_links: v }, { immediate: true })),
-			makeRow('Blocked words', 'Comma-separated.', wordsIn, 'stack'),
-			makeSegRow('When a blocked word appears', null, [
-				['hide', 'Hide message'],
-				['mask', 'Turn into ***'],
-			], cfg.words_mode === 'censor' ? 'mask' : (cfg.words_mode || 'hide'), (v) => patchLook(src, { words_mode: v }, { immediate: true })),
+			makeRow('Blocked Words', 'Comma-separated.', wordsIn, 'stack'),
+			wordAction,
 		),
 	);
 
 	return [
 		h('div', { class: 'sec-head' },
 			h('div', {},
-				h('h2', { class: 'sec-title', text: 'Filters & CSS' }),
+				h('h2', { class: 'sec-title', text: 'Filters' }),
 				null,
 			),
 		),
@@ -4539,12 +4670,12 @@ function buildChatFiltersSection(src) {
 function buildAccountCard(src) {
 	const acct = S.data.account;
 	const ytState = {
-		on_air: 'Reading your live chat',
-		looking: 'Waiting for you to go live',
-		idle: 'Looks for your live stream once OBS streams',
-		quota: 'Paused: today’s YouTube allowance is used up',
-		not_enabled: 'Turn on live streaming in YouTube Studio',
-		error: 'YouTube refused. Trying again soon',
+		on_air: 'Reading live chat',
+		looking: 'Waiting for live stream',
+		idle: 'Connects when OBS goes live',
+		quota: 'Paused — daily YouTube quota reached',
+		not_enabled: 'Enable live streaming in YouTube Studio',
+		error: 'Connection failed — retrying',
 	}[acct.youtube_chat] || 'Connecting…';
 
 	// One card per platform. One sign-in serves OBSPETS and Sintools: a platform signed in with in
@@ -4559,7 +4690,7 @@ function buildAccountCard(src) {
 		const missing = connected ? acct[pf + '_missing'] : '';
 		const sub = connected ? null
 			: theirs ? h('span', {}, 'Signed in as ', h('b', { text: theirs }), ' in Sintools.')
-			: h('span', { class: 'muted', text: o.what + (acct.both ? ' Signs in Sintools too.' : '') });
+			: h('span', { class: 'muted', text: o.what + (acct.both ? ' Shared with Sintools.' : '') });
 		let label, primary;
 		if (connected) {
 			label = missing ? `Re-authorize ${name}` : shared ? '' : `Reconnect ${name}`;
@@ -4574,8 +4705,8 @@ function buildAccountCard(src) {
 				h('span', { class: 'pstatus' + (o.live ? ' live' : ''), text: connected ? o.status : 'Not linked' }),
 			),
 			h('div', { class: 'platform-user' }, connected ? o.shown : sub),
-			connected && shared ? h('div', { class: 'small muted', text: 'Signed in in Sintools. One sign-in for both.' }) : null,
-			theirs ? h('div', { class: 'small muted', text: `Allow OBSPETS to use it too: ${name} asks once more.` }) : null,
+			connected && shared ? h('div', { class: 'small muted', text: 'Shared with Sintools.' }) : null,
+			theirs ? h('div', { class: 'small muted', text: `Confirm once on ${name} to enable in OBSPETS.` }) : null,
 			...(o.extra || []),
 			missing ? h('div', { class: 'small', style: { color: 'var(--warn)' }, text: missing }) : null,
 			label ? h('div', { class: 'inline' },
@@ -4604,7 +4735,7 @@ function buildAccountCard(src) {
 	const ytCard = pfCard('youtube', 'YouTube', {
 		login: acct.yt_login, shown: acct.yt_name || acct.yt_login, live: acct.youtube_chat === 'on_air',
 		status: acct.youtube_live ? 'Linked' : 'Connecting…',
-		what: 'Subscribers, members, Super Chats & chat reactions. No channel points on YouTube.',
+		what: 'Subscribers, members, Super Chats & chat reactions (no channel points).',
 		extra: [
 			h('div', { class: 'small muted', text: ytConnected ? ytState : YT_DELETE_NOTE }),
 			h('div', { class: 'small muted', text: YT_LIMITED_NOTE }),
@@ -4632,10 +4763,13 @@ function buildAccountCard(src) {
 			text: 'Manage on sindruid.com ↗',
 		}) : h('span'),
 		acct.signed_in ? h('button', {
-			type: 'button', class: 'small danger', text: 'Sign out',
-			onclick: () => confirmModal('Sign out of OBSPETS?', 'This signs OBSPETS out in this OBS only' + (acct.both ? ', and Sintools out of what was signed in here' : '') + '. Your Stream Tools account keeps Twitch, Kick and YouTube, and other OBS stay signed in. To remove one from your account, disconnect it on sindruid.com. Your pet settings and custom characters are kept.', 'Sign out', () => {
-				runAction({ action: 'sign_out' }, { okToast: 'Signed out' });
-			}),
+			type: 'button', class: 'small danger', text: 'Sign Out',
+			onclick: () => confirmModal(
+				'Sign out of OBSPETS?',
+				'Signs out on this OBS instance' + (acct.both ? ' (and linked Sintools sessions)' : '') + '. Pet settings, custom characters, and your sindruid.com account links are kept.',
+				'Sign Out',
+				() => runAction({ action: 'sign_out' }, { okToast: 'Signed out' }),
+			),
 		}) : null,
 	);
 	kids.push(footActions);
@@ -4645,7 +4779,7 @@ function buildAccountCard(src) {
 
 	return h('div', { class: 'card' },
 		h('div', { class: 'card-hd' },
-			h('h3', { text: 'Connected accounts' }),
+			h('h3', { text: 'Connected Accounts' }),
 			h('span', { class: 'card-desc', text: `OBSPETS v${S.data.version || ''}` }),
 		),
 		h('div', { class: 'card-pad' }, ...kids),
@@ -4657,7 +4791,6 @@ function buildAccountSection(src) {
 		h('div', { class: 'sec-head' },
 			h('div', {},
 				h('h2', { class: 'sec-title', text: 'Account' }),
-				h('p', { class: 'sec-sub', text: 'One sign-in for every pet and chat source.' }),
 			),
 		),
 		buildAccountCard(src),
@@ -4667,19 +4800,18 @@ function buildAccountSection(src) {
 // ------------------------------------------------------------------ reset footer & modal
 
 function buildResetFooter(src) {
-	const what = src.kind === 'pet' ? 'pet' : 'chat box';
-	const kept = src.kind === 'pet' ? 'Your account and custom characters are kept.' : 'Your account is kept.';
+	const kept = src.kind === 'pet' ? 'Account and custom characters are kept.' : 'Account is kept.';
 	return h('div', { class: 'danger-zone' },
 		h('div', {},
-			h('div', { class: 'row-label', text: `Reset all settings for “${src.name}”` }),
-			h('div', { class: 'row-hint', text: `Puts every setting on this ${what} back to how it was when you first added it. ${kept}` }),
+			h('div', { class: 'row-label', text: `Reset “${src.name}”` }),
+			h('div', { class: 'row-hint', text: `Restores all settings to defaults. ${kept}` }),
 		),
 		h('button', {
-			type: 'button', class: 'danger small', text: 'Reset settings…',
+			type: 'button', class: 'danger small', text: 'Reset Settings…',
 			onclick: () => confirmModal(
-				`Reset all settings for “${src.name}”?`,
-				`Every setting you changed on this ${what} goes back to its default. This can’t be undone. ${kept}`,
-				'Reset settings',
+				`Reset “${src.name}” to defaults?`,
+				`This cannot be undone. ${kept}`,
+				'Reset Settings',
 				() => runAction({ action: 'reset_defaults', source: src.name }, { okToast: `“${src.name}” reset to defaults` }),
 				{ danger: true, typeToConfirm: src.name },
 			),
@@ -4821,7 +4953,7 @@ async function start() {
 		$('#emptyState').hidden = false;
 		$('#emptyState').replaceChildren(h('div', { class: 'empty-box' },
 			h('h2', { text: 'Open Settings from OBS' }),
-			h('p', { text: 'Open your OBSPETS or Sintools Chat source properties in OBS and click “Open settings” (or Tools → OBSPETS: Settings).' }),
+			h('p', { text: 'Tools → OBSPETS: Settings, or “Open Settings” in a source’s properties.' }),
 		));
 		return;
 	}
@@ -4834,8 +4966,8 @@ async function start() {
 		$('#app').hidden = true;
 		$('#emptyState').hidden = false;
 		$('#emptyState').replaceChildren(h('div', { class: 'empty-box' },
-			h('h2', { text: "Couldn't reach OBS" }),
-			h('p', { text: `Make sure OBS Studio is still running. (${err.message})` }),
+			h('h2', { text: 'Could not reach OBS' }),
+			h('p', { text: `OBS Studio is not responding (${err.message}).` }),
 			h('div', { class: 'empty-actions' },
 				h('button', { type: 'button', class: 'primary', text: 'Retry', onclick: () => location.reload() }),
 			),

@@ -1456,7 +1456,7 @@ void Hub::automod_state(HubStatus &s)
 {
 	bool any = std::any_of(profiles_.begin(), profiles_.end(), [](const auto &kv) { return kv.second.on && kv.second.allow_delete; });
 	// every platform it's signed in with lacks the permission to delete
-	auto lacks = [](const std::string &missing) { return missing.find("Auto mod") != std::string::npos; };
+	auto lacks = [](const std::string &missing) { return missing.find("Auto Mod") != std::string::npos; }; // (the *_SCOPES name below)
 	bool may = (acct_.twitch.on() && !lacks(twitch_missing_)) || (acct_.kick.on() && !lacks(kick_missing_)) ||
 		   (acct_.youtube.on() && !lacks(youtube_missing_));
 	// a message no check has answered for a while (the AI or sindruid.com keeps failing)
@@ -2923,16 +2923,16 @@ static const std::pair<const char *, const char *> TWITCH_SCOPES[] = {
 	{"channel:read:redemptions", "channel points"},
 	{"channel:manage:redemptions", "making the channel-point reward"},
 	{"user:read:chat", "chat reactions"},
-	{"moderator:manage:chat_messages", "Auto mod"},
+	{"moderator:manage:chat_messages", "Auto Mod"},
 };
 static const std::pair<const char *, const char *> KICK_SCOPES[] = {
 	{"channel:rewards:read", "channel points"},
 	{"channel:rewards:write", "making the channel-point reward"},
-	{"moderation:chat_message:manage", "Auto mod"},
+	{"moderation:chat_message:manage", "Auto Mod"},
 };
 static const std::pair<const char *, const char *> YT_SCOPES[] = {
 	{"https://www.googleapis.com/auth/youtube.readonly", "alerts and chat reactions"},
-	{"https://www.googleapis.com/auth/youtube.force-ssl", "Auto mod"},
+	{"https://www.googleapis.com/auth/youtube.force-ssl", "Auto Mod"},
 };
 
 // A sign-in made before OBSPETS needed a permission doesn't have it, and what needs it fails

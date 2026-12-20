@@ -17,20 +17,20 @@
 	const OPTIONS = [
 		{
 			id: 'scenes',
-			label: 'Also take my pets and OBSPETS Chats out of my scenes',
-			hint: 'In every scene collection. Left in, they stay in your scenes and show nothing, so they come back with their settings if you install it again.',
+			label: 'Remove OBSPETS pets from all scenes',
+			hint: 'Every scene collection. Chat sources stay. If unchecked, pets stay in your scenes and come back if you reinstall.',
 		},
 		{
 			id: 'files',
-			label: 'Also delete my settings and characters',
-			hint: 'Your own characters, the Auto mod log and the rest of its saved files. Left off, they’re kept for if you install it again.',
+			label: 'Delete saved settings and custom characters',
+			hint: 'Custom characters, Auto Mod logs and all other saved OBSPETS data.',
 		},
 	];
 	const STEPS = [
-		['permission', 'Windows asks for permission'],
-		['cleaning', 'Your pets and chats come out of your scenes'],
-		['closing', 'OBS closes'],
-		['removing', `${NAME} is removed and OBS opens again without it`],
+		['permission', 'Approve Windows prompt'],
+		['cleaning', 'Remove pets from scenes'],
+		['closing', 'Close OBS'],
+		['removing', `Uninstall ${NAME} and restart OBS`],
 	];
 
 	let st = null;        // the plugin's last answer
@@ -144,39 +144,40 @@
 			dlg.append(
 				el('h2', { id: 'uniTitle', text: `Uninstalling ${NAME}` }),
 				steps(3),
-				el('p', { class: 'upd-sub uni-done', text: `OBS closed, and ${NAME} is being removed. OBS opens again by itself in a few seconds, without it. You can close this page.` }),
+				el('p', { class: 'upd-sub uni-done', text: `OBS closed and ${NAME} is being removed. OBS will restart automatically in a few seconds. You can close this tab.` }),
 			);
 		} else if (mine && busy(s.u_phase)) {
 			const at = s.u_phase === 'permission' ? 0 : s.u_phase === 'cleaning' ? 1 : 2;
 			dlg.append(el('h2', { id: 'uniTitle', text: `Uninstalling ${NAME}` }), steps(at, s));
 		} else if (s.u_phase === 'error' || startError) {
 			dlg.append(
-				el('h2', { id: 'uniTitle', text: `${NAME} wasn't uninstalled` }),
-				el('p', { class: 'upd-sub', text: startError || s.u_error || 'Something went wrong.' }),
+				el('h2', { id: 'uniTitle', text: `${NAME} uninstall failed` }),
+				el('p', { class: 'upd-sub', text: startError || s.u_error || 'Unknown error.' }),
+				s.u_blocked && !s.manual ? el('div', { class: 'upd-note warn', text: s.u_blocked }) : null,
 				el('div', { class: 'upd-actions' },
 					el('button', { type: 'button', text: 'Close', onclick: hide }),
-					s.manual ? null : el('button', { type: 'button', class: 'uni-danger', text: 'Try again', disabled: !!s.u_blocked || starting, onclick: () => { startError = ''; call({ do: 'dismiss' }, { method: 'POST' }).catch(() => {}).then(start); } })),
+					s.manual ? null : el('button', { type: 'button', class: 'uni-danger', text: 'Try Again', disabled: !!s.u_blocked || starting, onclick: () => { startError = ''; call({ do: 'dismiss' }, { method: 'POST' }).catch(() => {}).then(start); } })),
 			);
 		} else if (s.manual) {
 			dlg.append(
 				el('h2', { id: 'uniTitle', text: `Uninstall ${FULL}` }),
-				el('p', { class: 'upd-sub', text: `This copy of ${NAME} was installed by hand, so remove it by hand:` }),
+				el('p', { class: 'upd-sub', text: `This copy of ${NAME} was installed manually. To remove it:` }),
 				el('ol', { class: 'upd-list uni-howto' },
-					el('li', { text: 'Close OBS (File, then Exit).' }),
-					el('li', {}, 'Delete this folder: ', el('code', { text: s.folder || '' })),
-					el('li', {}, 'To remove its settings and characters too, delete ', el('code', { text: s.config_folder || '' }), '.')),
+					el('li', { text: 'Close OBS (File → Exit).' }),
+					el('li', {}, 'Delete plugin folder: ', el('code', { text: s.folder || '' })),
+					el('li', {}, 'Optional: delete settings folder: ', el('code', { text: s.config_folder || '' }))),
 				el('div', { class: 'upd-actions' },
 					el('button', { type: 'button', text: 'Close', onclick: hide }),
-					el('button', { type: 'button', class: 'primary', text: 'Open the folder', onclick: openFolder })),
+					el('button', { type: 'button', class: 'primary', text: 'Open Plugin Folder', onclick: openFolder })),
 			);
 		} else if (!st) {
-			dlg.append(el('h2', { id: 'uniTitle', text: `Uninstall ${FULL}` }), el('p', { class: 'upd-sub', text: 'Asking OBS…' }),
+			dlg.append(el('h2', { id: 'uniTitle', text: `Uninstall ${FULL}` }), el('p', { class: 'upd-sub', text: 'Connecting to OBS…' }),
 				el('div', { class: 'upd-actions' }, el('button', { type: 'button', text: 'Cancel', onclick: hide })));
 		} else {
 			const why = s.u_blocked || '';
 			dlg.append(
 				el('h2', { id: 'uniTitle', text: `Uninstall ${FULL}?` }),
-				el('p', { class: 'upd-sub', text: `OBS closes, ${NAME} is removed, and OBS opens again by itself, without it. It also signs this OBS out; your Stream Tools account and its credit stay. Windows asks for permission first: click Yes.` }),
+				el('p', { class: 'upd-sub', text: `OBS closes, this PC is signed out, ${NAME} is removed, and OBS restarts. Your Stream Tools account and credit are kept.` }),
 				el('div', { class: 'uni-options' }, OPTIONS.map((o) => el('label', { class: 'uni-option' },
 					el('input', { type: 'checkbox', checked: picked[o.id], onchange: (e) => { picked[o.id] = e.target.checked; } }),
 					el('span', {}, el('span', { class: 'uni-label', text: o.label }), el('span', { class: 'uni-hint', text: o.hint }))))),
@@ -184,18 +185,18 @@
 			if (why) dlg.append(el('div', { class: 'upd-note warn', text: why }));
 			dlg.append(el('div', { class: 'upd-actions' },
 				el('button', { type: 'button', text: 'Cancel', onclick: hide }),
-				el('button', { type: 'button', class: 'uni-danger', text: starting ? 'Starting…' : 'Uninstall and restart OBS', disabled: !!why || starting, onclick: start })));
+				el('button', { type: 'button', class: 'uni-danger', text: starting ? 'Starting…' : 'Uninstall & Restart OBS', disabled: !!why || starting, onclick: start })));
 		}
 		overlay.replaceChildren(dlg);
 	}
 
 	function steps(at, s = {}) {
-		const list = STEPS.filter(([id]) => id !== 'cleaning' || picked.scenes);
+		const list = STEPS.filter(([id]) => id !== 'cleaning' || picked.scenes || s.u_phase === 'cleaning');
 		const now = list.findIndex(([id]) => id === STEPS[at][0]);
 		return el('ol', { class: 'upd-steps' }, list.map(([id, text], i) => {
 			const li = el('li', { class: i < now ? 'done' : i === now ? 'now' : '' }, el('span', { class: 'upd-mark' }), el('span', { class: 'upd-step', text }));
-			if (i === now && id === 'permission') li.append(el('div', { class: 'upd-detail muted', text: 'Click Yes in the Windows prompt. Not seeing it? Look for a flashing shield in the taskbar.' }));
-			if (i === now && id === 'closing') li.append(el('div', { class: 'upd-detail muted', text: s.u_hint || 'OBS saves your scenes and closes.' }));
+			if (i === now && id === 'permission') li.append(el('div', { class: 'upd-detail muted', text: 'Click Yes in the Windows prompt. If you don\'t see it, check the taskbar.' }));
+			if (i === now && id === 'closing') li.append(el('div', { class: 'upd-detail muted', text: s.u_hint || 'Saving scenes and closing OBS…' }));
 			return li;
 		}));
 	}

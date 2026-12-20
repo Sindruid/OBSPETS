@@ -149,6 +149,7 @@ bool obs_module_load(void)
 	obs_frontend_add_event_callback(on_event, nullptr);
 	obs_frontend_add_tools_menu_item("OBSPETS: Add a pet to this scene", add_pet, nullptr);
 	obs_frontend_add_tools_menu_item("OBSPETS: Settings", [](void *) { open_settings(); }, nullptr);
+	chat_server::start_if_used();   // (a page left open reconnects after OBS restarts)
 	obs_log(LOG_INFO, "loaded (version %s), backend %s", PLUGIN_VERSION, Hub::backend().c_str());
 	return true;
 }

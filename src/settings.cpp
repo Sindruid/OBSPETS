@@ -803,6 +803,29 @@ HttpResp handle_action(const HttpReq &r)
 		return json_resp("{\"ok\":true,\"png\":" + jstr(QByteArray::fromStdString(png).toBase64().toStdString()) + ",\"pending\":" + (pending ? "true" : "false") + "}");
 	}
 
+	if (act == "set_automod") {
+		// {on, cats: ["bots", ...]}: the account's Auto Mod (only known category names go through)
+		static const std::set<std::string> CATS = {"bots", "scams", "slurs", "threats", "sexual", "self_promo", "flooding"};
+		std::vector<std::string> cats;
+		obs_data_array_t *arr = obs_data_get_array(d.get(), "cats");
+		for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
+			obs_data_t *it = obs_data_array_item(arr, i);
+			std::string k = str(it, "value");
+			obs_data_release(it);
+			if (CATS.count(k) && std::find(cats.begin(), cats.end(), k) == cats.end())
+				cats.push_back(k);
+		}
+		obs_data_array_release(arr);
+		Hub::get().set_automod(obs_data_get_bool(d.get(), "on"), cats);
+		return json_resp("{\"ok\":true}");
+	}
+	if (act == "set_reacting") {
+		// {on, gap, daily_cap}: the account's reactions to chat (Hub clamps the numbers)
+		Hub::get().set_reacting(obs_data_get_bool(d.get(), "on"), (int)obs_data_get_int(d.get(), "gap"),
+					(int)obs_data_get_int(d.get(), "daily_cap"));
+		return json_resp("{\"ok\":true}");
+	}
+
 	// Actions targeting a specific source
 	if (source.empty())
 		return fail(400, "missing source");
@@ -865,28 +888,6 @@ HttpResp handle_action(const HttpReq &r)
 		o += std::string(",\"automod_only\":") + (t.prof.automod_only ? "true" : "false");
 		o += std::string(",\"allow_delete\":") + (t.prof.allow_delete ? "true" : "false");
 		return json_resp(o + "}");
-	}
-	if (act == "set_automod") {
-		// {on, cats: ["bots", ...]}: the account's Auto mod (only known category names go through)
-		static const std::set<std::string> CATS = {"bots", "scams", "slurs", "threats", "sexual", "self_promo", "flooding"};
-		std::vector<std::string> cats;
-		obs_data_array_t *arr = obs_data_get_array(d.get(), "cats");
-		for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
-			obs_data_t *it = obs_data_array_item(arr, i);
-			std::string k = str(it, "value");
-			obs_data_release(it);
-			if (CATS.count(k) && std::find(cats.begin(), cats.end(), k) == cats.end())
-				cats.push_back(k);
-		}
-		obs_data_array_release(arr);
-		Hub::get().set_automod(obs_data_get_bool(d.get(), "on"), cats);
-		return json_resp("{\"ok\":true}");
-	}
-	if (act == "set_reacting") {
-		// {on, gap, daily_cap}: the account's reactions to chat (Hub clamps the numbers)
-		Hub::get().set_reacting(obs_data_get_bool(d.get(), "on"), (int)obs_data_get_int(d.get(), "gap"),
-					(int)obs_data_get_int(d.get(), "daily_cap"));
-		return json_resp("{\"ok\":true}");
 	}
 	if (act == "check_reward" || act == "make_reward") {
 		// {source, kind}: kind is one of REWARD_KINDS ("pet" when it's missing)
@@ -986,14 +987,14 @@ static std::string sign_in_page(const std::string &pf)
 {
 	std::string name = pf == "kick" ? "Kick" : pf == "youtube" ? "YouTube" : "Twitch";
 	std::string note = pf == "youtube" ? "<p class=note>Google's delete permission sounds broad: OBSPETS only uses it to delete chat "
-					     "spam. Untick it and Auto mod just flags spam.</p>"
+					     "spam. Untick it and Auto Mod only flags spam.</p>"
 					   : "";
 	return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
 	       "<title>Sign in with " + name + " · OBSPETS</title><style>"
 	       "body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111;color:#ddd;"
 	       "font:15px/1.5 system-ui,sans-serif}main{max-width:420px;padding:24px;text-align:center}"
 	       ".note{color:#999;font-size:13px}.err{color:#f08a6c}</style></head><body><main>"
-	       "<p id=msg>Opening the " + name + " sign-inâ¦</p>" + note +
+	       "<p id=msg>Opening " + name + " sign-in&hellip;</p>" + note +
 	       "</main><script>"
 	       "const k=new URLSearchParams(location.search).get('k'),msg=document.getElementById('msg'),t0=Date.now();"
 	       "(async function poll(){"
@@ -1082,11 +1083,13 @@ std::string sign_in_link(const std::string &platform)
 	return chat_server::base_url() + "/settings/api/sign-in?k=" + chat_server::key() + "&pf=" + platform;
 }
 
-void open_settings(const std::string &kind, const std::string &name)
+void open_settings(const std::string &kind, const std::string &name, const std::string &section)
 {
 	if (!chat_server::start())
 		return;
 	std::string url = chat_server::base_url() + "/settings/?k=" + chat_server::key();
+	if (!section.empty())
+		url += "&s=" + section;
 	if (!kind.empty() && !name.empty())
 		url += "#" + kind + ":" + url_encode(name);
 	open_url(url);

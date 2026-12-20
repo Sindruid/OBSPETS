@@ -20,8 +20,8 @@ void settings_obs_phase(ObsPhase p);
 ObsPhase settings_obs_phase();
 
 // opens the settings page in the default browser, optionally focused on one source
-// (kind: "pet" or "chat", name: the OBS source's name; empty opens the first source)
-void open_settings(const std::string &kind = "", const std::string &name = "");
+// (kind: "pet" or "chat", name: the OBS source's name; empty opens the first source) and section `section`
+void open_settings(const std::string &kind = "", const std::string &name = "", const std::string &section = "");
 // the settings page's address (with its key), on source `kind`:`name` and section `section` if given
 // ("account", "automod"...); "" if the loopback server won't start
 std::string settings_url(const std::string &kind, const std::string &name, const std::string &section = "");

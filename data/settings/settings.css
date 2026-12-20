@@ -295,6 +295,11 @@ input[type=range]::-moz-range-thumb {
 	background: transparent; border: 0; border-left: 2px solid transparent; padding: 9px 12px;
 	color: var(--muted); font-size: 13px;
 }
+.rail-nav .rail-group {
+	font-size: 10.5px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase;
+	color: var(--faint); padding: 10px 12px 4px; border-top: 1px solid var(--line);
+}
+.rail-nav .rail-group:first-child { border-top: 0; padding-top: 8px; }
 .rail-nav button + button { border-top: 1px solid var(--line); }
 .rail-nav button:hover { background: var(--panel2); color: var(--text); }
 .rail-nav button.on {
@@ -336,6 +341,9 @@ input[type=range]::-moz-range-thumb {
 }
 .sec-title { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.03em; }
 .sec-sub { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+/* a heading inside a section, over a group of cards (Reactions & Rewards: Channel Point Rewards) */
+.sec-head.sub { justify-content: flex-start; align-items: baseline; margin-top: 8px; }
+.sec-head.sub .sub-title { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.02em; }
 
 .card {
 	background: var(--panel); border: 1px solid var(--line);
@@ -346,7 +354,9 @@ input[type=range]::-moz-range-thumb {
 }
 .card-hd h3 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
 .card-hd .card-desc { color: var(--muted); font-size: 12px; }
-.card-body { padding: 4px 16px 12px; }
+.card-body { padding: 4px 16px; }
+.card-body:empty { padding: 0; }
+.card-body > .info-box, .card-body > .am-live, .card-body > .am-promise, .card-body > .am-state { margin: 10px 0; }
 .card-pad { padding: 14px 16px; }
 
 /* setting rows */
@@ -354,14 +364,31 @@ input[type=range]::-moz-range-thumb {
 	display: grid; grid-template-columns: minmax(180px, 1fr) minmax(220px, 340px);
 	gap: 16px; align-items: center; padding: 12px 0;
 }
-.row-item + .row-item { border-top: 1px solid var(--line); }
+.row-item:not([hidden]) ~ .row-item:not([hidden]) { border-top: 1px solid var(--line); }
 .row-item.stack { grid-template-columns: 1fr; gap: 8px; }
 .row-item.toggle-row { grid-template-columns: 1fr auto; }
 .row-label { font-size: 14px; font-weight: 500; }
+.row-hint:empty { display: none; }
+.row-hint.warn { color: var(--warn); }
 .row-hint { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
 .row-ctrl { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }
+.row-ctrl.mirror-ctrl { flex-wrap: nowrap; gap: 10px; }
+.row-ctrl.mirror-ctrl select { width: auto; padding: 4px 8px; font-size: 12.5px; }
 .row-item.stack .row-ctrl { justify-content: flex-start; }
 .row-btns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+
+/* inline Show on Screen bar (Pets & Stream Chat — matches Sintools) */
+.sm-bar {
+	display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+	padding: 10px 14px;
+	border: 1px solid var(--line2); background: var(--panel);
+}
+.sm-bar.on { border-color: var(--accent-line); }
+.sm-bar-title { font-size: 13.5px; font-weight: 600; }
+.sm-bar-meta { font-size: 12px; color: var(--muted); margin-top: 1px; }
+.sm-bar-meta.warn { color: var(--warn); }
+.sm-bar-ctls { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+.sm-bar-ctls select { width: auto; padding: 4px 8px; font-size: 12px; max-width: 190px; }
 
 /* slider row */
 .slider-wrap { display: flex; align-items: center; gap: 10px; width: 100%; }
@@ -584,7 +611,8 @@ input.slider-val:focus { border-color: var(--accent); }
 	.layout { grid-template-columns: 1fr; padding: 16px 16px 60px; gap: 20px; }
 	.rail { position: static; }
 	.row-item { grid-template-columns: 1fr; gap: 8px; }
-	.row-ctrl, .color-wrap { justify-content: flex-start; }
+	.row-ctrl, .color-wrap, .reward-pics { justify-content: flex-start; }
+	.sm-bar-ctls { margin-left: 0; }
 	.platform-grid, .cols2 { grid-template-columns: 1fr; }
 	.top { flex-wrap: wrap; }
 }
@@ -730,6 +758,21 @@ body.obs-gone #banners, body.obs-gone #app, body.obs-gone #emptyState, body.obs-
 body:not(.obs-gone) #obsGone { display: none; }
 
 /* a channel-point reward's picture, shown the way Twitch shows it: on the reward's color */
+.reward-icon-details { border-top: 1px solid var(--line); padding: 10px 0; }
+.reward-icon-details summary {
+	display: flex; align-items: center; gap: 10px; cursor: pointer;
+	font-size: 13px; color: var(--muted); list-style: none; user-select: none;
+}
+.reward-icon-details summary::-webkit-details-marker { display: none; }
+.reward-icon-details summary:hover { color: var(--text); }
+.reward-icon-details summary::before { content: "▸"; font-size: 12px; color: var(--faint); width: 10px; }
+.reward-icon-details[open] summary::before { content: "▾"; }
+.reward-icon-details .reward-mini {
+	width: 22px; height: 22px; border-radius: 4px; display: inline-grid; place-items: center; flex: none;
+}
+.reward-icon-details .reward-mini img { width: 16px; height: 16px; image-rendering: pixelated; }
+.reward-icon-details .reward-icon-body { padding-top: 10px; }
+.reward-icon-details .row-item { border-top: 0; padding: 6px 0 4px; }
 .reward-pics { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
 .reward-pic { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .reward-pic-bg { width: 72px; height: 72px; border-radius: 8px; display: grid; place-items: center; }

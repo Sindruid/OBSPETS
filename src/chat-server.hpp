@@ -37,6 +37,7 @@ HttpResp signin_return(const HttpReq &r);
 
 namespace chat_server {
 bool start();   // once; later calls return whether it runs
+void start_if_used();   // module load: start() if a page (settings, editor) was opened here before
 void stop();
 bool is_stopping();
 int port();

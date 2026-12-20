@@ -25,19 +25,19 @@ const KEY = new URLSearchParams(location.search).get('k') || '';
 // `what`: what the pet uses it for, short enough for a tile. `group`: "reaction" ones never borrow
 // another: the reactions that need one stay off until the character has it, or names a stand-in.
 const ANIMS = [
-	{ k: 'idle', name: 'Idle', what: 'Standing about. The rest borrow it', req: true },
+	{ k: 'idle', name: 'Idle', what: 'Default stance (fallback for others)', req: true },
 	{ k: 'look', name: 'Look', what: 'Watching chat and alerts' },
-	{ k: 'walk', name: 'Walk', what: 'Wandering, going to chat' },
-	{ k: 'run', name: 'Run', what: 'Zoomies, raids, dashes' },
-	{ k: 'sleep', name: 'Sleep', what: "Naps, z's float up" },
-	{ k: 'paw', name: 'Swat', what: 'Swats, play, ripping lines' },
-	{ k: 'clean', name: 'Content', what: 'Pleased: grooming, panting' },
-	{ k: 'clean2', name: 'Content 2', what: 'Idling, soaking up hearts' },
-	{ k: 'stretch', name: 'Stretch', what: 'Before naps, snubbing chat' },
-	{ k: 'call', name: 'Call', what: 'A bark or meow, with the sound' },
+	{ k: 'walk', name: 'Walk', what: 'Wandering and approaching chat' },
+	{ k: 'run', name: 'Run', what: 'Zoomies, raids, and dashes' },
+	{ k: 'sleep', name: 'Sleep', what: 'Napping' },
+	{ k: 'paw', name: 'Swat', what: 'Swatting, playing, ripping messages' },
+	{ k: 'clean', name: 'Content', what: 'Happy, grooming, or panting' },
+	{ k: 'clean2', name: 'Content 2', what: 'Alternate happy / petted idle' },
+	{ k: 'stretch', name: 'Stretch', what: 'Stretching before naps or ignoring chat' },
+	{ k: 'call', name: 'Call', what: 'Bark or meow during voice sounds' },
 	{ k: 'beg', name: 'Beg', what: 'Begging chat', group: 'reaction' },
-	{ k: 'scared', name: 'Scared', what: 'Startled, scared off', group: 'reaction' },
-	{ k: 'angry', name: 'Angry', what: 'Cross at chat', group: 'reaction' },
+	{ k: 'scared', name: 'Scared', what: 'Startled or scared', group: 'reaction' },
+	{ k: 'angry', name: 'Angry', what: 'Angry at chat', group: 'reaction' },
 ];
 // The chat reactions each one is needed for (the plugin's REACT_NEEDS): off without it
 const NEEDED_BY = {
@@ -50,14 +50,14 @@ const FALLBACK = {
 	stretch: 'clean', call: 'look', beg: 'look', scared: 'look', angry: 'scared',
 };
 const POSES = [
-	{ k: 'crouch', name: 'Crouch', what: 'Before a jump or pounce', fb: 'idle' },
-	{ k: 'rise', name: 'Rise', what: 'Going up', fb: 'crouch' },
-	{ k: 'fall', name: 'Fall', what: 'Coming down', fb: 'rise' },
-	{ k: 'land', name: 'Land', what: 'Touching down', fb: 'crouch' },
+	{ k: 'crouch', name: 'Crouch', what: 'Before jumping or pouncing', fb: 'idle' },
+	{ k: 'rise', name: 'Rise', what: 'Jumping up', fb: 'crouch' },
+	{ k: 'fall', name: 'Fall', what: 'Falling down', fb: 'rise' },
+	{ k: 'land', name: 'Land', what: 'Landing', fb: 'crouch' },
 	// not a jump: the frame its 3D self is made from when the spin reward is redeemed (one frame)
-	{ k: 'spin', name: '3D spin', what: 'The spin reward: the frame its 3D self is made from', fb: 'idle', group: 'spin' },
+	{ k: 'spin', name: '3D Spin', what: 'Source frame extruded for the OIIA Spin reward', fb: 'idle', group: 'spin' },
 	// not a jump either: held while it flies, wings out (a pet set to fly; without it, rise and fall)
-	{ k: 'fly', name: 'Fly', what: 'Flying, wings out (a pet set to fly)', fb: 'rise' },
+	{ k: 'fly', name: 'Fly', what: 'Held in mid-air while flying', fb: 'rise' },
 ];
 // words in a file name that say which slot it is ("cat_walk.png", "Run-Sheet.gif")
 const SLOT_WORDS = {
@@ -71,30 +71,30 @@ const SLOT_WORDS = {
 };
 
 const VOICE = [
-	{ k: 'pet', name: 'Petted', what: 'Channel-point pets, love from chat (plays while asleep too)' },
-	{ k: 'notice', name: 'Notices', what: 'A follow, bits, a raid starting, a greeting' },
-	{ k: 'cheer', name: 'Happy', what: "A sub, a gift, a raid's welcome" },
-	{ k: 'question', name: 'Curious', what: 'Curious, a hello, startled' },
-	{ k: 'plead', name: 'Begging', what: 'Wants attention' },
+	{ k: 'pet', name: 'Petted', what: 'Pet reward and hearts from chat (also plays while asleep)' },
+	{ k: 'notice', name: 'Notices', what: 'Follow, Bits, raid start, and greetings' },
+	{ k: 'cheer', name: 'Happy', what: 'Sub, gift sub, and raid welcome' },
+	{ k: 'question', name: 'Curious', what: 'Curious, greeting, or startled' },
+	{ k: 'plead', name: 'Begging', what: 'Begging for attention' },
 	{ k: 'angry', name: 'Angry', what: 'Angry or scared' },
 ];
 const FOLEY = [
-	{ k: 'swipe', name: 'Swipe', what: 'Each swat' },
-	{ k: 'land', name: 'Land', what: 'Landing a jump' },
-	{ k: 'pounce', name: 'Pounce', what: 'A heavier landing' },
-	{ k: 'fling', name: 'Fling', what: 'A chat message it yanked, flying off' },
-	{ k: 'pop', name: 'Pop', what: '…and bursting, and a hat going on or off' },
-	{ k: 'party', name: 'Party', what: 'A raid’s confetti' },
-	{ k: 'bounce', name: 'Bounce', what: 'A viewer’s ball bouncing and being batted' },
-	{ k: 'scan', name: 'Scan', what: 'The spin reward: it’s scanned into 3D' },
-	{ k: 'spin', name: 'Spin', what: 'The spin reward’s chant, one cycle (10.2 s) while it spins' },
-	{ k: 'flap', name: 'Flap', what: 'Taking off, for a pet that flies' },
+	{ k: 'swipe', name: 'Swipe', what: 'Swat motion' },
+	{ k: 'land', name: 'Land', what: 'Normal landing' },
+	{ k: 'pounce', name: 'Pounce', what: 'Heavy landing' },
+	{ k: 'fling', name: 'Fling', what: 'Yanked chat message flying off' },
+	{ k: 'pop', name: 'Pop', what: 'Message burst and hat equip/remove' },
+	{ k: 'party', name: 'Party', what: 'Raid confetti' },
+	{ k: 'bounce', name: 'Bounce', what: 'Ball bouncing and being batted' },
+	{ k: 'scan', name: 'Scan', what: '3D scan during spin reward' },
+	{ k: 'spin', name: 'Spin', what: 'Spin reward chant (10.2s loop)' },
+	{ k: 'flap', name: 'Flap', what: 'Wing takeoff' },
 ];
 const ROLES = [...VOICE, ...FOLEY];
 const isVoice = (r) => VOICE.some((v) => v.k === r);
 const LUFS_VOICE = -38, LUFS_FOLEY = -41;
 // The sound sets that come with OBSPETS (data/sounds/<set>/). A set without a role uses "default"'s.
-const SOUND_SETS = { default: 'Soft (suits any pet)', cat: 'Cat', dog: 'Dog', none: 'None' };
+const SOUND_SETS = { default: 'Soft (Default)', cat: 'Cat', dog: 'Dog', none: 'None' };
 const setName = (k) => SOUND_SETS[k] || k[0].toUpperCase() + k.slice(1);
 const soundSet = () => (S.pack && S.pack.sound_set) || 'default';
 // the built-in files a role plays: [set, files] (files empty: none)
@@ -106,10 +106,10 @@ function builtin(role, set = soundSet()) {
 
 const COLORS = [
 	{ k: 'heart', name: 'Hearts', g: 'heart', def: '#c42a1f' }, { k: 'glint', name: 'Heart shine', g: 'heart', def: '#ece4de' },
-	{ k: 'bang', name: 'Alert “!”', g: 'bang', def: '#f8c934' }, { k: 'anger', name: 'Anger mark', g: 'anger', def: '#db3329' },
-	{ k: 'mark', name: '“?”', g: 'what', def: '#ece4de' }, { k: 'dots', name: '“…”', g: 'dots', def: '#ece4de' }, { k: 'note', name: 'Music notes', g: 'note', def: '#f8c934' },
-	{ k: 'note2', name: 'Music notes 2', g: 'note', def: '#ece4de' }, { k: 'spark', name: 'Sparks', g: 'spark', def: '#ece4de' },
-	{ k: 'z', name: "Sleep z's", g: 'z', def: '#ece4de' },
+	{ k: 'bang', name: 'Alert “!”', g: 'bang', def: '#f8c934' }, { k: 'anger', name: 'Anger Mark', g: 'anger', def: '#db3329' },
+	{ k: 'mark', name: '“?”', g: 'what', def: '#ece4de' }, { k: 'dots', name: '“…”', g: 'dots', def: '#ece4de' }, { k: 'note', name: 'Music Notes', g: 'note', def: '#f8c934' },
+	{ k: 'note2', name: 'Music Notes 2', g: 'note', def: '#ece4de' }, { k: 'spark', name: 'Sparks', g: 'spark', def: '#ece4de' },
+	{ k: 'z', name: 'Sleep Zs', g: 'z', def: '#ece4de' },
 ];
 const GLYPHS = {
 	z: ['####', '..#.', '.#..', '####'], heart: ['.##.##.', '#######', '#######', '.#####.', '..###..', '...#...'],
@@ -120,13 +120,13 @@ const GLYPHS = {
 };
 
 const TESTS = [
-	['Alerts', [['follow', 'Someone follows'], ['sub', 'Someone subscribes'], ['gift:5', '5 gifted subs'], ['bits:100', '100 bits'],
-		['raid:8', 'A raid'], ['pet', 'A channel-point pet'], ['toy', 'A channel-point ball'], ['spin', 'The OIIA spin reward']]],
-	['Chat', [['mood:happy', 'Happy hop'], ['mood:love', 'Hearts'], ['mood:greet', 'Says hi'], ['mood:curious', 'Curious'],
+	['Alerts', [['follow', 'Follow'], ['sub', 'Sub'], ['gift:5', '5 Gifts'], ['bits:100', '100 Bits'],
+		['raid:8', 'Raid'], ['pet', 'Pet'], ['toy', 'Ball'], ['spin', 'OIIA Spin']]],
+	['Chat Moods', [['mood:happy', 'Happy hop'], ['mood:love', 'Hearts'], ['mood:greet', 'Says hi'], ['mood:curious', 'Curious'],
 		['mood:show_off', 'Shows off'], ['mood:play', 'Plays'], ['mood:zoomies', 'Zoomies'], ['mood:vibe', 'Bobs to music'],
 		['mood:beg', 'Begs'], ['mood:sleepy', 'Naps'], ['mood:judge', 'Unimpressed'], ['mood:angry', 'Angry'],
-		['mood:scared', 'Scared'], ['mood:swat_chat', 'Swats the chat']]],
-	['Moves', [['fly', 'Takes off (if it flies)']]],
+		['mood:scared', 'Scared'], ['mood:swat_chat', 'Swats chat']]],
+	['Movement', [['fly', 'Take Off (if flying enabled)']]],
 ];
 
 // ------------------------------------------------------------------ little helpers
@@ -628,10 +628,10 @@ async function save() {
 			await put(id, 'pack.json', JSON.stringify(S.pack, null, '\t'));
 			await post('done', { id });
 			const shown = S.packs.find((p) => p.id === id)?.on_stream;
-			setSaved('', shown ? 'Saved · live on your Pet' : 'Saved');
+			setSaved('', shown ? 'Saved · Active in OBS' : 'Saved');
 		} catch (e) {
-			setSaved('err', 'Not saved');
-			toast("Couldn't save: " + e.message + '. Is OBS still open?', true);
+			setSaved('err', 'Save failed');
+			toast('Save failed: ' + e.message + '. Check that OBS is running.', true);
 		}
 	})();
 	await saving;
@@ -652,7 +652,7 @@ function imageFrom(blob) {
 		};
 		im.onerror = () => {
 			URL.revokeObjectURL(u);
-			rej(new Error('not an image'));
+			rej(new Error('Invalid image file'));
 		};
 		im.src = u;
 	});
@@ -668,7 +668,7 @@ function renderPackOptions() {
 	const sel = $('#pack');
 	sel.replaceChildren(
 		...S.packs.map((p) => {
-			const notes = [p.user ? '' : p.folder ? 'from a folder' : 'built in', p.on_stream ? 'in OBS' : ''].filter(Boolean);
+			const notes = [p.user ? '' : p.folder ? 'external folder' : 'built-in', p.on_stream ? 'active' : ''].filter(Boolean);
 			const name = p.id === S.id && S.pack ? S.pack.name : p.name;
 			return h('option', { value: p.id, text: name + (notes.length ? ` (${notes.join(', ')})` : '') });
 		}),
@@ -702,7 +702,7 @@ async function openPack(id) {
 	try {
 		info = await apiJson('pack', { id });
 	} catch (e) {
-		toast("Couldn't open it: " + e.message, true);
+		toast('Failed to open character: ' + e.message, true);
 		return;
 	}
 	S.info = info;
@@ -846,18 +846,18 @@ function showBanner() {
 	const btns = (...kids) => h('div', { class: 'banner-actions' }, ...kids);
 	b.className = 'banner' + (info.error ? ' err' : '');
 	if (S.builtin && S.packs.find((p) => p.id === S.id)?.folder) {
-		b.append(body(`${S.pack.name} comes from a folder your Pet uses`, "Change anything and it's saved as your own copy. The folder stays as it was."));
+		b.append(body(`${S.pack.name} (External Folder)`, 'Any edit saves as a new custom copy; the original folder stays unchanged.'));
 	} else if (S.builtin) {
-		b.append(body(`${S.pack.name} comes with OBSPETS`, "Change anything and it's saved as your own copy. The built-in one stays as it was."));
+		b.append(body(`${S.pack.name} (Built-in)`, 'Any edit saves as a new custom copy; the built-in character stays unchanged.'));
 	} else if (info.error) {
-		b.append(body("This character doesn't load", info.error));
+		b.append(body('Failed to load character', info.error));
 	} else if (!info.user) {
-		b.append(body(`${S.pack.name} comes with OBSPETS`, 'Make your own copy to change it.'),
-			btns(h('button', { class: 'primary small', text: 'Make a copy', onclick: () => makeCopy() })));
+		b.append(body(`${S.pack.name} (Built-in)`, 'Duplicate this character to edit it.'),
+			btns(h('button', { class: 'primary small', text: 'Duplicate', onclick: () => makeCopy() })));
 	} else {
-		b.append(body(`${S.pack.name} was written by hand (pack.lua)`, 'Edit it here and the editor takes it over; its old files are kept in its .history folder.'),
-			btns(h('button', { class: 'small', text: 'Make a copy', onclick: () => makeCopy() }),
-				h('button', { class: 'primary small', text: 'Edit it here', onclick: () => takeOver() })));
+		b.append(body(`${S.pack.name} (Manual pack.lua)`, 'Converting lets you edit it here; original files are backed up in .history.'),
+			btns(h('button', { class: 'small', text: 'Duplicate', onclick: () => makeCopy() }),
+				h('button', { class: 'primary small', text: 'Convert for Editor', onclick: () => takeOver() })));
 	}
 }
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -886,7 +886,7 @@ async function askName(title, sub, def, okText) {
 			res(v);
 		};
 		openModal(
-			h('h2', { text: title }), h('p', { class: 'sub', text: sub }),
+			h('h2', { text: title }), sub ? h('p', { class: 'sub', text: sub }) : null,
 			h('label', { class: 'form', style: 'padding:0' }, inp),
 			h('div', { class: 'actions' }, h('button', { text: 'Cancel', onclick: () => done(null) }),
 				h('button', { class: 'primary', text: okText, onclick: () => inp.value.trim() && done(inp.value.trim()) })),
@@ -898,7 +898,7 @@ async function askName(title, sub, def, okText) {
 
 async function newPack() {
 	await save();
-	const name = await askName('A new character', 'What is it called? You can change this later.', '', 'Create');
+	const name = await askName('New Character', '', '', 'Create');
 	if (!name) return;
 	await refreshPacks();
 	const id = freeId(name);
@@ -911,7 +911,7 @@ async function newPack() {
 	await writeAll(id, {});
 	await refreshPacks();
 	await openPack(id);
-	toast('Now drop in your sprite sheet, or an idle animation: a PNG strip or a GIF.');
+	toast('Drop a sprite sheet, PNG strip, or GIF to add the Idle animation.');
 }
 
 // every file of the open character into pack `id` (sounds from `sources`: name -> Blob)
@@ -979,7 +979,7 @@ async function currentSounds() {
 }
 
 async function makeCopy() {
-	const name = await askName('Make a copy', 'Your copy goes in your own characters folder, where you can change everything.', freeName(S.pack.name), 'Make the copy');
+	const name = await askName('Duplicate Character', 'Creates an editable copy in your characters folder.', freeName(S.pack.name), 'Duplicate');
 	if (!name) return;
 	try {
 		await save();
@@ -990,9 +990,9 @@ async function makeCopy() {
 		await writeAll(id, sounds);
 		await refreshPacks();
 		await openPack(id);
-		toast(`${name} is yours to change.`);
+		toast(`Duplicated as ${name}.`);
 	} catch (e) {
-		toast("Couldn't copy it: " + e.message, true);
+		toast('Duplicate failed: ' + e.message, true);
 	}
 }
 // A built-in character can't be changed where it is (it's part of the plugin, which only an admin
@@ -1001,7 +1001,7 @@ async function makeCopy() {
 async function ownCopy() {
 	const from = S.id, name = S.pack.name, v0 = version;
 	try {
-		setSaved('busy', 'Saving as your own copy…');
+		setSaved('busy', 'Creating copy…');
 		const sounds = await currentSounds();
 		await refreshPacks();
 		const wasOn = S.packs.find((p) => p.id === from)?.on_stream;
@@ -1015,11 +1015,11 @@ async function ownCopy() {
 		await refreshPacks();
 		showBanner();
 		renderSounds();   // (its sounds are files of its own now; colors aren't redrawn, so an open picker stays open)
-		toast(`Saved as your own ${name}. The built-in one stays as it was.`);
-		setSaved('', wasOn ? 'Saved · live on your Pet' : 'Saved');
+		toast(`Saved as custom copy "${name}". Original unchanged.`);
+		setSaved('', wasOn ? 'Saved · Active in OBS' : 'Saved');
 	} catch (e) {
-		setSaved('err', 'Not saved');
-		toast("Couldn't save your copy: " + e.message + '. Is OBS still open?', true);
+		setSaved('err', 'Save failed');
+		toast('Failed to save copy: ' + e.message + '. Check that OBS is running.', true);
 		return;
 	}
 	if (version !== v0) {   // changed again while it was copying: save that too
@@ -1057,9 +1057,9 @@ async function showFile(k) {
 		const blob = await (await api('file', { id: S.id, path })).blob();
 		watching = { id: S.id, k, path, sig: await fileSig(blob) };
 		await post('reveal', { id: S.id, path });
-		toast(`Opened its folder with ${k}.png selected. Edit it, save it, and come back: the editor picks up the change.`);
+		toast(`Opened folder with ${k}.png selected. Save changes there to auto-reload here.`);
 	} catch (e) {
-		toast("Couldn't show the file: " + e.message, true);
+		toast('Failed to open file: ' + e.message, true);
 	}
 }
 async function checkWatched() {
@@ -1078,7 +1078,7 @@ async function checkWatched() {
 	try {
 		c = await imageFrom(blob);
 	} catch {
-		return toast(`${w.k}.png isn't a PNG the editor can read any more.`, true);
+		return toast(`${w.k}.png could not be read as a valid PNG.`, true);
 	}
 	const old = geom(w.k), m = meta(w.k);
 	if (S.pack.anims[w.k] && c.width !== S.strips[w.k].width && c.width % old.fw === 0) m.frames = c.width / old.fw;
@@ -1088,7 +1088,7 @@ async function checkWatched() {
 	S.dirty.add(w.k);
 	changed();
 	renderInspector();
-	toast(`Took the new ${w.k}.png.`);
+	toast(`Reloaded ${w.k}.png.`);
 }
 window.addEventListener('focus', checkWatched);
 
@@ -1111,15 +1111,15 @@ async function takeOver() {
 		await writeAll(id, sounds);
 		await refreshPacks();
 		await openPack(id);
-		toast('You can change it here now.');
+		toast('Converted for editing.');
 	} catch (e) {
-		toast("Couldn't take it over: " + e.message, true);
+		toast('Conversion failed: ' + e.message, true);
 	}
 }
 async function removePack() {
 	const p = S.packs.find((x) => x.id === S.id);
-	if (!p || !p.user) return toast("Built-in characters can't be deleted.", true);
-	const ok = await confirmBox(`Delete ${S.pack.name}?`, 'It moves to the .trash folder in your characters folder, so you can get it back for 30 days.', 'Delete');
+	if (!p || !p.user) return toast('Built-in characters cannot be deleted.', true);
+	const ok = await confirmBox(`Delete ${S.pack.name}?`, 'Moved to the .trash folder and recoverable for 30 days.', 'Delete');
 	if (!ok) return;
 	try {
 		await post('remove', { id: S.id });
@@ -1127,7 +1127,7 @@ async function removePack() {
 		S.id = null;
 		await openPack((S.packs.find((x) => x.user) || S.packs[0]).id);
 	} catch (e) {
-		toast("Couldn't delete it: " + e.message, true);
+		toast('Delete failed: ' + e.message, true);
 	}
 }
 function confirmBox(title, sub, okText) {
@@ -1174,9 +1174,9 @@ async function exportPack() {
 		await add('sheet.png', await blobOf(b.canvas));
 		const a = h('a', { href: URL.createObjectURL(zip(files)), download: `${slug(S.pack.name)}.zip` });
 		a.click();
-		toast('Saved as a .zip. Import it here (⋯ → Import from a file), or unzip it into a characters folder.');
+		toast('Exported .zip. Import it with ⋯ → Import….');
 	} catch (e) {
-		toast("Couldn't export it: " + e.message, true);
+		toast('Export failed: ' + e.message, true);
 	}
 }
 
@@ -1187,7 +1187,7 @@ async function importZip(file) {
 			const j = entries.find((e) => /(^|\/)pack\.json$/.test(e.name));
 			return j ? j.name.slice(0, -'pack.json'.length) : null;
 		})();
-		if (root == null) throw new Error('no pack.json in it (only characters made in this editor can be imported)');
+		if (root == null) throw new Error('Missing pack.json (only editor-exported characters can be imported)');
 		const get = (n) => entries.find((e) => e.name === root + n);
 		const pack = Object.assign(blankPack('Imported'), JSON.parse(new TextDecoder().decode(get('pack.json').data)));
 		await save();
@@ -1237,14 +1237,14 @@ async function importZip(file) {
 		await openPack(id);
 		toast(`Imported ${pack.name}.`);
 	} catch (e) {
-		toast("Couldn't import it: " + e.message, true);
+		toast('Import failed: ' + e.message, true);
 	}
 }
 
 // ------------------------------------------------------------------ the modal
 
 function openModal(...kids) {
-	$('#edDialog').replaceChildren(...kids);
+	$('#edDialog').replaceChildren(...kids.filter(Boolean)); // (a kid can be null: no subtitle)
 	$('#edModal').hidden = false;
 }
 function closeModal() {
@@ -1317,7 +1317,7 @@ async function hear(btn, sounds, onRole) {
 		await new Promise((res) => setTimeout(res, 380));
 		if (run.off) return;
 	}
-	if (!any) toast('It has no voice sounds: every role is silent.');
+	if (!any) toast('All voice sounds are silent.');
 	if (hearing === run) stopHearing();
 }
 function hearOpen() {
@@ -1333,16 +1333,16 @@ async function openGallery() {
 	const cards = [];
 	const grid = h('div', { class: 'gallery' });
 	const close = () => { stopHearing(); closeModal(); };
-	openModal(h('h2', { text: 'Characters' }),
-		h('p', { class: 'sub', text: 'The ones that come with OBSPETS and the ones you made. Hear each one, then open it to edit it or show it on your Pet.' }),
+	openModal(h('h2', { text: 'All Characters' }),
+		null,
 		grid, h('div', { class: 'actions' }, h('button', { text: 'Close', onclick: close })));
 	for (const p of S.packs) {
 		const g = { id: p.id, c: canvas(150, 96), role: '' };
-		g.note = h('span', { class: 'gnote', text: p.user ? 'Yours' : p.folder ? 'From a folder' : 'Comes with OBSPETS' });
-		g.hearBtn = h('button', { class: 'small', text: '\u25B6 Hear it', disabled: true });
+		g.note = h('span', { class: 'gnote', text: p.user ? 'Custom' : p.folder ? 'External' : 'Built-in' });
+		g.hearBtn = h('button', { class: 'small', text: '\u25B6 Voice', disabled: true });
 		g.hearBtn.addEventListener('click', () => hear(g.hearBtn, (role) => packSounds(g.info, role), (role) => (g.role = role)).then(() => (g.role = '')));
 		const here = p.id === S.id;
-		const open = h('button', { class: 'small primary', text: here ? 'Open now' : 'Open', disabled: here,
+		const open = h('button', { class: 'small primary', text: here ? 'Current' : 'Open', disabled: here,
 			onclick: () => { close(); openPack(p.id); } });
 		grid.append(h('div', { class: 'gcard' + (here ? ' on' : '') }, g.c,
 			h('div', { class: 'gname', text: p.id === S.id && S.pack ? S.pack.name : p.name }), g.note, h('div', { class: 'gbtns' }, g.hearBtn, open)));
@@ -1371,7 +1371,7 @@ async function openGallery() {
 			g.hearBtn.disabled = false;
 			const own = Object.values(g.info.sounds || {}).some((f) => f.length);
 			const set = g.info.sound_set || 'default';
-			g.note.textContent += ' \u00B7 ' + (own ? 'own sounds' : set === 'none' ? 'no sounds' : set === 'default' ? 'soft sounds' : setName(set).toLowerCase() + ' sounds');
+			g.note.textContent += ' \u00B7 ' + (own ? 'custom sounds' : set === 'none' ? 'silent' : set === 'default' ? 'soft sounds' : setName(set).toLowerCase() + ' sounds');
 			if (g.info.anims?.idle?.cells?.length) g.sheet = await imageFrom(await (await api('sheet', { id: g.id })).blob());
 		} catch { /* shows its name only */ }
 	}));
@@ -1383,7 +1383,7 @@ async function openGallery() {
 // image comes back as it is for the grid picker
 async function readImages(files) {
 	const imgs = files.filter((f) => /^image\//.test(f.type) || /\.(png|gif|webp|apng|jpe?g|bmp)$/i.test(f.name)).sort(naturalSort);
-	if (!imgs.length) throw new Error('that isn’t an image');
+	if (!imgs.length) throw new Error('File is not a supported image');
 	if (imgs.length > 1) {
 		const frames = [];
 		for (const f of imgs) frames.push(await imageFrom(f));
@@ -1536,7 +1536,7 @@ function frameDialog({ title, src, frames, fps, single, cols, rows }) {
 		const z = sheetScale(sheet, 540, 460, 8, Math.min(cw(), chh()));
 		const scale = z.scale;
 		const view = sheetCanvas(sheet, z);
-		const pxIn = h('select', {}, ...[1, 2, 3, 4, 5, 6, 8].map((k) => h('option', { value: k, text: k === 1 ? '1× (as drawn)' : `${k}× (shrink it)` })));
+		const pxIn = h('select', {}, ...[1, 2, 3, 4, 5, 6, 8].map((k) => h('option', { value: k, text: k === 1 ? '1× (original)' : `${k}× (downscale)` })));
 		const detectPx = () => {
 			const fr = chosen();
 			st.px = fr.length ? pixelScale(sheet, fr, cw(), chh()) : 1;
@@ -1597,8 +1597,8 @@ function frameDialog({ title, src, frames, fps, single, cols, rows }) {
 			sel(st.a, '#6ee7b7');
 			if (st.b !== st.a) sel(st.b, '#fbbf24');
 			const n = chosen().length;
-			info.textContent = single ? 'Click the frame to use.' :
-				`${n} frame${n === 1 ? '' : 's'} · ${cw()}×${chh()} px each. ${st.picking ? 'Now click the last frame.' : 'Click a first frame, then a last one.'}`;
+			info.textContent = single ? 'Click a frame to select.' :
+				`${n} frame${n === 1 ? '' : 's'} · ${cw()}×${chh()} px · ${st.picking ? 'Click the last frame.' : 'Click start frame, then end frame.'}`;
 			fpsVal.textContent = `${st.fps} fps`;
 		};
 		view.addEventListener('click', (e) => {
@@ -1649,7 +1649,7 @@ function frameDialog({ title, src, frames, fps, single, cols, rows }) {
 		};
 		const use = () => {
 			const fr = chosen();
-			if (!fr.length) return toast('Those frames are empty.', true);
+			if (!fr.length) return toast('Selected frames are empty.', true);
 			const k = st.px || 1;
 			const cells = fr.map(([x, y]) => {
 				const c = canvas(Math.round(cw() / k), Math.round(chh() / k));
@@ -1657,22 +1657,22 @@ function frameDialog({ title, src, frames, fps, single, cols, rows }) {
 				return c;
 			});
 			const t = tightStrip(cells);
-			if (!t) return toast('Those frames are empty.', true);
+			if (!t) return toast('Selected frames are empty.', true);
 			done({ strip: t.strip, frames: t.n, fps: st.fps, src: { sheet, cols: st.cols, rows: st.rows } });
 		};
 		detectPx();
 		openModal(
 			h('h2', { text: title }),
-			h('p', { class: 'sub', text: single ? 'Pick one frame.' : 'Check the grid matches the frames, then pick the ones to use.' }),
+			h('p', { class: 'sub', text: single ? 'Select one frame.' : 'Verify the grid matches the frames, then select the range.' }),
 			h('div', { class: 'import-grid' },
 				h('div', {}, h('div', { class: 'sheetview' }, view), info),
 				h('div', { class: 'import-side' }, prev,
 					h('div', { class: 'row' }, h('label', {}, 'Columns', colsIn), h('label', {}, 'Rows', rowsIn)),
-					h('label', { title: 'Pixel art saved bigger than it was drawn is shrunk back, so it matches the rest' }, 'Pixel size', pxIn),
+					h('label', { title: 'Downscale upscaled pixel art back to native resolution' }, 'Pixel size', pxIn),
 					single ? null : h('label', {}, h('span', {}, 'Speed ', fpsVal), fpsIn),
 					h('label', { class: 'switch' }, skipIn, 'Skip empty frames'))),
 			h('div', { class: 'actions' }, h('button', { text: 'Cancel', onclick: () => done(null) }),
-				h('button', { class: 'primary', text: single ? 'Use this frame' : 'Use these frames', onclick: use })),
+				h('button', { class: 'primary', text: single ? 'Use Frame' : 'Use Frames', onclick: use })),
 		);
 		draw();
 	});
@@ -1680,7 +1680,7 @@ function frameDialog({ title, src, frames, fps, single, cols, rows }) {
 
 // files dropped or picked for slot k
 async function importInto(k, files) {
-	if (!S.editable) return toast('Make your own copy first (the button at the top).', true);
+	if (!S.editable) return toast('Duplicate this character first to edit it.', true);
 	const label = [...ANIMS, ...POSES].find((a) => a.k === k).name;
 	let got;
 	try {
@@ -1721,14 +1721,14 @@ function applyStrip(k, r, quiet = false) {
 	select(k);
 	changed();
 	if (k === 'idle') fitZoom();
-	if (!isPose && k === 'idle' && Object.keys(S.pack.anims).length === 1) toast('Looking good. Add the others the same way: anything missing borrows from another animation.');
+	if (!isPose && k === 'idle' && Object.keys(S.pack.anims).length === 1) toast('Idle added. Unassigned slots fall back automatically.');
 }
 
 async function changeFrames(k) {
 	const s = S.srcs[k];
 	if (s?.map && S.sheetMap) return openSheet(null, k);
 	if (!s) return pick((f) => importInto(k, f));
-	const r = await frameDialog({ title: `Change frames`, src: s.sheet, cols: s.cols, rows: s.rows, fps: meta(k)?.fps || SLOT_FPS[k] });
+	const r = await frameDialog({ title: 'Select Frames', src: s.sheet, cols: s.cols, rows: s.rows, fps: meta(k)?.fps || SLOT_FPS[k] });
 	if (r) applyStrip(k, r);
 }
 
@@ -1808,7 +1808,7 @@ function sheetGuess(sheet, cols, rows) {
 }
 
 async function sheetFromFiles(files) {
-	if (!S.editable) return toast('Make your own copy first (the button at the top).', true);
+	if (!S.editable) return toast('Duplicate this character first to edit it.', true);
 	let got;
 	try {
 		got = await readImages(files);
@@ -1822,7 +1822,7 @@ async function sheetFromFiles(files) {
 // got: a freshly read sheet ({ sheet, name }), or null to reopen the one in use. focus: the slot to
 // start on (added as an empty card if the sheet has none)
 async function openSheet(got, focus) {
-	if (!S.editable) return toast('Make your own copy first (the button at the top).', true);
+	if (!S.editable) return toast('Duplicate this character first to edit it.', true);
 	const before = got ? null : S.sheetMap;
 	const m = await sheetDialog(got ? { sheet: got.sheet, name: got.name, focus } : { prev: S.sheetMap, focus });
 	if (!m) return;
@@ -1852,7 +1852,7 @@ function sheetDialog({ sheet, name, focus, prev }) {
 			return it.a > it.b ? out.reverse() : out;
 		};
 		const xy = (i) => [(i % st.cols) * cw(), Math.floor(i / st.cols) * chh()];
-		const pxIn = h('select', {}, ...[1, 2, 3, 4, 5, 6, 8].map((k) => h('option', { value: k, text: k === 1 ? '1× (as drawn)' : `${k}× (shrink it)` })));
+		const pxIn = h('select', {}, ...[1, 2, 3, 4, 5, 6, 8].map((k) => h('option', { value: k, text: k === 1 ? '1× (original)' : `${k}× (downscale)` })));
 		pxIn.addEventListener('change', () => (st.px = +pxIn.value));
 		const detectPx = () => {
 			const it = st.items.find((x) => x.k === 'idle' && x.a >= 0) || st.items.find((x) => x.a >= 0);
@@ -1888,7 +1888,7 @@ function sheetDialog({ sheet, name, focus, prev }) {
 		const names = (it) => {
 			const taken = new Set(st.items.filter((x) => x !== it).map((x) => x.k));
 			const opt = (d) => h('option', { value: d.k, text: d.name, disabled: taken.has(d.k) });
-			const s = h('select', { class: 'mname', title: 'What this animation is' },
+			const s = h('select', { class: 'mname', title: 'Animation slot' },
 				h('optgroup', { label: 'Animations' }, ...ANIMS.map(opt)), h('optgroup', { label: 'Poses' }, ...POSES.map(opt)));
 			s.value = it.k;
 			s.addEventListener('change', () => {
@@ -1909,7 +1909,7 @@ function sheetDialog({ sheet, name, focus, prev }) {
 		};
 		const renderChips = () => {
 			const free = [...ANIMS, ...POSES].filter((d) => !st.items.some((it) => it.k === d.k));
-			const add = h('select', { class: 'madd', 'aria-label': 'Add an animation', title: 'Add an animation' },
+			const add = h('select', { class: 'madd', 'aria-label': 'Add animation', title: 'Add animation' },
 				h('option', { value: '', text: 'Add…' }),
 				h('optgroup', { label: 'Animations' }, ...free.filter((d) => !isPoseKey(d.k)).map((d) => h('option', { value: d.k, text: d.name }))),
 				h('optgroup', { label: 'Poses' }, ...free.filter((d) => isPoseKey(d.k)).map((d) => h('option', { value: d.k, text: d.name }))));
@@ -1927,7 +1927,7 @@ function sheetDialog({ sheet, name, focus, prev }) {
 					onclick: () => selectItem(i),
 				},
 				it.cv, names(it),
-				h('div', { class: 'mcount', text: it.a < 0 ? 'Click its frames' : `${n} frame${n === 1 ? '' : 's'}${it.guessed ? ' · a guess' : ''}` }),
+				h('div', { class: 'mcount', text: it.a < 0 ? 'Select frames' : `${n} frame${n === 1 ? '' : 's'}${it.guessed ? ' · auto' : ''}` }),
 				h('button', {
 					class: 'mx', text: '×', title: 'Remove', 'aria-label': 'Remove',
 					onclick: (e) => {
@@ -1938,22 +1938,22 @@ function sheetDialog({ sheet, name, focus, prev }) {
 						refresh();
 					},
 				}));
-			}), ...(free.length ? [h('label', { class: 'mchip mplus', title: 'Add an animation' }, h('span', { class: 'big', text: '+' }), add)] : []));
+			}), ...(free.length ? [h('label', { class: 'mchip mplus', title: 'Add animation' }, h('span', { class: 'big', text: '+' }), add)] : []));
 		};
 		const tagOf = (it) => h('b', { text: slotDef(it.k).name, style: `color:${SLOT_COLORS[it.k]}` });
 		const renderSide = () => {
 			const it = st.items[st.sel];
 			if (!it) hint.replaceChildren('Click ', h('b', { text: '+' }), ' to add an animation.');
-			else if (st.picking) hint.replaceChildren(tagOf(it), ': now click its last frame.');
-			else hint.replaceChildren(tagOf(it), isPoseKey(it.k) ? ': click its frame, or its first and last. A jump goes crouch → rise → fall → land.' : ': click its first frame, then its last. Or drag across them.');
+			else if (st.picking) hint.replaceChildren(tagOf(it), ': click the last frame.');
+			else hint.replaceChildren(tagOf(it), isPoseKey(it.k) ? ': click a frame (or drag for multi-frame). Jump order: crouch → rise → fall → land.' : ': click start and end frames, or drag across them.');
 			fpsBox.replaceChildren();
 			if (it) {
 				const [r, v] = slider(1, 24, 0.5, it.fps || 8, (x) => (it.fps = x), (x) => `${x} fps`);
 				fpsBox.append(h('span', { class: 'muted', text: 'Speed' }), r, v);
 			}
-			cellInfo.textContent = `${cw()}×${chh()} px each`;
+			cellInfo.textContent = `${cw()}×${chh()} px`;
 			const n = st.items.filter((x) => cellsOf(x).length).length;
-			useBtn.textContent = n > 1 ? `Use these ${n}` : 'Use it';
+			useBtn.textContent = n > 1 ? `Import ${n} Slots` : 'Import Slot';
 			useBtn.disabled = !n;
 		};
 		const refresh = () => {
@@ -2029,7 +2029,7 @@ function sheetDialog({ sheet, name, focus, prev }) {
 		};
 		view.addEventListener('pointerdown', (e) => {
 			const it = st.items[st.sel];
-			if (!it) return toast('Click + to add an animation first.');
+			if (!it) return toast('Click + to add an animation slot first.');
 			const i = cellAt(e);
 			it.guessed = false;
 			if (st.picking) {
@@ -2094,11 +2094,11 @@ function sheetDialog({ sheet, name, focus, prev }) {
 		};
 		const use = () => {
 			const ready = st.items.filter((it) => cellsOf(it).length);
-			if (!ready.length) return toast('Pick some frames first.', true);
+			if (!ready.length) return toast('Select frames for at least one slot.', true);
 			if (!has('idle') && !ready.some((it) => it.k === 'idle')) {
 				focusOn('idle');
 				refresh();
-				return toast('Every character needs Idle. Click its frames, then Use.', true);
+				return toast('Idle is required. Select Idle frames first.', true);
 			}
 			done({
 				sheet, name: st.name, cols: st.cols, rows: st.rows, px: st.px || 1, skip: st.skip, recipe: st.recipe,
@@ -2108,19 +2108,19 @@ function sheetDialog({ sheet, name, focus, prev }) {
 		useBtn.addEventListener('click', use);
 
 		openModal(
-			h('h2', { text: prev ? 'Your sprite sheet' : 'Add a sprite sheet' }),
+			h('h2', { text: prev ? 'Edit Sprite Sheet' : 'Import Sprite Sheet' }),
 			st.recipe
-				? h('div', { class: 'mrecipe' }, h('b', { text: `Recognised: ${st.recipe.name}.` }), ' Every animation is set up already. Check the previews, then click Use.')
-				: h('p', { class: 'sub', text: 'Each card is one animation. Click a card, then click its frames on the sheet. The names are guesses: if a preview does something else, pick the right name under it.' }),
+				? h('div', { class: 'mrecipe' }, h('b', { text: `Detected layout: ${st.recipe.name}.` }), ' All slots mapped automatically.')
+				: h('p', { class: 'sub', text: 'Click a slot card, then click or drag its frames on the sheet. Change auto-assigned names under each preview.' }),
 			chips,
 			h('div', { class: 'mbar' }, hint, fpsBox),
 			h('div', { class: 'sheetview msheet' }, view),
 			h('div', { class: 'mgrid' },
 				h('label', {}, 'Grid', colsIn, '×', rowsIn), cellInfo,
-				h('label', { title: 'Pixel art saved bigger than it was drawn is shrunk back, so it matches the rest' }, 'Pixel size', pxIn),
+				h('label', { title: 'Downscale upscaled pixel art back to native resolution' }, 'Pixel size', pxIn),
 				h('label', { class: 'switch' }, skipIn, 'Skip empty frames')),
 			h('div', { class: 'actions' },
-				focus && !prev ? h('button', { class: 'ghost', text: 'It’s all one animation', title: `Use frames from this image for ${slotDef(focus).name} only`, onclick: () => done('one') }) : null,
+				focus && !prev ? h('button', { class: 'ghost', text: 'Single Animation', title: `Use this image for ${slotDef(focus).name} only`, onclick: () => done('one') }) : null,
 				h('div', { class: 'grow' }),
 				h('button', { text: 'Cancel', onclick: () => done(null) }), useBtn),
 		);
@@ -2240,8 +2240,8 @@ function applySheet(m, before) {
 	renderAll();
 	select(has(S.sel) || S.pack.poses[S.sel] ? S.sel : 'idle');
 	if (!hadIdle) fitZoom();
-	toast(R ? `${R.name}: ${n} animations and poses, all set. Try ▶ Hear it, or play one in OBS.`
-		: `Added ${n} animation${n === 1 ? '' : 's'}. Anything missing borrows from another.`);
+	toast(R ? `Imported ${n} slots (${R.name} layout).`
+		: `Imported ${n} slot${n === 1 ? '' : 's'}. Unassigned slots fall back automatically.`);
 }
 
 function removeFrame(k, i) {
@@ -2428,7 +2428,7 @@ async function soundDialog(role, ab, name, replacing) {
 	try {
 		buf = await to48k(await decodeAudio(ab));
 	} catch {
-		return toast('That file isn’t a sound this browser can read.', true);
+		return toast('Unsupported audio format.', true);
 	}
 	const ch = chans(buf), len = ch[0].length;
 	const target = isVoice(role) ? LUFS_VOICE : LUFS_FOLEY;
@@ -2467,11 +2467,11 @@ async function soundDialog(role, ab, name, replacing) {
 			shadeL.style.width = pa + '%';
 			shadeR.style.width = 100 - pb + '%';
 			const r = render(ch, a, b, target, nudge);
-			volVal.textContent = nudge === 0 ? 'usual' : (nudge > 0 ? '+' : '') + nudge + ' dB';
+			volVal.textContent = nudge === 0 ? 'Default' : (nudge > 0 ? '+' : '') + nudge + ' dB';
 			meter.replaceChildren(
 				h('span', {}, 'Length ', h('b', { text: ((b - a) / 48000).toFixed(2) + ' s' })),
 				h('span', {}, 'Loudness ', h('b', { text: Math.round(r.loud) + ' LUFS' })),
-				r.limited ? h('span', { class: 'danger', text: 'Kept from clipping: it can’t get louder' }) : h('span', { text: isVoice(role) ? 'Sits under your voice' : 'A soft body sound' }),
+				r.limited ? h('span', { class: 'danger', text: 'Limiter active (max gain reached)' }) : h('span', { text: isVoice(role) ? 'Normalized for voice level' : 'Normalized for SFX level' }),
 			);
 		};
 		const drag = (which) => (e) => {
@@ -2529,15 +2529,15 @@ async function soundDialog(role, ab, name, replacing) {
 		};
 		const label = ROLES.find((r) => r.k === role).name;
 		openModal(
-			h('h2', { text: `${replacing ? 'Change' : 'Add'} a “${label}” sound` }),
-			h('p', { class: 'sub', text: 'Drag the green handles to trim it. It’s set to the same loudness as the other sounds for you.' }),
+			h('h2', { text: `${replacing ? 'Edit' : 'Add'} ${label} Sound` }),
+			h('p', { class: 'sub', text: 'Drag green handles to trim. Loudness is normalized automatically.' }),
 			box, meter,
 			h('div', { class: 'row', style: 'margin-top:14px;gap:10px 16px;flex-wrap:wrap' }, playBtn,
 				h('label', { class: 'grow', style: 'display:flex;align-items:center;gap:10px;color:var(--muted)' }, 'Volume', vol, volVal),
-				h('button', { class: 'ghost small', text: 'Trim silence', onclick: () => { [a, b] = autoTrim(ch); draw(); } })),
+				h('button', { class: 'ghost small', text: 'Auto-Trim Silence', onclick: () => { [a, b] = autoTrim(ch); draw(); } })),
 			h('label', { class: 'form', style: 'padding:0;margin-top:14px' }, 'Name', nameIn),
 			h('div', { class: 'actions' }, h('button', { text: 'Cancel', onclick: () => done(null) }),
-				h('button', { class: 'primary', text: replacing ? 'Save' : 'Add sound', onclick: keep })),
+				h('button', { class: 'primary', text: replacing ? 'Save' : 'Add Sound', onclick: keep })),
 		);
 		draw();
 		setTimeout(play, 60);
@@ -2545,9 +2545,9 @@ async function soundDialog(role, ab, name, replacing) {
 }
 
 async function addSounds(role, files) {
-	if (!S.editable) return toast('Make your own copy first (the button at the top).', true);
+	if (!S.editable) return toast('Duplicate this character first to edit it.', true);
 	const auds = files.filter((f) => /^audio\//.test(f.type) || /\.(wav|mp3|ogg|oga|flac|m4a|aac|opus|webm)$/i.test(f.name));
-	if (!auds.length) return toast('That isn’t a sound file.', true);
+	if (!auds.length) return toast('File is not a supported audio format.', true);
 	if (auds.length === 1) {
 		const r = await soundDialog(role, await auds[0].arrayBuffer(), auds[0].name, false);
 		if (r) await storeSound(role, r.blob, r.name, null);
@@ -2577,7 +2577,7 @@ async function storeSound(role, blob, name, replacing, quiet) {
 		await put(S.id, `sounds/${role}/${file}`, blob);
 		if (replacing && replacing !== file) await post('del', { id: S.id, path: `sounds/${role}/${replacing}` });
 	} catch (e) {
-		return toast("Couldn't save the sound: " + e.message, true);
+		return toast('Failed to save sound: ' + e.message, true);
 	}
 	const next = replacing ? list.map((f) => (f === replacing ? file : f)) : [...list, file];
 	S.pack.sounds[role] = [...new Set(next)];
@@ -2593,10 +2593,10 @@ async function copyBuiltin(role, set, files) {
 			await storeSound(role, blobs[i], fileSlug(nm), null, true);
 		}
 	} catch (e) {
-		return toast("Couldn't copy the built-in sounds: " + e.message, true);
+		return toast('Failed to copy built-in sounds: ' + e.message, true);
 	}
 	renderSounds();
-	toast('They’re this character’s own now. Click ✎ on one to trim it or change its volume.');
+	toast('Copied built-in sounds. Click ✎ on any clip to trim or adjust volume.');
 }
 async function removeSound(role, f) {
 	const list = S.pack.sounds[role];
@@ -2658,7 +2658,7 @@ async function unzip(ab) {
 	const v = new DataView(ab), u8 = new Uint8Array(ab), dec = new TextDecoder();
 	let e = ab.byteLength - 22;
 	while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
-	if (e < 0) throw new Error('that isn’t a .zip file');
+	if (e < 0) throw new Error('Not a valid .zip archive');
 	const n = v.getUint16(e + 10, true);
 	let p = v.getUint32(e + 16, true);
 	const out = [];
@@ -2758,9 +2758,9 @@ function drawStage(t) {
 	const nm = [...ANIMS, ...POSES].find((a) => a.k === sel)?.name;
 	const by = f && [...ANIMS, ...POSES].find((a) => a.k === f[0])?.name;
 	if (S.show) $('#playing').textContent = '\u266A ' + VOICE.find((v) => v.k === S.show.role).name;
-	else if (off) $('#playing').textContent = sel === 'call' ? `${nm} (sound only)` : `${nm} (off: no stand-in)`;
-	else if (hatView) $('#playing').textContent = `${nm}${S.hatFrame >= 0 ? ` · frame ${S.hatFrame + 1}` : ''} · drag the hat (Shift: every animation)`;
-	else $('#playing').textContent = borrowed ? `${nm} (borrows ${by})` : nm || '';
+	else if (off) $('#playing').textContent = sel === 'call' ? `${nm} (sound only)` : `${nm} (disabled — no stand-in)`;
+	else if (hatView) $('#playing').textContent = `${nm}${S.hatFrame >= 0 ? ` · Frame ${S.hatFrame + 1}` : ''} · Drag hat (Shift: all animations)`;
+	else $('#playing').textContent = borrowed ? `${nm} (uses ${by})` : nm || '';
 }
 
 // guide labels are HTML over the canvas: canvas text blurs when the stage is scaled down
@@ -2789,9 +2789,9 @@ function drawGuides(x, cx, ground, z, m, cw, ch) {
 		x.stroke();
 		labels.push([label, color, 20, Math.round(y) - 2]);
 	};
-	hline(ground, '#6ee7b7', 'floor');
-	hline(ground - b.top * z, '#fbbf24', 'top of head: hearts and “!” go above');
-	hline(ground - b.top_asleep * z, '#a78bfa', 'asleep', true);
+	hline(ground, '#6ee7b7', 'Floor');
+	hline(ground - b.top * z, '#fbbf24', 'Head top (emote anchor)');
+	hline(ground - b.top_asleep * z, '#a78bfa', 'Asleep height', true);
 	x.setLineDash([3, 3]);
 	x.strokeStyle = 'rgba(255,255,255,.4)';
 	x.strokeRect(cx - b.half * z, ground - b.top * z, b.half * 2 * z, b.top * z);
@@ -2804,7 +2804,7 @@ function drawGuides(x, cx, ground, z, m, cw, ch) {
 	const px = cx + dir * b.paw[0] * z, py = ground - b.paw[1] * z;
 	x.arc(px, py, 4, 0, Math.PI * 2);
 	x.fill();
-	labels.push(['swat', '#f87171', px + (dir > 0 ? 8 : -46), py, true]);
+	labels.push(['Swat point', '#f87171', px + (dir > 0 ? 8 : -46), py, true]);
 	// the cell
 	x.strokeStyle = 'rgba(255,255,255,.12)';
 	x.strokeRect(cx - (cw * z) / 2, ground - (ch - m.feet) * z, cw * z, ch * z);
@@ -2897,9 +2897,9 @@ function slotState(k) {
 		const p = S.pack.poses[k];
 		if (p && p.own && S.strips[k]) {
 			const n = geom(k).n;
-			return { own: true, text: n > 1 ? `${n} frames · ${round1(p.fps || 10)} fps${p.loop ? ' · loops' : ''}` : 'Its own drawing' };
+			return { own: true, text: n > 1 ? `${n} frames · ${round1(p.fps || 10)} fps${p.loop ? ' · loop' : ''}` : 'Custom image' };
 		}
-		if (p && p.anim && has(p.anim)) return { own: true, text: `${ANIMS.find((a) => a.k === p.anim).name}, frame ${(p.frame | 0) + 1}` };
+		if (p && p.anim && has(p.anim)) return { own: true, text: `${ANIMS.find((a) => a.k === p.anim).name}, Frame ${(p.frame | 0) + 1}` };
 		return { own: false, text: 'Automatic' };
 	}
 	if (has(k)) {
@@ -2907,15 +2907,15 @@ function slotState(k) {
 		return { own: true, text: `${geom(k).n} frame${geom(k).n === 1 ? '' : 's'} · ${round1(a.fps)} fps` };
 	}
 	const def = ANIMS.find((a) => a.k === k);
-	if (def.req) return { own: false, text: 'Needed: drop one here' };
+	if (def.req) return { own: false, text: 'Required — drop image' };
 	const name = (x) => ANIMS.find((a) => a.k === x).name;
-	if (standIn(k)) return { own: true, stand: true, text: `${name(standIn(k))} stands in` };
+	if (standIn(k)) return { own: true, stand: true, text: `Stand-in: ${name(standIn(k))}` };
 	const off = NEEDED_BY[k];
-	const offTxt = off && (off.length === 1 ? `${off[0]} off` : `${off.length} reactions off`);
-	if (def.group === 'reaction') return { own: false, need: true, text: off.length === 1 ? `Off: ${off[0]}` : `Off: ${off.join(', ')}` };
-	if (k === 'call') return { own: false, text: 'None: sound only' };
+	const offTxt = off && (off.length === 1 ? `${off[0]} disabled` : `${off.length} reactions disabled`);
+	if (def.group === 'reaction') return { own: false, need: true, text: off.length === 1 ? `Disabled: ${off[0]}` : `Disabled: ${off.join(', ')}` };
+	if (k === 'call') return { own: false, text: 'Sound only' };
 	const r = resolveAnim(k);
-	const by = r ? `Borrows ${name(r)}` : 'Empty';
+	const by = r ? `Uses ${name(r)}` : 'Empty';
 	return { own: false, need: !!off, text: off ? `${by} · ${offTxt}` : by };
 }
 
@@ -2926,12 +2926,12 @@ function slotCard(def) {
 	const el = h('button', {
 		class: `slot${S.sel === k ? ' sel' : ''}${st.own ? '' : ' empty'}${def.req ? ' req' : ''}${st.need ? ' need' : ''}${st.stand ? ' stand' : ''}`,
 		title: `${def.what}${NEEDED_BY[k] ? `
-Needed for ${NEEDED_BY[k].join(', ')}` : ''}
+Required for: ${NEEDED_BY[k].join(', ')}` : ''}
 ${st.text}`,
 		onclick: () => select(k),
 	},
 	h('canvas', { width: isPose ? 120 : 160, height: isPose ? 72 : 92, 'data-thumb': k }),
-	!st.own && (!has('idle') || def.group === 'reaction' || k === 'call') ? h('div', { class: 'plus', text: '+ Drop here' }) : null,
+	!st.own && (!has('idle') || def.group === 'reaction' || k === 'call') ? h('div', { class: 'plus', text: '+ Drop image' }) : null,
 	h('div', { class: 'meta' }, h('div', { class: 'name', text: def.name }), isPose ? null : h('div', { class: 'what', text: def.what }), h('div', { class: 'state', text: st.text })));
 	dropTarget(el, (files) => importInto(k, files));
 	return el;
@@ -2942,9 +2942,9 @@ function renderSlots() {
 	const bar = $('#sheetBar');
 	bar.hidden = !S.editable;
 	bar.replaceChildren(...[
-		h('div', { class: 'grow' }, h('b', { text: 'One image with every animation?' }), ' ', h('span', { class: 'muted', text: 'Add them all at once.' })),
-		S.sheetMap ? h('button', { text: 'Edit sheet', title: S.sheetMap.name, onclick: () => openSheet(null, S.sel) }) : null,
-		h('button', { class: S.sheetMap ? 'ghost' : 'primary', text: S.sheetMap ? 'Another sheet…' : 'Add a sprite sheet…', onclick: () => pick(sheetFromFiles) })].filter(Boolean));
+		h('div', { class: 'grow' }, h('b', { text: 'Sprite Sheet' }), ' ', h('span', { class: 'muted', text: 'Import multiple animations from one image.' })),
+		S.sheetMap ? h('button', { text: 'Edit Sheet', title: S.sheetMap.name, onclick: () => openSheet(null, S.sel) }) : null,
+		h('button', { class: S.sheetMap ? 'ghost' : 'primary', text: S.sheetMap ? 'Replace Sheet…' : 'Import Sprite Sheet…', onclick: () => pick(sheetFromFiles) })].filter(Boolean));
 	$('#slots').replaceChildren(...ANIMS.filter((a) => !a.group).map(slotCard));
 	$('#slotsReact').replaceChildren(...ANIMS.filter((a) => a.group === 'reaction').map(slotCard));
 	$('#poses').replaceChildren(...POSES.filter((p) => !p.group).map(slotCard));
@@ -2985,8 +2985,8 @@ function nudger(m) {
 		h('button', { class: 'ghost small', style: 'width:auto', text: 'Reset', onclick: () => { m.dx = m.dy = 0; show(); changed(); } }));
 }
 
-const showBtn = (k) => h('button', { class: 'ghost', text: 'Show file',
-	title: `Open its folder with ${k}.png selected: its frames side by side, to edit in any art program`, onclick: () => showFile(k) });
+const showBtn = (k) => h('button', { class: 'ghost', text: 'Show File',
+	title: `Reveal ${k}.png in Explorer to edit externally`, onclick: () => showFile(k) });
 function renderInspector() {
 	const box = $('#inspector');
 	if (!S.pack) return box.replaceChildren();
@@ -3027,23 +3027,23 @@ function renderInspector() {
 		});
 		parts.push(h('div', { class: 'insp-head' }, h('h3', { text: def.name }), h('span', { class: 'muted', text: def.what }), h('div', { class: 'grow' }),
 			own && !ro ? showBtn(k) : null,
-			ro || !S.sheetMap ? null : h('button', { text: 'Pick it from your sheet', onclick: () => openSheet(null, k) }),
-			ro ? null : h('button', { text: own ? 'Replace…' : 'Use its own image…', onclick: () => pick((f) => importInto(k, f)) }),
-			own && !ro && S.srcs[k] ? h('button', { class: 'ghost', text: 'Change frames', onclick: () => changeFrames(k) }) : null,
+			ro || !S.sheetMap ? null : h('button', { text: 'Pick from Sheet', onclick: () => openSheet(null, k) }),
+			ro ? null : h('button', { text: own ? 'Replace…' : 'Custom Image…', onclick: () => pick((f) => importInto(k, f)) }),
+			own && !ro && S.srcs[k] ? h('button', { class: 'ghost', text: 'Select Frames', onclick: () => changeFrames(k) }) : null,
 			own && !ro ? h('button', { class: 'ghost danger', text: 'Remove', onclick: () => removeSlot(k) }) : null));
 		if (!own) {
-			parts.push(field('Frame from', animSel, null), animSel.value ? field('', frameSel) : h('p', { class: 'hint', text: `Automatic uses ${POSES.find((q) => q.k === k).fb === 'idle' ? 'the first idle frame' : 'the ' + POSES.find((q) => q.k === k).fb + ' pose'}.` }));
-			if (k === 'spin') parts.push(h('p', { class: 'hint', text: 'It spins around its middle, so a frame where it stands side on (a walk frame, say) turns out best.' }));
+			parts.push(field('Source Frame', animSel, null), animSel.value ? field('', frameSel) : h('p', { class: 'hint', text: `Automatic uses ${POSES.find((q) => q.k === k).fb === 'idle' ? 'Idle Frame 1' : (POSES.find((q) => q.k === POSES.find((x) => x.k === k).fb)?.name || POSES.find((q) => q.k === k).fb) + ' pose'}.` }));
+			if (k === 'spin') parts.push(h('p', { class: 'hint', text: 'Extruded around the center; side-profile frames (such as Walk) work best.' }));
 		} else if (!ro) {
 			const n = geom(k).n;
 			if (n > 1 && k !== 'spin') {   // (the spin uses one frame: its first)
 				const [fr, fv] = slider(1, 24, 0.5, p.fps || 10, (v) => { p.fps = v; changed(false); renderSlots(); }, (v) => `${v} fps`);
 				parts.push(field('Speed', fr, fv));
-				parts.push(field('Plays', h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!p.loop, onchange: (e) => { p.loop = e.target.checked; changed(false); renderSlots(); renderInspector(); } }), 'On a loop'),
-					p.loop ? null : h('span', { class: 'muted small', text: 'Once, then holds its last frame' })));
+				parts.push(field('Playback', h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!p.loop, onchange: (e) => { p.loop = e.target.checked; changed(false); renderSlots(); renderInspector(); } }), 'Loop'),
+					p.loop ? null : h('span', { class: 'muted small', text: 'Plays once, then holds last frame' })));
 			}
 			parts.push(field('Position', nudger(S.pack.poses[k])));
-			parts.push(field('Mirror', h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!p.flip, onchange: (e) => { p.flip = e.target.checked; changed(); } }), 'Faces the other way')));
+			parts.push(field('Mirror', h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!p.flip, onchange: (e) => { p.flip = e.target.checked; changed(); } }), 'Flip horizontally')));
 		}
 		if (own) {
 			const framesBox = h('div', { class: 'frames', id: 'framesBox' });
@@ -3058,10 +3058,10 @@ function renderInspector() {
 		const r = resolveAnim(k);
 		const by = r && ANIMS.find((a) => a.k === r).name;
 		const need = NEEDED_BY[k], stand = standIn(k);
-		const why = def.req ? 'Every character needs this one. Everything else can borrow from it.'
-			: stand ? `${ANIMS.find((a) => a.k === stand).name} stands in for it${need ? `, so ${need.join(', ')} can play` : ''}. Add one of its own any time.`
-			: def.group === 'reaction' ? `Without one, ${need.join(', ')} stay${need.length === 1 ? 's' : ''} off: a borrowed animation would look wrong.`
-			: by ? `Until you add one, it borrows ${by}${need ? `, and ${need.join(', ')} stay${need.length === 1 ? 's' : ''} off` : ''}.` : 'Add idle first.';
+		const why = def.req ? 'Required for every character. Other slots fall back to Idle.'
+			: stand ? `Using ${ANIMS.find((a) => a.k === stand).name} as stand-in${need ? ` (enables ${need.join(', ')})` : ''}.`
+			: def.group === 'reaction' ? `Disabled until assigned or given a stand-in (${need.join(', ')}).`
+			: by ? `Falls back to ${by}${need ? `; ${need.join(', ')} disabled` : ''}.` : 'Add Idle animation first.';
 		// another animation in its place: the reactions that need this one come on, and the tile says which it is
 		const standSel = def.req ? null : h('select', {
 			disabled: ro,
@@ -3073,16 +3073,16 @@ function renderInspector() {
 				renderSlots();
 				renderInspector();
 			},
-		}, h('option', { value: '', text: def.group === 'reaction' ? 'None (reactions stay off)' : 'None (borrows automatically)' }),
+		}, h('option', { value: '', text: def.group === 'reaction' ? 'None (reactions disabled)' : 'None (automatic fallback)' }),
 		...ANIMS.filter((a) => a.k !== k && has(a.k)).map((a) => h('option', { value: a.k, text: a.name, selected: stand === a.k })));
 		parts.push(h('div', { class: 'empty-insp' },
-			h('div', { class: 'big', html: `<b>${def.name}</b>: ${escapeHtml(def.what.toLowerCase())}` }),
+			h('div', { class: 'big', html: `<b>${def.name}</b> — ${escapeHtml(def.what)}` }),
 			h('div', { class: 'muted', text: why }),
 			standSel ? h('label', { class: 'stand-row' }, h('span', { text: 'Stand-in' }), standSel) : null,
 			ro ? null : h('div', { class: 'row' },
-				S.sheetMap ? h('button', { class: 'primary', text: 'Pick it from your sheet', onclick: () => openSheet(null, k) }) : null,
-				h('button', { class: S.sheetMap ? '' : 'primary', text: 'Choose an image…', onclick: () => pick((f) => importInto(k, f)) }),
-				h('span', { class: 'muted small', text: 'or drop one on its tile' }))));
+				S.sheetMap ? h('button', { class: 'primary', text: 'Pick from Sheet', onclick: () => openSheet(null, k) }) : null,
+				h('button', { class: S.sheetMap ? '' : 'primary', text: 'Choose Image…', onclick: () => pick((f) => importInto(k, f)) }),
+				h('span', { class: 'muted small', text: 'or drop onto tile' }))));
 		return box.replaceChildren(...parts);
 	}
 
@@ -3090,7 +3090,7 @@ function renderInspector() {
 	parts.push(h('div', { class: 'insp-head' }, h('h3', { text: def.name }), h('span', { class: 'muted', text: def.what }), h('div', { class: 'grow' }),
 		ro ? null : showBtn(k),
 		ro ? null : h('button', { text: 'Replace…', onclick: () => pick((f) => importInto(k, f)) }),
-		ro || !S.srcs[k] ? null : h('button', { class: 'ghost', text: 'Change frames', onclick: () => changeFrames(k) }),
+		ro || !S.srcs[k] ? null : h('button', { class: 'ghost', text: 'Select Frames', onclick: () => changeFrames(k) }),
 		ro || def.req ? null : h('button', { class: 'ghost danger', text: 'Remove', onclick: () => removeSlot(k) })));
 	const [fr, fv] = slider(1, 24, 0.5, a.fps || 8, (v) => { a.fps = v; changed(false); }, (v) => `${v} fps`);
 	fr.disabled = ro;
@@ -3098,8 +3098,8 @@ function renderInspector() {
 	if (!ro) {
 		parts.push(field('Position', nudger(a)));
 		parts.push(field('', h('div', { class: 'row', style: 'gap:18px' },
-			h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!a.flip, onchange: (e) => { a.flip = e.target.checked; changed(); } }), 'Mirror it'),
-			k !== 'idle' ? h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: S.ghost, onchange: (e) => (S.ghost = e.target.checked) }), 'Show idle behind it') : null)));
+			h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!a.flip, onchange: (e) => { a.flip = e.target.checked; changed(); } }), 'Flip horizontally'),
+			k !== 'idle' ? h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: S.ghost, onchange: (e) => (S.ghost = e.target.checked) }), 'Show Idle ghost') : null)));
 	}
 	if (k === 'paw') {
 		const opt = () => [...Array(g.n).keys()].map((i) => h('option', { value: i, text: `Frame ${i + 1}` }));
@@ -3108,7 +3108,7 @@ function renderInspector() {
 		hs.value = String(a.hit | 0);
 		ws.addEventListener('change', () => { a.whoosh = +ws.value; changed(false); renderFrames(); });
 		hs.addEventListener('change', () => { a.hit = +hs.value; changed(false); renderFrames(); });
-		parts.push(field('Swipe sound on', ws), field('Sparks on', hs));
+		parts.push(field('Swipe Sound Frame', ws), field('Sparks Frame', hs));
 	}
 	const framesBox = h('div', { class: 'frames', id: 'framesBox' });
 	parts.push(h('div', { class: 'field', style: 'align-items:start' }, h('span', { text: `Frames (${g.n})` }), framesBox, h('span')));
@@ -3129,7 +3129,7 @@ function renderFrames() {
 		if (k === 'paw' && i === (a.whoosh | 0)) tags.push(h('span', { class: 'tag', text: 'swipe' }));
 		if (k === 'paw' && i === (a.hit | 0)) tags.push(h('span', { class: 'tag hit', text: 'sparks', style: i === (a.whoosh | 0) ? 'bottom:12px' : '' }));
 		const b = h('button', {
-			class: 'frame' + (S.scrub === i ? ' sel' : ''), title: S.editable ? 'Click to hold this frame. Right-click to remove it.' : 'Click to hold this frame',
+			class: 'frame' + (S.scrub === i ? ' sel' : ''), title: S.editable ? 'Click to preview frame; right-click to remove' : 'Click to preview frame',
 			onclick: () => { S.scrub = S.scrub === i ? -1 : i; renderFrames(); },
 			oncontextmenu: (e) => {
 				e.preventDefault();
@@ -3158,7 +3158,7 @@ function renderSounds() {
 					btn.textContent = '■';
 					playBuffer(buf, 0, undefined, 1, () => { btn.classList.remove('on'); btn.textContent = '▶'; });
 				} catch (e) {
-					toast("Couldn't play it: " + e.message, true);
+					toast('Failed to play audio: ' + e.message, true);
 				}
 			});
 			return btn;
@@ -3166,7 +3166,7 @@ function renderSounds() {
 		for (const f of files) {
 			const nm = soundName(f);
 			const btn = playBtn(() => soundBlob(def.k, f));
-			const name = h('button', { class: 'nm', text: nm, title: S.editable ? 'Trim or change its volume' : '', disabled: !S.editable });
+			const name = h('button', { class: 'nm', text: nm, title: S.editable ? 'Trim or adjust volume' : '', disabled: !S.editable });
 			const edit = async () => {
 				let g = f;
 				if (typeof g !== 'string') {
@@ -3183,7 +3183,7 @@ function renderSounds() {
 			};
 			name.addEventListener('click', edit);
 			right.append(h('span', { class: 'sfile' }, btn, name,
-				S.editable ? h('button', { class: 'ed', text: '✎', title: 'Trim or change its volume', 'aria-label': `Trim or change the volume of ${nm}`, onclick: edit }) : null,
+				S.editable ? h('button', { class: 'ed', text: '✎', title: 'Trim or adjust volume', 'aria-label': `Trim or adjust volume for ${nm}`, onclick: edit }) : null,
 				S.editable ? h('button', { class: 'x', text: '×', title: 'Remove', onclick: () => removeSound(def.k, f) }) : null));
 		}
 		if (S.editable) right.append(h('button', { class: 'small', text: '+ Add', onclick: () => pick((fs) => addSounds(def.k, fs), 'audio/*') }));
@@ -3191,7 +3191,7 @@ function renderSounds() {
 			// nothing of its own: the plugin's default sound, silence, or another role's sounds
 			const [dset, dflt] = builtin(def.k);
 			const sel = h('select', { disabled: !S.editable },
-				dflt.length ? h('option', { value: '', text: `Built-in: ${setName(dset)}` }) : null,
+				dflt.length ? h('option', { value: '', text: `Built-in (${setName(dset)})` }) : null,
 				h('option', { value: dflt.length ? '-' : '', text: 'Silent' }),
 				...ROLES.filter((r) => r.k !== def.k && Array.isArray(S.pack.sounds[r.k]) && S.pack.sounds[r.k].length)
 					.map((r) => h('option', { value: r.k, text: `Same as ${r.name}` })));
@@ -3205,10 +3205,10 @@ function renderSounds() {
 			});
 			right.append(sel);
 			if (sel.value === '' && dflt.length) {
-				right.append(h('span', { class: 'sfile dflt', title: `OBSPETS's built-in ${setName(dset).toLowerCase()} sounds` },
+				right.append(h('span', { class: 'sfile dflt', title: `Built-in ${setName(dset).toLowerCase()} sounds` },
 					...dflt.map((_, i) => playBtn(() => api('default-sound', { set: dset, role: def.k, i }).then((r) => r.blob())))));
 				// the built-in files become this character's own, to trim, turn up or down, or swap one by one
-				if (S.editable) right.append(h('button', { class: 'small', text: '✎ Edit', title: 'Copy the built-in sounds into this character, to trim them or change their volume',
+				if (S.editable) right.append(h('button', { class: 'small', text: '✎ Edit', title: 'Copy built-in clips to this character to trim or adjust volume',
 					onclick: () => copyBuiltin(def.k, dset, dflt) }));
 			}
 		}
@@ -3219,15 +3219,15 @@ function renderSounds() {
 	// which built-in sounds fill the roles it has none of its own for
 	const sets = [...new Set([...Object.keys(S.defaults), soundSet()])].filter((k) => k !== 'none');
 	const setSel = h('select', { disabled: !S.editable },
-		...sets.map((k) => h('option', { value: k, text: setName(k) })), h('option', { value: 'none', text: 'None (silent)' }));
+		...sets.map((k) => h('option', { value: k, text: setName(k) })), h('option', { value: 'none', text: 'Silent' }));
 	setSel.value = soundSet();
 	setSel.addEventListener('change', () => {
 		S.pack.sound_set = setSel.value;
 		changed(false);
 		renderSounds();
 	});
-	$('#soundset').replaceChildren(h('div', {}, h('div', { class: 'title', text: 'Built-in sounds' }),
-		h('div', { class: 'what', text: 'What plays for a role with no sounds of its own' })), h('div', { class: 'files' }, setSel));
+	$('#soundset').replaceChildren(h('div', {}, h('div', { class: 'title', text: 'Default Sound Set' }),
+		h('div', { class: 'what', text: 'Used for roles without custom audio clips.' })), h('div', { class: 'files' }, setSel));
 	$('#voice').replaceChildren(...VOICE.map(row));
 	$('#foley').replaceChildren(...FOLEY.map(row));
 }
@@ -3281,13 +3281,13 @@ function renderDetails() {
 	};
 	const setB = (key) => (v) => (p.body[key] = v);
 	bf.replaceChildren(
-		fld('Half its width', () => b.half, setB('half')), fld('Top of its head', () => b.top, setB('top')),
-		fld('…while asleep', () => b.top_asleep, setB('top_asleep')), fld('Head in front by', () => b.head, setB('head')),
-		fld('Swat reaches', () => b.paw[0], (v) => (p.body.paw = [v, (p.body.paw || b.paw)[1]])),
-		fld('Swat height', () => b.paw[1], (v) => (p.body.paw = [(p.body.paw || b.paw)[0], v])),
-		fld('Shadow (half)', () => b.shadow, setB('shadow')));
+		fld('Body Half-Width', () => b.half, setB('half')), fld('Head Height', () => b.top, setB('top')),
+		fld('Asleep Height', () => b.top_asleep, setB('top_asleep')), fld('Head Forward Offset', () => b.head, setB('head')),
+		fld('Swat Reach', () => b.paw[0], (v) => (p.body.paw = [v, (p.body.paw || b.paw)[1]])),
+		fld('Swat Height', () => b.paw[1], (v) => (p.body.paw = [(p.body.paw || b.paw)[0], v])),
+		fld('Shadow Half-Width', () => b.shadow, setB('shadow')));
 	$('#cellInfo').textContent = has('idle')
-		? `Every frame sits in a ${m.cw} × ${m.ch} px box. Motion is tuned for a 32 px tall pet and scales with this height.`
+		? `Cell size: ${m.cw} × ${m.ch} px (motion scales relative to 32 px height).`
 		: '';
 }
 
@@ -3307,13 +3307,13 @@ function glyphCanvas(name, color, color2) {
 // One row per mark. A heart is one color plus the shine pixel on it; music notes alternate between two.
 const COLOR_ROWS = [
 	{ name: 'Hearts', g: 'heart', keys: [['heart', 'Color'], ['glint', 'Shine']] },
-	{ name: 'Music notes', g: 'note', keys: [['note', 'Color'], ['note2', 'Every other note']] },
+	{ name: 'Music Notes', g: 'note', keys: [['note', 'Color'], ['note2', 'Alternate']] },
 	{ name: 'Alert “!”', g: 'bang', keys: [['bang']] },
-	{ name: 'Anger mark', g: 'anger', keys: [['anger']] },
+	{ name: 'Anger Mark', g: 'anger', keys: [['anger']] },
 	{ name: 'Question “?”', g: 'what', keys: [['mark']] },
 	{ name: 'Thinking “…”', g: 'dots', keys: [['dots']] },
 	{ name: 'Sparks', g: 'spark', keys: [['spark']] },
-	{ name: "Sleep z's", g: 'z', keys: [['z']] },
+	{ name: 'Sleep Zs', g: 'z', keys: [['z']] },
 ];
 function renderColors() {
 	if (!S.pack) return;
@@ -3359,7 +3359,7 @@ function renderLook() {
 		});
 		return c;
 	};
-	const resetAll = h('button', { class: 'ghost small', text: 'Reset all', onclick: () => {
+	const resetAll = h('button', { class: 'ghost small', text: 'Reset All', onclick: () => {
 		Object.assign(p, lookDefaults());
 		changed(false);
 		renderLook();
@@ -3372,10 +3372,10 @@ function renderLook() {
 		rowResets.forEach((f) => f());
 	};
 	const head = h('div', { class: 'color lookhead' },
-		h('figure', {}, petIcon(false), h('figcaption', { class: 'muted small', text: 'As drawn' })),
+		h('figure', {}, petIcon(false), h('figcaption', { class: 'muted small', text: 'Original' })),
 		h('span', { class: 'muted', text: '→' }),
-		h('figure', {}, petIcon(true), h('figcaption', { class: 'muted small', text: 'On stream' })),
-		h('div', { class: 'lbl muted small', text: 'Changes apply in this order, top to bottom. The preview on the left shows them too.' }),
+		h('figure', {}, petIcon(true), h('figcaption', { class: 'muted small', text: 'Preview' })),
+		h('div', { class: 'lbl muted small', text: 'Applied top to bottom.' }),
 		resetAll);
 
 	// a slider row; the pack keeps value / scale (hue in degrees, the others as fractions)
@@ -3397,7 +3397,7 @@ function renderLook() {
 		rowResets.push(upd);
 		upd();
 		return h('div', { class: 'color hue' },
-			h('div', { class: 'lbl' }, h('div', { text: name }), h('div', { class: 'muted small', text: hint })),
+			h('div', { class: 'lbl' }, h('div', { text: name }), hint ? h('div', { class: 'muted small', text: hint }) : null),
 			h('div', { class: 'swatches' }, r, v, reset));
 	};
 	const pct = (v) => v + '%';
@@ -3429,7 +3429,7 @@ function renderLook() {
 	rowResets.push(() => (tintReset.disabled = ro || +amt.value === 0));
 	const tintRow = h('div', { class: 'color hue tint' },
 		h('div', { class: 'lbl' }, h('div', { text: 'Tint' }),
-			h('div', { class: 'muted small', text: 'Colors a white or grey pet: white takes the tint, shading stays.' }),
+			h('div', { class: 'muted small', text: 'Tints light/white areas while keeping shading.' }),
 			h('div', { class: 'presets' }, ...TINTS.map(([nm, hex]) => h('button', { class: 'dot', title: nm, 'aria-label': `Tint: ${nm}`, disabled: ro, style: `background:${hex}`, onclick: () => setTint(hex) })))),
 		h('div', { class: 'swatches' }, h('label', { class: 'swatch' }, tintIn), amt, amtV, tintReset));
 
@@ -3439,7 +3439,7 @@ function renderLook() {
 	const palette = h('div', { class: 'swatches wrap' });
 	p.recolor = p.recolor && typeof p.recolor === 'object' ? p.recolor : {};
 	for (const { hex, n } of cols.slice(0, MAX)) {
-		const inp = h('input', { type: 'color', value: lookNow().recolor[hex] || hex, disabled: ro, title: `Drawn as ${hex} (${n} px). Right-click to put it back.`, 'aria-label': `Color ${hex}` });
+		const inp = h('input', { type: 'color', value: lookNow().recolor[hex] || hex, disabled: ro, title: `${hex} (${n} px) — right-click to reset`, 'aria-label': `Color ${hex}` });
 		const lab = h('label', { class: 'swatch pal' + (lookNow().recolor[hex] ? ' changed' : '') }, inp);
 		const setTo = (v) => {
 			if (v.toLowerCase() === hex) delete p.recolor[hex];
@@ -3458,16 +3458,16 @@ function renderLook() {
 	}
 	const more = cols.length - MAX;
 	const palRow = h('div', { class: 'color hue align-top' },
-		h('div', { class: 'lbl' }, h('div', { text: 'Swap colors' }),
-			h('div', { class: 'muted small', text: cols.length ? 'Each color in the drawings, most used first. Pick a new one for any of them; right-click one to put it back.' : 'Add an idle animation first.' }),
-			more > 0 ? h('div', { class: 'muted small', text: `And ${more} more (soft edges and shading): the sliders change those.` }) : null),
+		h('div', { class: 'lbl' }, h('div', { text: 'Swap Colors' }),
+			h('div', { class: 'muted small', text: cols.length ? 'Click a swatch to replace; right-click to reset.' : 'Add Idle animation first.' }),
+			more > 0 ? h('div', { class: 'muted small', text: `+${more} minor/shaded colors (use sliders below).` }) : null),
 		palette);
 
 	$('#look').replaceChildren(head, palRow,
-		sliderRow('Hue shift', 'Turns every color around the color wheel. Black, grey and white stay.', 'hue', -180, 180, 0, 1, signed('°')),
-		sliderRow('Saturation', 'Less: greyer. More: more vivid.', 'saturation', 0, 200, 100, 100, pct),
-		sliderRow('Contrast', 'How far apart the light and dark parts are.', 'contrast', 0, 200, 100, 100, pct),
-		sliderRow('Lightness', 'Toward black or toward white.', 'lightness', -100, 100, 0, 100, signed('%')),
+		sliderRow('Hue Shift', 'Preserves black, grey, and white.', 'hue', -180, 180, 0, 1, signed('°')),
+		sliderRow('Saturation', '', 'saturation', 0, 200, 100, 100, pct),
+		sliderRow('Contrast', '', 'contrast', 0, 200, 100, 100, pct),
+		sliderRow('Lightness', '', 'lightness', -100, 100, 0, 100, signed('%')),
 		tintRow);
 	resetAll.disabled = ro || !lookAny(lookNow());
 	redraw();
@@ -3570,14 +3570,14 @@ function changeHatFit(f) {
 	x.fit = { x: f.anchor[0], y: f.anchor[1], brim: f.brim };
 	if (!$('#hatTip').hidden) renderHatTip();
 	clearTimeout(fitSaveTimer);
-	fitSaveTimer = setTimeout(() => post('hat-fit', { hat: x.id, ...x.fit }).catch((e) => toast("Couldn't save the hat's fit: " + e.message, true)), 400);
+	fitSaveTimer = setTimeout(() => post('hat-fit', { hat: x.id, ...x.fit }).catch((e) => toast('Failed to save hat anchor: ' + e.message, true)), 400);
 }
 function autoHatFit() {
 	const H = S.pack.hat, x = hatListed(H.id);
 	if (x) {
 		clearTimeout(fitSaveTimer);
 		delete x.fit;
-		post('hat-fit', { hat: x.id }).catch((e) => toast("Couldn't save the hat's fit: " + e.message, true));
+		post('hat-fit', { hat: x.id }).catch((e) => toast('Failed to save hat anchor: ' + e.message, true));
 	}
 	const f = hatAutoFit((x && S.hatPics[x.id]) || S.hatImg);
 	if (f) setHatFit(f);
@@ -3665,7 +3665,7 @@ const WING_STYLES = [
 	{ k: 'bat', name: 'Bat', color: '#4a3b45', hz: 3.4 },
 	{ k: 'feather', name: 'Feathered', color: '#f3efe6', hz: 2.3 },
 	{ k: 'fairy', name: 'Fairy', color: '#a8e6ff', hz: 9 },
-	{ k: 'own', name: 'Your own', hz: 2 },
+	{ k: 'own', name: 'Custom', hz: 2 },
 	{ k: 'none', name: 'No wings', hz: 1.2 },
 ];
 const FLY_WINGS = WING_STYLES.map((w) => w.k);
@@ -3885,7 +3885,7 @@ function drawMoveStage(x, t, W, H, ground) {
 		const cx = W / 2 + pos;
 		shadow(cx);
 		drawPetDir(x, r, Math.floor(t * fps) % geom(r).n, cx - (cw * z) / 2, stand, z, dir);
-		label = `${show === 'run' ? 'Running' : 'Walking'} · ${Math.round(sp)} px a second${r !== show ? ` (with its ${ANIMS.find((a) => a.k === r).name.toLowerCase()} animation)` : ''}`;
+		label = `${show === 'run' ? 'Running' : 'Walking'} · ${Math.round(sp)} px/s${r !== show ? ` (using ${ANIMS.find((a) => a.k === r).name})` : ''}`;
 	} else if (show === 'jump') {
 		// a hop on the spot, as it hops by itself (flown, wings out, if it flies its jumps)
 		const mv = moveNow(), winged = flyOn() && S.pack.fly.jumps;
@@ -3908,7 +3908,7 @@ function drawMoveStage(x, t, W, H, ground) {
 		const st = winged ? wingStrip() : null, open = air < 0 ? 0 : Math.min(1, air * 6);
 		const fi = wingFrame(st, t, open, false, 1.2);
 		drawWinged(x, open >= 0.12 ? st : null, fi, ox, oy, z, dir, () => f && drawPetDir(x, f[0], f[1], ox, oy, z, dir));
-		label = `A hop · ${Math.round(mv.jump * 100)}% as high as most pets${winged ? ', flown' : ''}`;
+		label = `Jump · ${Math.round(mv.jump * 100)}% height${winged ? ' · winged' : ''}`;
 	} else {
 		// flying: hovering over the floor, flapping (now and then a glide, if its wings can)
 		const f = S.pack.fly, st = wingStrip(), dir = stageDir();
@@ -3940,8 +3940,8 @@ function drawMoveStage(x, t, W, H, ground) {
 			x.stroke();
 			x.restore();
 		}
-		label = f.wings === 'none' ? 'Flying (no wings: it floats)' : S.editable ? 'Flying · drag to move the wings (or the arrow keys)' : 'Flying';
-		if (f.wings === 'own' && !S.wingImg) label = 'Flying · add your wing frames below';
+		label = f.wings === 'none' ? 'Flying (No Wings)' : S.editable ? 'Flying · Drag wings or use arrow keys to position' : 'Flying';
+		if (f.wings === 'own' && !S.wingImg) label = 'Flying · Add custom wing frames below';
 	}
 	$('#playing').textContent = label;
 	guideLabels(W, H, []);
@@ -3974,10 +3974,10 @@ function drawWingTile(c, k, t) {
 
 // ---- the view
 
-const oftenText = (v) => (v <= 0 ? 'Never' : v < 0.45 ? 'Rarely' : v < 0.85 ? 'Less than most' : v <= 1.15 ? 'Like most pets' : v < 2 ? 'Often' : 'All the time');
-const jumpText = (v) => (v < 0.6 ? 'Little hops' : v < 0.9 ? 'Low' : v <= 1.1 ? 'Like most pets' : v < 1.6 ? 'High' : 'Huge leaps');
-const flyOftenText = (v) => (v <= 0 ? 'Only when told to' : v < 0.2 ? 'Now and then' : v < 0.45 ? 'Often' : v < 0.75 ? 'A lot' : 'Most of the time');
-const flyHighText = (v) => (v < 0.25 ? 'Just off the floor' : v < 0.5 ? 'Low' : v < 0.8 ? 'High' : 'Up to the top');
+const oftenText = (v) => (v <= 0 ? 'Never' : v < 0.45 ? 'Rarely' : v < 0.85 ? 'Low' : v <= 1.15 ? 'Normal' : v < 2 ? 'Often' : 'Constant');
+const jumpText = (v) => (v < 0.6 ? 'Tiny' : v < 0.9 ? 'Low' : v <= 1.1 ? 'Normal' : v < 1.6 ? 'High' : 'Very High');
+const flyOftenText = (v) => (v <= 0 ? 'Manual Only' : v < 0.2 ? 'Rarely' : v < 0.45 ? 'Occasionally' : v < 0.75 ? 'Often' : 'Frequent');
+const flyHighText = (v) => (v < 0.25 ? 'Low' : v < 0.5 ? 'Mid-Low' : v < 0.8 ? 'High' : 'Max Height');
 
 // a row: what it is and a hint on the left, the control on the right
 function mrow(label, hint, ...ctrl) {
@@ -4013,11 +4013,11 @@ function renderMove() {
 	badge.textContent = 'Flies';
 	$('#moveShow').replaceChildren(...MOVE_SHOWS.map(([k, name]) => h('button', {
 		type: 'button', text: name, 'data-v': k, class: moveShowNow() === k ? 'on' : '',
-		disabled: k === 'fly' && !flyOn(), title: k === 'fly' && !flyOn() ? 'Turn on “It can fly” first' : `The preview: ${name.toLowerCase()}`,
+		disabled: k === 'fly' && !flyOn(), title: k === 'fly' && !flyOn() ? 'Enable "Can Fly" first' : `Preview: ${name}`,
 		onclick: () => setMoveShow(k),
 	})));
 	if (!has('idle')) {
-		for (const id of ['#moveWalk', '#moveJump', '#flyBody']) $(id).replaceChildren(h('p', { class: 'muted card-pad', text: 'Add its idle animation first (Animations).' }));
+		for (const id of ['#moveWalk', '#moveJump', '#flyBody']) $(id).replaceChildren(h('p', { class: 'muted card-pad', text: 'Add Idle animation first.' }));
 		return;
 	}
 
@@ -4032,10 +4032,10 @@ function renderMove() {
 		changed(false);
 	};
 	$('#moveWalk').replaceChildren(
-		mslider('Walking speed', `How fast it walks, in its own pixels a second. Most pets its size: ${sp.def.walk}.`, 1, Math.max(200, sp.def.walk * 3), 1, Math.round(sp.walk),
+		mslider('Walk Speed', `Default for this size: ${sp.def.walk} px/s.`, 1, Math.max(200, sp.def.walk * 3), 1, Math.round(sp.walk),
 			(n) => `${Math.round(n)} px/s`, setSpeed('walk'), 'walk'),
-		mslider('Running speed', `Most pets its size: ${sp.def.run}.`, 1, Math.max(300, sp.def.run * 3), 1, Math.round(sp.run), (n) => `${Math.round(n)} px/s`, setSpeed('run'), 'run'),
-		mslider('How often it runs', 'Instead of walking, when it goes somewhere by itself.', 0, 300, 10, Math.round(mv.runs * 100),
+		mslider('Run Speed', `Default for this size: ${sp.def.run} px/s.`, 1, Math.max(300, sp.def.run * 3), 1, Math.round(sp.run), (n) => `${Math.round(n)} px/s`, setSpeed('run'), 'run'),
+		mslider('Run Frequency', '', 0, 300, 10, Math.round(mv.runs * 100),
 			(n) => oftenText(n / 100), (n) => setMove('runs')(n / 100), 'run'));
 	$('#walkReset').disabled = ro;
 	$('#walkReset').onclick = () => {
@@ -4047,11 +4047,11 @@ function renderMove() {
 
 	// jumping
 	$('#moveJump').replaceChildren(
-		mslider('How high it jumps', 'Its hops, and its leaps onto things and down from them.', 30, 250, 5, Math.round(mv.jump * 100),
+		mslider('Jump Height', '', 30, 250, 5, Math.round(mv.jump * 100),
 			(n) => `${jumpText(n / 100)} · ${n}%`, (n) => setMove('jump')(n / 100), 'jump'),
-		mslider('Hops on the spot', 'A little jump now and then, for joy.', 0, 300, 10, Math.round(mv.hops * 100),
+		mslider('Idle Hop Frequency', '', 0, 300, 10, Math.round(mv.hops * 100),
 			(n) => oftenText(n / 100), (n) => setMove('hops')(n / 100), 'jump'),
-		mslider('Climbs onto things', 'Jumps up onto the chat and ledges it finds, to sit there a while.', 0, 300, 10, Math.round(mv.climbs * 100),
+		mslider('Ledge Climb Frequency', 'Jumps onto chat overlays and scene ledges.', 0, 300, 10, Math.round(mv.climbs * 100),
 			(n) => oftenText(n / 100), (n) => setMove('climbs')(n / 100), 'jump'));
 	$('#jumpReset').disabled = ro;
 	$('#jumpReset').onclick = () => {
@@ -4060,7 +4060,7 @@ function renderMove() {
 		renderMove();
 	};
 
-	$('#moveNote').textContent = 'Every pet showing this character moves like this. In Sources, Movement, one pet can still walk, jump or fly more or less. Its wings are set only here.';
+	$('#moveNote').textContent = 'Applies to every pet using this character. Per-pet changes: Sources → Movement.';
 	renderFly();
 }
 
@@ -4078,7 +4078,7 @@ function renderFly() {
 	const body = $('#flyBody');
 	if (!on) {
 		body.replaceChildren(h('div', { class: 'card-pad fly-off' },
-			h('p', { class: 'muted', text: 'Turn it on and it takes off now and then: wings out, a few laps of the screen, then down again. It flies its jumps too.' })));
+			h('p', { class: 'muted', text: 'Enable Can Fly to configure wings, altitude, and flight behavior.' })));
 		return;
 	}
 	const f = p.fly = flyFrom(p.fly);
@@ -4095,7 +4095,7 @@ function renderFly() {
 		const empty = (w.k === 'own' && !S.wingImg) || w.k === 'none';
 		return h('div', {
 			class: 'hat-tile wing-tile' + (f.wings === w.k ? ' sel' : '') + (ro ? ' ro' : ''), role: 'button', tabindex: 0,
-			title: w.k === 'own' ? 'Wings you draw: a strip of frames, or a GIF' : w.k === 'none' ? 'It floats, with no wings' : `${w.name} wings`,
+			title: w.k === 'own' ? 'Custom wing strip or GIF' : w.k === 'none' ? 'Float without wings' : `${w.name} wings`,
 			onclick: () => {
 				if (ro) return;
 				f.wings = w.k;
@@ -4106,25 +4106,25 @@ function renderFly() {
 			},
 		}, empty ? h('div', { class: 'plus', text: w.k === 'own' ? '+' : '–' }) : c, h('span', { text: w.name }));
 	}));
-	parts.push(h('div', { class: 'card-pad' }, h('div', { class: 'fly-sub', text: 'Wings' }), tiles));
+	parts.push(h('div', { class: 'card-pad' }, h('div', { class: 'fly-sub', text: 'Wing Style' }), tiles));
 
 	const rows = h('div', { class: 'card-body' });
 	if (BUILT_WINGS.some((w) => w.k === f.wings)) {
-		const main = h('input', { type: 'color', value: wingColor(), disabled: ro, title: 'The wings', 'aria-label': 'Wing color' });
-		const edge = h('input', { type: 'color', value: f.edge || '#2a2f3a', disabled: ro, title: 'Bones and feather lines', 'aria-label': 'Edge color' });
-		const auto = h('button', { type: 'button', class: 'small ghost' + (f.edge ? '' : ' on'), text: 'Auto edge', disabled: ro, title: 'A darker shade of the wing color' });
+		const main = h('input', { type: 'color', value: wingColor(), disabled: ro, title: 'Primary wing color', 'aria-label': 'Wing color' });
+		const edge = h('input', { type: 'color', value: f.edge || '#2a2f3a', disabled: ro, title: 'Outline / bone color', 'aria-label': 'Edge color' });
+		const auto = h('button', { type: 'button', class: 'small ghost' + (f.edge ? '' : ' on'), text: 'Auto Edge', disabled: ro, title: 'Derive darker outline from primary color' });
 		main.addEventListener('input', () => { f.color = main.value; touch(); });
 		edge.addEventListener('input', () => { f.edge = edge.value; auto.classList.remove('on'); touch(); });
 		auto.addEventListener('click', () => { f.edge = ''; auto.classList.add('on'); touch(); });
-		const reset = h('button', { type: 'button', class: 'small ghost', text: 'Reset', disabled: ro, title: `The ${wingStyle(f.wings).name.toLowerCase()} wings' own colors`,
+		const reset = h('button', { type: 'button', class: 'small ghost', text: 'Reset', disabled: ro, title: `Reset ${wingStyle(f.wings).name.toLowerCase()} wing colors`,
 			onclick: () => { f.color = f.edge = ''; touch(true); } });
 		rows.append(
-			mrow('Colors', 'The wings, then their bones or feather lines.', h('label', { class: 'swatch' }, main), h('label', { class: 'swatch' }, edge), auto, reset),
-			mslider('Wing size', 'How big they are for its body.', 40, 250, 5, Math.round(f.size * 100), (n) => `${n}%`, (n) => { f.size = n / 100; touch(); }, 'fly'));
+			mrow('Wing Colors', 'Primary fill and outline.', h('label', { class: 'swatch' }, main), h('label', { class: 'swatch' }, edge), auto, reset),
+			mslider('Wing Size', '', 40, 250, 5, Math.round(f.size * 100), (n) => `${n}%`, (n) => { f.size = n / 100; touch(); }, 'fly'));
 	}
 	if (f.wings === 'own') rows.append(...ownWingRows(f, touch));
 	if (f.wings !== 'none') {
-		rows.append(mslider('Flap speed', 'How fast it beats them.', 25, 300, 5, Math.round(f.flap * 100), (n) => `${n}%`, (n) => { f.flap = n / 100; touch(); }, 'fly'));
+		rows.append(mslider('Flap Speed', '', 25, 300, 5, Math.round(f.flap * 100), (n) => `${n}%`, (n) => { f.flap = n / 100; touch(); }, 'fly'));
 		// where they join its back (dragging on the preview does the same)
 		const at = h('span', { class: 'val' });
 		const show = () => {
@@ -4140,31 +4140,31 @@ function renderFly() {
 			show();
 			touch();
 		};
-		rows.append(mtoggle('Both sides', 'One wing out to the left and one to the right, both behind its body: for a character drawn facing you.', f.pair,
+		rows.append(mtoggle('Symmetrical Pair', 'Renders one wing on each side behind the body (for front-facing sprites).', f.pair,
 			(v) => { f.pair = v; setMoveShow('fly'); touch(true); }));
-		rows.append(mrow('Where they attach', f.pair ? 'Drag the wings on the preview, or nudge them here. The other wing mirrors it.' : 'Drag the wings on the preview, or nudge them here. Forward is the way it faces.',
+		rows.append(mrow('Wing Anchor', f.pair ? 'Drag on preview or nudge here (mirrored to opposite wing).' : 'Drag on preview or nudge here.',
 			h('div', { class: 'nudge' },
-				h('button', { type: 'button', text: '←', title: 'Back', disabled: ro, onclick: nudge(-1, 0) }),
-				h('button', { type: 'button', text: '→', title: 'Forward', disabled: ro, onclick: nudge(1, 0) }),
-				h('button', { type: 'button', text: '↑', title: 'Up', disabled: ro, onclick: nudge(0, 1) }),
-				h('button', { type: 'button', text: '↓', title: 'Down', disabled: ro, onclick: nudge(0, -1) }),
+				h('button', { type: 'button', text: '←', title: 'Move back', disabled: ro, onclick: nudge(-1, 0) }),
+				h('button', { type: 'button', text: '→', title: 'Move forward', disabled: ro, onclick: nudge(1, 0) }),
+				h('button', { type: 'button', text: '↑', title: 'Move up', disabled: ro, onclick: nudge(0, 1) }),
+				h('button', { type: 'button', text: '↓', title: 'Move down', disabled: ro, onclick: nudge(0, -1) }),
 				at,
-				h('button', { type: 'button', class: 'ghost small', style: 'width:auto', text: 'Auto', disabled: ro || !f.at, title: 'Over its shoulders, measured from its body',
+				h('button', { type: 'button', class: 'ghost small', style: 'width:auto', text: 'Auto', disabled: ro || !f.at, title: 'Auto-detect shoulder position',
 					onclick: () => { f.at = null; touch(true); } }))));
 	}
 	rows.append(flyPoseRow());
 	parts.push(rows);
 
 	// how it flies
-	parts.push(h('div', { class: 'card-pad fly-sub-wrap' }, h('div', { class: 'fly-sub', text: 'How it flies' })));
+	parts.push(h('div', { class: 'card-pad fly-sub-wrap' }, h('div', { class: 'fly-sub', text: 'Flight Behavior' })));
 	parts.push(h('div', { class: 'card-body' },
-		mslider('How often', 'How much it takes off by itself, between its other doings.', 0, 100, 5, Math.round(f.often * 100),
+		mslider('Flight Frequency', '', 0, 100, 5, Math.round(f.often * 100),
 			(n) => flyOftenText(n / 100), (n) => { f.often = n / 100; touch(); }, 'fly'),
-		mslider('How high', 'How far up it goes, of the room over the floor.', 0, 100, 5, Math.round(f.high * 100),
+		mslider('Flight Altitude', '', 0, 100, 5, Math.round(f.high * 100),
 			(n) => flyHighText(n / 100), (n) => { f.high = n / 100; touch(); }, 'fly'),
-		mslider('Each flight', 'About how long it stays up. An alert or a chat reaction brings it down at once.', 3, 60, 1, Math.round(f.secs),
-			(n) => `about ${n} s`, (n) => { f.secs = n; touch(); }, 'fly'),
-		mtoggle('Flies instead of jumping', 'Hops, getting onto the chat or a ledge, and coming on and off screen: wings out.', f.jumps,
+		mslider('Flight Duration', 'Alerts and chat reactions land the pet immediately.', 3, 60, 1, Math.round(f.secs),
+			(n) => `~${n}s`, (n) => { f.secs = n; touch(); }, 'fly'),
+		mtoggle('Fly During Jumps', 'Uses wings for hops, ledge climbs, and screen entry/exit.', f.jumps,
 			(v) => { f.jumps = v; setMoveShow('jump'); touch(); })));
 	body.replaceChildren(...parts);
 }
@@ -4173,11 +4173,11 @@ function renderFly() {
 function flyPoseRow() {
 	const ro = !S.editable, p = S.pack.poses.fly || {};
 	const own = !!(p.own && S.strips.fly);
-	const opts = [h('option', { value: '', text: own ? 'Its own Fly pose' : 'Automatic (Rise pose)' })];
+	const opts = [h('option', { value: '', text: own ? 'Custom Fly Pose' : 'Automatic (Rise Pose)' })];
 	if (!own) for (const a of ANIMS) if (has(a.k)) opts.push(h('option', { value: a.k, text: `From ${a.name}` }));
-	const animSel = h('select', { disabled: ro || own, 'aria-label': 'Its body while flying' }, ...opts);
+	const animSel = h('select', { disabled: ro || own, 'aria-label': 'Flight Body Pose' }, ...opts);
 	animSel.value = own ? '' : p.anim && has(p.anim) ? p.anim : '';
-	const frameSel = h('select', { disabled: ro, hidden: !animSel.value, 'aria-label': 'Which frame' });
+	const frameSel = h('select', { disabled: ro, hidden: !animSel.value, 'aria-label': 'Frame' });
 	if (animSel.value) {
 		for (let i = 0; i < geom(animSel.value).n; i++) frameSel.append(h('option', { value: i, text: `Frame ${i + 1}` }));
 		frameSel.value = String(clamp(p.frame | 0, 0, geom(animSel.value).n - 1));
@@ -4194,9 +4194,9 @@ function flyPoseRow() {
 		setMoveShow('fly');
 		changed();
 	});
-	const edit = h('button', { type: 'button', class: 'small ghost', text: own ? 'Change…' : 'Draw one…', disabled: ro,
-		title: 'Its own Fly pose, in Animations: legs tucked or stretched out', onclick: () => { setTab('anims'); select('fly'); } });
-	return mrow('Its body while flying', 'The frame (or short loop) it holds in the air, under its wings.', animSel, frameSel, edit);
+	const edit = h('button', { type: 'button', class: 'small ghost', text: own ? 'Edit Pose…' : 'Custom Pose…', disabled: ro,
+		title: 'Edit the Fly pose in Animations', onclick: () => { setTab('anims'); select('fly'); } });
+	return mrow('Flight Pose', '', animSel, frameSel, edit);
 }
 
 // ---- its own wings
@@ -4204,14 +4204,14 @@ function flyPoseRow() {
 function ownWingRows(f, touch) {
 	const ro = !S.editable, out = [];
 	if (!S.wingImg) {
-		const seed = h('select', { disabled: ro, 'aria-label': 'Style to start from' }, ...BUILT_WINGS.map((w) => h('option', { value: w.k, text: `${w.name} wings` })));
+		const seed = h('select', { disabled: ro, 'aria-label': 'Base wing style' }, ...BUILT_WINGS.map((w) => h('option', { value: w.k, text: `${w.name} wings` })));
 		const drop = h('div', { class: 'wing-drop' + (ro ? ' ro' : '') },
-			h('div', { class: 'big', html: 'Drop <b>your wing frames</b> here' }),
-			h('div', { class: 'muted', text: 'One wing, drawn for a pet facing right, from the first frame of a flap to the last: a PNG strip, a GIF, or several frames at once. A darker copy goes behind its body by itself, as its other wing.' }),
+			h('div', { class: 'big', html: 'Drop <b>wing frames</b> here' }),
+			h('div', { class: 'muted', text: 'Single wing facing right (PNG strip, GIF, or frames).' }),
 			h('div', { class: 'row' },
-				h('button', { type: 'button', class: 'primary', text: 'Choose an image…', disabled: ro, onclick: () => pick(importWings) }),
+				h('button', { type: 'button', class: 'primary', text: 'Choose Image…', disabled: ro, onclick: () => pick(importWings) }),
 				h('span', { class: 'muted small', text: 'or start from' }), seed,
-				h('button', { type: 'button', text: 'Copy its frames', disabled: ro, title: 'Those wings as your own frames, to change in any art program (Show file)', onclick: () => seedWings(seed.value) })));
+				h('button', { type: 'button', text: 'Copy Built-in Frames', disabled: ro, title: 'Copy this style as editable frames', onclick: () => seedWings(seed.value) })));
 		if (!ro) dropTarget(drop, importWings);
 		out.push(h('div', { class: 'row-item stack' }, drop));
 		return out;
@@ -4268,53 +4268,53 @@ function ownWingRows(f, touch) {
 		x.imageSmoothingEnabled = false;
 		x.drawImage(S.wingImg, i * fw, 0, fw, fh, (52 - fw * z) / 2, (52 - fh * z) / 2, fw * z, fh * z);
 		return h('button', {
-			type: 'button', class: 'frame' + (S.wingHold === i ? ' sel' : ''), title: 'Click to hold this frame on the preview',
+			type: 'button', class: 'frame' + (S.wingHold === i ? ' sel' : ''), title: 'Click to hold frame in preview',
 			onclick: () => { S.wingHold = S.wingHold === i ? null : i; setMoveShow('fly'); renderFly(); },
 		}, c, h('span', { class: 'n', text: i + 1 }), i === o.glide ? h('span', { class: 'tag', text: 'glide' }) : null);
 	}));
-	const glideSel = h('select', { disabled: ro, 'aria-label': 'Held while gliding' },
-		h('option', { value: -1, text: 'None: it keeps flapping' }), ...[...Array(n).keys()].map((i) => h('option', { value: i, text: `Frame ${i + 1}` })));
+	const glideSel = h('select', { disabled: ro, 'aria-label': 'Glide Frame' },
+		h('option', { value: -1, text: 'None (continuous flapping)' }), ...[...Array(n).keys()].map((i) => h('option', { value: i, text: `Frame ${i + 1}` })));
 	glideSel.value = String(o.glide);
 	glideSel.addEventListener('change', () => { o.glide = +glideSel.value; touch(true); });
 
 	out.push(h('div', { class: 'row-item stack' },
-		h('div', {}, h('div', { class: 'row-label', text: `Your wing: ${n} frame${n === 1 ? '' : 's'}, ${fw} × ${fh} px` }),
-			h('div', { class: 'row-hint', text: 'One flap, start to end, drawn for a pet facing right. Click a frame to hold it on the preview.' })),
+		h('div', {}, h('div', { class: 'row-label', text: `Custom Wing (${n} frame${n === 1 ? '' : 's'}, ${fw} × ${fh} px)` }),
+			h('div', { class: 'row-hint', text: 'Click a frame to hold it in preview.' })),
 		h('div', { class: 'row-ctrl wing-frames-row' }, frames,
 			ro ? null : h('button', { type: 'button', class: 'small', text: 'Replace…', onclick: () => pick(importWings) }),
-			ro ? null : h('button', { type: 'button', class: 'small ghost', text: 'Show file', title: 'Open its folder with wings.png selected, to edit in any art program', onclick: showWingsFile }),
+			ro ? null : h('button', { type: 'button', class: 'small ghost', text: 'Show File', title: 'Reveal wings.png in Explorer to edit externally', onclick: showWingsFile }),
 			ro ? null : h('button', { type: 'button', class: 'small ghost danger', text: 'Remove', onclick: removeWings }))));
 	out.push(h('div', { class: 'row-item' },
-		h('div', {}, h('div', { class: 'row-label', text: 'Where it joins the body' }),
-			h('div', { class: 'row-hint', text: 'Click the spot of your drawing that sits on its back. Then drag the wings on the preview to put that spot on its shoulders.' }),
-			h('div', { class: 'muted small', style: 'margin-top:6px' }, 'Joint: ', jval)),
+		h('div', {}, h('div', { class: 'row-label', text: 'Wing Pivot' }),
+			h('div', { class: 'row-hint', text: 'Click where the wing attaches to the body, then drag wings on preview.' }),
+			h('div', { class: 'muted small', style: 'margin-top:6px' }, 'Pivot: ', jval)),
 		h('div', { class: 'row-ctrl' }, jc)));
-	out.push(mrow('Held while gliding', 'The frame it holds its wings out in, gliding down.', glideSel));
-	if (!f.pair) out.push(mtoggle('A second wing behind it', 'The same drawing, a bit darker, behind its body: its other wing.', o.behind, (v) => { o.behind = v; touch(); }));
+	out.push(mrow('Glide Frame', '', glideSel));
+	if (!f.pair) out.push(mtoggle('Render Far Wing Behind Body', 'Draws a darkened duplicate behind the sprite.', o.behind, (v) => { o.behind = v; touch(); }));
 	return out;
 }
 
 // frames picked for its own wings: the frame dialog, then the joint guessed
 async function importWings(files) {
-	if (!S.editable) return toast('Make your own copy first (the button at the top).', true);
+	if (!S.editable) return toast('Duplicate this character first to edit it.', true);
 	let got;
 	try {
 		got = await readImages(files);
 	} catch (e) {
 		return toast(e.message, true);
 	}
-	const r = await frameDialog({ title: 'Your wing frames', src: got.sheet, frames: got.frames, fps: got.fps || 8 });
+	const r = await frameDialog({ title: 'Import Wing Frames', src: got.sheet, frames: got.frames, fps: got.fps || 8 });
 	if (!r) return;
 	setWings(r.strip, r.frames, -1, null);
-	toast('Now click where the wing joins the body, then drag the wings on the preview onto its back.');
+	toast('Click the Wing Pivot below, then drag the wings onto the body in preview.');
 }
 // a built-in style's frames (as drawn for it now) as its own: the flap, then its glide frame
 async function seedWings(style) {
-	if (!S.editable) return toast('Make your own copy first (the button at the top).', true);
+	if (!S.editable) return toast('Duplicate this character first to edit it.', true);
 	const f0 = S.pack.fly || {};   // (in the colors picked for its wings, if any)
 	const e = builtinWings(style, f0.color || wingStyle(style).color, f0.edge || '', wingSpan());
 	for (let i = 0; i < 60 && !e.ready; i++) await new Promise((r) => setTimeout(r, 50));
-	if (!e.ready) return toast("Couldn't draw those wings. Is OBS still open?", true);
+	if (!e.ready) return toast('Failed to generate wing frames. Check that OBS is running.', true);
 	const src = [...Array(e.flaps).keys()];
 	if (e.glides) src.push(e.glide);
 	// cut to what's drawn in any of them, the root moved with it
@@ -4330,7 +4330,7 @@ async function seedWings(style) {
 	const fw = x1 - x0, fh = y1 - y0, c = canvas(fw * src.length, fh), x = ctx2d(c);
 	src.forEach((s, i) => x.drawImage(e.canvas, s * e.fw + x0, y0, fw, fh, i * fw, 0, fw, fh));
 	setWings(c, src.length, e.glides ? src.length - 1 : -1, [Math.round(e.rx - x0), Math.round(e.ry - y0)]);
-	toast(`Copied the ${wingStyle(style).name.toLowerCase()} wings. Change them in any art program: Show file.`);
+	toast(`Copied ${wingStyle(style).name.toLowerCase()} wing frames. Use Show File to edit externally.`);
 }
 function setWings(strip, frames, glide, joint) {
 	S.wingImg = strip;
@@ -4346,7 +4346,7 @@ function setWings(strip, frames, glide, joint) {
 	setMoveShow('fly');
 }
 async function removeWings() {
-	if (!(await confirmBox('Remove your wings?', 'Your drawing goes, and it flies with dragon wings again. The last saved wings.png stays in its .history folder.', 'Remove'))) return;
+	if (!(await confirmBox('Remove custom wings?', 'Reverts to Dragon wings. Previous wings.png is kept in .history.', 'Remove'))) return;
 	S.wingImg = null;
 	S.wingVer++;
 	S.wingDirty = true;
@@ -4366,9 +4366,9 @@ async function showWingsFile() {
 		const blob = await (await api('file', { id: S.id, path: 'wings.png' })).blob();
 		wingWatch = { id: S.id, sig: await fileSig(blob) };
 		await post('reveal', { id: S.id, path: 'wings.png' });
-		toast('Opened its folder with wings.png selected: the frames side by side. Edit it, save it, and come back: the editor picks up the change.');
+		toast('Opened folder with wings.png selected. Save changes there to auto-reload here.');
 	} catch (e) {
-		toast("Couldn't show the file: " + e.message, true);
+		toast('Failed to open file: ' + e.message, true);
 	}
 }
 async function checkWings() {
@@ -4387,7 +4387,7 @@ async function checkWings() {
 	try {
 		c = await imageFrom(blob);
 	} catch {
-		return toast("wings.png isn't a PNG the editor can read any more.", true);
+		return toast('wings.png could not be read as a valid PNG.', true);
 	}
 	const o = S.pack.fly.own, fw = Math.floor(S.wingImg.width / o.frames);
 	if (c.width !== S.wingImg.width && fw > 0 && c.width % fw === 0) o.frames = clamp(c.width / fw, 1, 24);
@@ -4396,7 +4396,7 @@ async function checkWings() {
 	S.wingVer++;
 	changed(false);   // (pack.lua again; wings.png is already the new one)
 	renderFly();
-	toast('Took the new wings.png.');
+	toast('Reloaded wings.png.');
 }
 window.addEventListener('focus', checkWings);
 
@@ -4485,10 +4485,10 @@ async function wearHat(id) {
 	try {
 		c ||= await imageFrom(await (await api('hat', { hat: id })).blob());
 	} catch (e) {
-		return toast("Couldn't load that hat: " + e.message, true);
+		return toast('Failed to load hat: ' + e.message, true);
 	}
 	const fit = hatOwnFit(id, c);
-	if (!fit) return toast('That picture is empty.', true);
+	if (!fit) return toast('Image is empty.', true);
 	// this head's moves and scale stay as they are: only the hat changes
 	const prev = S.pack.hat || {}, scale = S.pack.hat ? hatScale() : 100;
 	S.hatImg = c;
@@ -4504,17 +4504,17 @@ function takeOffHat() {
 	renderHat();
 }
 async function uploadHat(files) {
-	if (!S.editable) return toast('Make your own copy first (the button at the top).', true);
+	if (!S.editable) return toast('Duplicate this character first to edit it.', true);
 	const f = files.find((x) => /^image\//.test(x.type) || /\.(png|gif|webp)$/i.test(x.name));
-	if (!f) return toast('A hat is a picture: PNG, GIF or WebP.', true);
+	if (!f) return toast('Supported hat formats: PNG, GIF, or WebP.', true);
 	let c;
 	try {
 		c = await imageFrom(f);
 	} catch {
-		return toast("That picture didn't open.", true);
+		return toast('Failed to decode image.', true);
 	}
 	const b = alphaBox(c, 0, 0, c.width, c.height);
-	if (!b) return toast('That picture is empty.', true);
+	if (!b) return toast('Image is empty.', true);
 	let t = canvas(b.maxX - b.minX + 1, b.maxY - b.minY + 1);
 	ctx2d(t).drawImage(c, b.minX, b.minY, t.width, t.height, 0, 0, t.width, t.height);
 	const k = pixelScale(t, [[0, 0]], t.width, t.height);   // pixel art saved bigger: back to its own pixels
@@ -4536,18 +4536,18 @@ async function uploadHat(files) {
 		S.hatPics[id] = t;
 		await loadHats();
 	} catch (e) {
-		return toast("Couldn't add it: " + e.message, true);
+		return toast('Failed to upload hat: ' + e.message, true);
 	}
 	await wearHat(id);
 }
 async function deleteHat(id) {
-	if (!(await confirmBox(`Delete ${hatName(id)}?`, 'Characters wearing it keep theirs.', 'Delete'))) return;
+	if (!(await confirmBox(`Delete ${hatName(id)}?`, 'Characters already wearing it keep their own copy.', 'Delete'))) return;
 	try {
 		await api('hat-del', { hat: id }, { method: 'POST' });
 		delete S.hatPics[id];
 		await loadHats();
 	} catch (e) {
-		toast("Couldn't delete it: " + e.message, true);
+		toast('Failed to delete hat: ' + e.message, true);
 	}
 }
 
@@ -4563,7 +4563,7 @@ function hatState(k) {
 	const a = S.pack.hat?.anims?.[k];
 	if (a?.off) return 'Hidden';
 	const nf = Object.values(a?.frames || {}).filter(moved).length;
-	return [moved(a) ? 'Moved' : 'Auto', nf ? `${nf} frame${nf > 1 ? 's' : ''} moved` : ''].filter(Boolean).join(', ');
+	return [moved(a) ? 'Adjusted' : 'Auto', nf ? `${nf} frame${nf > 1 ? 's' : ''} adjusted` : ''].filter(Boolean).join(', ');
 }
 // Moves go in half pet pixels, as fine as the fit places it (and as pack.lua keeps it). Places read as
 // pixels of the cell: x from its left, y from its top.
@@ -4579,11 +4579,11 @@ function hatMove(dx, dy, all) {
 	renderHat();
 }
 const arrows = (step) => [
-	h('button', { text: '←', title: 'Left half a pixel', onclick: step(-HAT_STEP, 0) }), h('button', { text: '→', title: 'Right half a pixel', onclick: step(HAT_STEP, 0) }),
-	h('button', { text: '↑', title: 'Up half a pixel', onclick: step(0, -HAT_STEP) }), h('button', { text: '↓', title: 'Down half a pixel', onclick: step(0, HAT_STEP) })];
+	h('button', { text: '←', title: 'Move left 0.5 px', onclick: step(-HAT_STEP, 0) }), h('button', { text: '→', title: 'Move right 0.5 px', onclick: step(HAT_STEP, 0) }),
+	h('button', { text: '↑', title: 'Move up 0.5 px', onclick: step(0, -HAT_STEP) }), h('button', { text: '↓', title: 'Move down 0.5 px', onclick: step(0, HAT_STEP) })];
 // a move that adds to the fit (every animation's, or one animation's): how far, from where the fit put it
 function hatNudger(o, after) {
-	const val = h('span', { class: 'val', title: 'Moved from the fit, in pet pixels', text: `x ${signed(+o.dx || 0)} · y ${signed(+o.dy || 0)}` });
+	const val = h('span', { class: 'val', title: 'Offset from automatic fit (pet pixels)', text: `x ${signed(+o.dx || 0)} · y ${signed(+o.dy || 0)}` });
 	const step = (dx, dy) => () => {
 		o.dx = halfPx((+o.dx || 0) + dx);
 		o.dy = halfPx((+o.dy || 0) + dy);
@@ -4610,7 +4610,7 @@ function hatXY(k, i, o, ro) {
 	};
 	for (const a of ['x', 'y'])
 		inputs[a] = h('input', { type: 'number', step: HAT_STEP, disabled: ro,
-			title: a === 'x' ? 'From the left of the cell, in pet pixels' : 'From the top of the cell, in pet pixels',
+			title: a === 'x' ? 'X position in cell (pet pixels)' : 'Y position in cell (pet pixels)',
 			onchange: (e) => set(a, parseFloat(e.target.value)), onkeydown: (e) => e.key === 'Enter' && e.target.blur() });
 	refresh();
 	const step = (dx, dy) => () => {
@@ -4650,13 +4650,13 @@ function renderHat() {
 		class: 'hat-tile' + (sel ? ' sel' : '') + (ro ? ' ro' : ''), role: 'button', tabindex: 0, title: label,
 		onclick: () => !ro && onclick(), onkeydown: (e) => (e.key === 'Enter' || e.key === ' ') && !ro && (e.preventDefault(), onclick()),
 	}, pic(c), h('span', { text: label }),
-	del && !ro ? h('button', { class: 'x', text: '×', title: 'Delete this hat', onclick: (e) => { e.stopPropagation(); deleteHat(del); } }) : null);
+	del && !ro ? h('button', { class: 'x', text: '×', title: 'Delete hat', onclick: (e) => { e.stopPropagation(); deleteHat(del); } }) : null);
 	const known = S.hats.some((x) => x.id === H?.id);
 	const tiles = [tile('None', null, !on, takeOffHat)];
-	if (on && !known) tiles.push(tile('Its own', S.hatImg, true, () => {}));
+	if (on && !known) tiles.push(tile('Custom', S.hatImg, true, () => {}));
 	for (const x of S.hats) tiles.push(tile(hatName(x.id), S.hatPics[x.id], on && H.id === x.id, () => wearHat(x.id), x.builtin ? null : x.id));
-	const add = h('div', { class: 'hat-tile add' + (ro ? ' ro' : ''), role: 'button', tabindex: 0, title: 'A PNG, GIF or WebP, drawn for a pet facing right',
-		onclick: () => !ro && pick(uploadHat) }, h('div', { class: 'plus', text: '+' }), h('span', { text: 'Your own' }));
+	const add = h('div', { class: 'hat-tile add' + (ro ? ' ro' : ''), role: 'button', tabindex: 0, title: 'Upload PNG, GIF, or WebP facing right',
+		onclick: () => !ro && pick(uploadHat) }, h('div', { class: 'plus', text: '+' }), h('span', { text: 'Add Hat' }));
 	dropTarget(add, uploadHat);
 	tiles.push(add);
 	box.replaceChildren(...tiles);
@@ -4671,7 +4671,7 @@ function renderHat() {
 	renderHatOwn();
 
 	// this head: the same for every hat
-	$('#hatFitTitle').textContent = `On ${S.pack.name || 'this character'}`;
+	$('#hatFitTitle').textContent = `Fit on ${S.pack.name || 'Character'}`;
 	const [sr, sv] = slider(40, 250, 5, hatScale(), (n) => {
 		H.scale = n;
 		sizeHat();
@@ -4680,14 +4680,14 @@ function renderHat() {
 	const [tr, tv] = tiltSlider(H);
 	for (const el of [sr, tr]) el.disabled = ro;
 	fit.replaceChildren(
-		field('Size', sr, h('div', { class: 'row' }, sv, h('button', { class: 'ghost small', text: 'Auto', disabled: ro, title: 'Each hat as wide as fits this head',
+		field('Size', sr, h('div', { class: 'row' }, sv, h('button', { class: 'ghost small', text: 'Auto', disabled: ro, title: 'Auto-fit width to head',
 			onclick: () => { H.scale = 100; sizeHat(); hatChanged(); renderHat(); } }))),
 		field('Tilt', tr, tv),
 		field('Position', ro ? h('span') : hatNudger(H, renderHat)),
 		field('', h('div', { class: 'row', style: 'gap:18px' },
-			h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!H.mirror, disabled: ro, onchange: (e) => { H.mirror = e.target.checked; hatChanged(true); renderHatOwn(); } }), 'Mirror hats'),
+			h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: !!H.mirror, disabled: ro, onchange: (e) => { H.mirror = e.target.checked; hatChanged(true); renderHatOwn(); } }), 'Flip Hat'),
 			h('div', { class: 'grow' }),
-			h('button', { class: 'ghost small', text: 'Reset', disabled: ro, title: 'Size, tilt and position back to automatic, here and in every animation',
+			h('button', { class: 'ghost small', text: 'Reset', disabled: ro, title: 'Reset size, tilt, and all offsets to automatic',
 				onclick: () => { Object.assign(H, { dx: 0, dy: 0, tilt: 0, anims: {}, scale: 100 }); sizeHat(); hatChanged(); renderHat(); } }))));
 	renderHatAnims(true);
 }
@@ -4708,9 +4708,9 @@ function renderHatTip() {
 	if (b.hidden) return b.replaceChildren();
 	b.replaceChildren(
 		h('div', { class: 'banner-body' },
-			h('div', { class: 'banner-title', text: 'Placed automatically' }),
-			h('div', { class: 'banner-sub', text: 'Adjust it below for a perfect fit.' })),
-		h('div', { class: 'banner-actions' }, h('button', { class: 'small', text: 'Got it', onclick: () => {
+			h('div', { class: 'banner-title', text: 'Auto-Fitted' }),
+			h('div', { class: 'banner-sub', text: 'Drag the hat on the preview or adjust controls below.' })),
+		h('div', { class: 'banner-actions' }, h('button', { class: 'small', text: 'Dismiss', onclick: () => {
 			try { localStorage.setItem(HAT_TIP_KEY, '1'); } catch {}
 			renderHatTip();
 		} })));
@@ -4721,11 +4721,11 @@ function renderHatTip() {
 const HEAD_TOP = 0.22, HEAD_H = 0.86;   // the stand-in head: how far its top is above the hat's point, and its height (of its width)
 function renderHatOwn() {
 	const box = $('#hatOwn'), H = S.pack.hat, ro = !S.editable, listed = hatListed(H.id);
-	$('#hatOwnTitle').textContent = listed ? hatName(H.id) : 'Its own hat';
-	$('#hatOwnDesc').textContent = listed ? 'Where it sits on a head. Set once, it fits every character.' : 'Where it sits on a head.';
+	$('#hatOwnTitle').textContent = listed ? `${hatName(H.id)} Anchor` : 'Custom Hat Anchor';
+	$('#hatOwnDesc').textContent = listed ? 'Shared across all characters.' : '';
 	const state = h('span', { class: 'muted small' });
-	const cv = h('canvas', { class: 'hat-own' + (ro ? ' ro' : ''), 'aria-label': 'The hat on a stand-in head' });
-	const auto = h('button', { class: 'ghost small', text: 'Auto', disabled: ro, title: 'Back to where it was found to sit', onclick: () => { autoHatFit(); draw(); } });
+	const cv = h('canvas', { class: 'hat-own' + (ro ? ' ro' : ''), 'aria-label': 'Hat anchor preview' });
+	const auto = h('button', { class: 'ghost small', text: 'Auto', disabled: ro, title: 'Reset to auto-detected anchor', onclick: () => { autoHatFit(); draw(); } });
 	let view = null, drag = null;
 	const worn = () => {   // the hat as worn: the picture, its point and the head's width
 		const img = hatWorn(), [ax, ay] = hatAnchor();
@@ -4769,7 +4769,7 @@ function renderHatOwn() {
 			x.fillStyle = accent;
 			x.fill();
 		}
-		state.textContent = hatFitSet() ? (listed ? 'Set by you · every character' : 'Set by you') : 'Automatic';
+		state.textContent = hatFitSet() ? (listed ? 'Custom · shared' : 'Custom') : 'Auto';
 		auto.disabled = ro || !hatFitSet();
 	};
 	const at = (e) => {   // the pointer, in canvas pixels
@@ -4814,7 +4814,7 @@ function renderHatOwn() {
 		cv.addEventListener('pointercancel', end);
 	}
 	box.replaceChildren(cv, h('div', { class: 'row hat-own-foot' },
-		h('span', { class: 'muted small', text: ro ? 'Make your own copy to change it.' : 'Drag the head to where it goes in the hat. Drag its sides to fit the hat to it.' }),
+		h('span', { class: 'muted small', text: ro ? 'Duplicate character to edit.' : 'Drag head to position; drag side handles to scale brim.' }),
 		h('div', { class: 'grow' }), state, auto));
 	requestAnimationFrame(draw);
 }
@@ -4839,7 +4839,7 @@ function renderHatAnims(rebuild = false) {
 				h('canvas', { width: 64, height: 48, 'data-thumb': k }),
 				h('span', { class: 'name', text: nameOf(k) }),
 				h('span', { class: 'state', 'data-hatstate': k, text: hatState(k) })),
-			h('label', { class: 'switch', title: 'Wear it in this animation' },
+			h('label', { class: 'switch', title: 'Show hat in this animation' },
 				h('input', { type: 'checkbox', checked: !a.off, disabled: ro, onchange: (e) => {
 					hatAnim(k).off = !e.target.checked;
 					hatChanged();
@@ -4849,7 +4849,7 @@ function renderHatAnims(rebuild = false) {
 		const g = geom(k);
 		const body = h('div', { class: 'hat-row-body' });
 		const auto = (title, fn) => (ro ? h('span') : h('button', { class: 'ghost small', text: 'Auto', title, onclick: () => { fn(); hatChanged(); renderHatAnims(true); } }));
-		const animAuto = auto('Back to the automatic fit in this animation', () => (H.anims[k] = { off: false }));
+		const animAuto = auto('Reset animation offset to auto', () => (H.anims[k] = { off: false }));
 		const [tr, tv] = tiltSlider(hatAnim(k));
 		tr.disabled = ro;
 		if (g.n === 1) {   // (one frame: its place is the animation's)
@@ -4866,10 +4866,10 @@ function renderHatAnims(rebuild = false) {
 				body.append(
 					h('div', { class: 'field' },
 						h('span', { class: 'frame-nav' },
-							h('button', { class: 'ghost small', text: '‹', title: 'The frame before', onclick: go(-1) }),
+							h('button', { class: 'ghost small', text: '‹', title: 'Previous frame', onclick: go(-1) }),
 							h('span', { text: `Frame ${i + 1}` }),
-							h('button', { class: 'ghost small', text: '›', title: 'The next frame', onclick: go(1) })),
-						hatXY(k, i, fo, ro), auto('Back to the fit in this frame', () => delete H.anims[k].frames[i])),
+							h('button', { class: 'ghost small', text: '›', title: 'Next frame', onclick: go(1) })),
+						hatXY(k, i, fo, ro), auto('Reset frame offset to auto', () => delete H.anims[k].frames[i])),
 					field('Tilt', fr, fv));
 			}
 		}
@@ -4890,7 +4890,7 @@ function drawHatFrames() {
 	for (let i = 0; i < g.n; i++) {
 		let b = same && fb.children[i];
 		if (!b) {
-			b = h('button', { class: 'frame', title: 'Click to hold this frame and move the hat in it alone',
+			b = h('button', { class: 'frame', title: 'Click to hold frame and adjust hat position',
 				onclick: () => { S.hatFrame = S.hatFrame === i ? -1 : i; renderHatAnims(true); } }, canvas(52, 52), h('span', { class: 'n', text: i + 1 }));
 			fb.append(b);
 		}
@@ -4977,9 +4977,9 @@ function slotFromName(name) {
 async function dropPage(files) {
 	const zips = files.filter((f) => /\.(zip|obspet)$/i.test(f.name));
 	if (zips.length) return importZip(zips[0]);
-	if (S.tab === 'sounds') return toast('Drop sounds on the row they belong to.');
+	if (S.tab === 'sounds') return toast('Drop audio files onto a specific sound row.');
 	if (S.tab === 'hat') return uploadHat(files);
-	if (!S.editable) return toast('Make your own copy first (the button at the top).', true);
+	if (!S.editable) return toast('Duplicate this character first to edit it.', true);
 	// files named after their slots go there, one after another; anything else to the selected slot
 	const named = files.map((f) => [slotFromName(f.name), f]);
 	if (files.length > 1 && named.every(([k]) => k) && new Set(named.map(([k]) => k)).size === files.length) {
@@ -5007,9 +5007,9 @@ async function tryIt() {
 	await save();
 	try {
 		const r = await (await post('try', { id: S.id, what: $('#trySel').value })).json();
-		if (!r.pets) toast(S.pets ? 'None of your Pets shows this character. Click “Show on my Pet” first.' : 'Add a Pet source in OBS first.', true);
+		if (!r.pets) toast(S.pets ? 'No Pet source is using this character. Click "Use on Pet" first.' : 'Add an OBSPETS Pet source in OBS first.', true);
 	} catch (e) {
-		toast("Couldn't reach OBS: " + e.message, true);
+		toast('Cannot reach OBS: ' + e.message, true);
 	}
 }
 
@@ -5018,9 +5018,9 @@ async function useIt() {
 	try {
 		await post('use', { id: S.id });
 		setTimeout(refreshPacks, 500);
-		toast(`${S.pack.name} is on your Pet now.`);
+		toast(`Active on Pet: ${S.pack.name}.`);
 	} catch (e) {
-		toast("Couldn't reach OBS: " + e.message, true);
+		toast('Cannot reach OBS: ' + e.message, true);
 	}
 }
 
@@ -5114,7 +5114,7 @@ async function boot(want) {
 		loadHats().catch(() => {});
 	} catch (e) {
 		booted = false;
-		toast("Couldn't reach OBS. Is it still open? (" + e.message + ')', true);
+		toast('Cannot reach OBS. Check that OBS is running. (' + e.message + ')', true);
 		return;
 	}
 	const first = S.packs.find((p) => p.id === want) || S.packs.find((p) => p.on_stream) || S.packs.find((p) => p.user) || S.packs[0];
@@ -5173,7 +5173,7 @@ window.OBSPET_EDITOR = {
 	async beforeUpdate() {
 		clearTimeout(saveTimer);
 		await save();
-		if (S.dirty.size || S.dirtyMeta || S.dirtySheet) throw new Error('the character has unsaved changes');
+		if (S.dirty.size || S.dirtyMeta || S.dirtySheet) throw new Error('a character change is still saving');
 	},
 	canReload: () => !(S.dirty.size || S.dirtyMeta || S.dirtySheet || saving),
 };

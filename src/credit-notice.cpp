@@ -62,12 +62,12 @@ card::Content content(bool out, long long left)
 	if (out) {
 		c.tone = card::Tone::Danger;
 		c.title = L"Out of credit";
-		c.body = L"Your pets have stopped reacting to chat, and Auto mod is paused. Alerts and everything else still work.";
+		c.body = L"Your pets have stopped reacting to chat, and Auto Mod is paused. Alerts and everything else still work.";
 	} else {
 		c.tone = card::Tone::Warn;
 		c.title = L"Credit is running low";
-		c.body = left > 1 ? L"About " + std::to_wstring(left) + L" chat checks left. After that, reactions to chat and Auto mod pause."
-				  : L"After it runs out, reactions to chat and Auto mod pause.";
+		c.body = left > 1 ? L"About " + std::to_wstring(left) + L" chat checks left. After that, chat reactions and Auto Mod pause."
+				  : L"After it runs out, chat reactions and Auto Mod pause.";
 	}
 	return c;
 }

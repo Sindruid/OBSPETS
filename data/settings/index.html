@@ -15,7 +15,6 @@
 		<h1 class="title">OBSPETS</h1>
 		<span class="tag-sub">Settings</span>
 	</div>
-	<!-- the page's two views: the OBS sources' settings, and the character editor -->
 	<nav id="viewSwitch" class="view-switch" aria-label="View">
 		<button type="button" data-view="sources" class="on">Sources</button>
 		<button type="button" data-view="characters">Characters</button>
@@ -23,11 +22,11 @@
 	<div id="sourceBar" class="source-bar"></div>
 	<div id="edPicker" class="ed ed-picker" hidden>
 		<select id="pack" aria-label="Character"></select>
-		<button id="gallery" type="button" class="ghost small">All characters</button>
+		<button id="gallery" type="button" class="ghost small">All Characters</button>
 		<button id="new" type="button" class="ghost small">+ New</button>
 	</div>
 	<div class="grow"></div>
-	<a class="feature-link" href="https://discord.gg/a9ysxCqfCK" target="_blank" rel="noopener" title="Ask for a feature on Discord" aria-label="Got a feature request? Ask on Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.058a.082.082 0 0 0 .031.056 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .078-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.009c.12.1.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.331c-1.183 0-2.157-1.086-2.157-2.42 0-1.333.956-2.418 2.157-2.418 1.21 0 2.176 1.095 2.157 2.419 0 1.333-.956 2.419-2.157 2.419zm7.975 0c-1.183 0-2.157-1.086-2.157-2.42 0-1.333.955-2.418 2.157-2.418 1.21 0 2.176 1.095 2.157 2.419 0 1.333-.946 2.419-2.157 2.419z"/></svg><span>Got a feature request?</span></a>
+	<a class="feature-link" href="https://discord.gg/a9ysxCqfCK" target="_blank" rel="noopener" title="Request a feature on Discord" aria-label="Feature requests on Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.058a.082.082 0 0 0 .031.056 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .078-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.009c.12.1.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.331c-1.183 0-2.157-1.086-2.157-2.42 0-1.333.956-2.418 2.157-2.418 1.21 0 2.176 1.095 2.157 2.419 0 1.333-.956 2.419-2.157 2.419zm7.975 0c-1.183 0-2.157-1.086-2.157-2.42 0-1.333.955-2.418 2.157-2.418 1.21 0 2.176 1.095 2.157 2.419 0 1.333-.946 2.419-2.157 2.419z"/></svg><span>Feature request</span></a>
 	<span id="saved" class="saved"></span>
 	<span id="edSaved" class="saved" hidden></span>
 	<span id="updateSlot"></span>
@@ -36,15 +35,15 @@
 		<span class="acct-label">Account</span>
 	</button>
 	<div id="edActions" class="ed ed-actions" hidden>
-		<button id="use" type="button" class="primary" hidden>Show on my Pet</button>
+		<button id="use" type="button" class="primary" hidden>Use on Pet</button>
 		<div class="menu-wrap">
 			<button id="more" type="button" class="ghost icon" aria-label="More" title="More">&#8943;</button>
 			<div id="menu" class="menu" hidden>
-				<button type="button" data-act="copy">Make a copy</button>
-				<button type="button" data-act="export">Export to a file</button>
-				<button type="button" data-act="import">Import from a file&#8230;</button>
+				<button type="button" data-act="copy">Duplicate</button>
+				<button type="button" data-act="export">Export…</button>
+				<button type="button" data-act="import">Import…</button>
 				<hr>
-				<button type="button" data-act="remove" class="danger">Delete this character</button>
+				<button type="button" data-act="remove" class="danger">Delete Character</button>
 			</div>
 		</div>
 	</div>
@@ -71,19 +70,19 @@
 					<canvas id="stage" width="480" height="360"></canvas>
 					<div class="stage-labels" id="stageLabels" aria-hidden="true"></div>
 					<div class="stage-empty" id="stageEmpty" hidden>
-						<div class="big">Drop your <b>sprite sheet</b> to start</div>
-						<div class="muted">One image with every animation, or just an idle one: a PNG strip, a GIF, or several frames at once.</div>
+						<div class="big">Drop a <b>sprite sheet</b> to start</div>
+						<div class="muted">PNG strip, GIF, or individual frames.</div>
 					</div>
 				</div>
 				<div class="stage-bar">
 					<span id="playing" class="playing"></span>
 					<div class="grow"></div>
-					<button id="hear" type="button" class="ghost small" title="Play each of its voice sounds, with its animations">&#9654; Hear it</button>
-					<button id="turn" type="button" class="ghost small" title="Turn it around">Flip</button>
-					<button id="guides" type="button" class="ghost small" title="Show the body guides">Guides</button>
-					<button id="bg" type="button" class="ghost small" title="Change the background">Bg</button>
-					<button id="zoomOut" type="button" class="ghost small zoom" aria-label="Smaller" title="Smaller">&minus;</button>
-					<button id="zoomIn" type="button" class="ghost small zoom" aria-label="Bigger" title="Bigger">+</button>
+					<button id="hear" type="button" class="ghost small" title="Preview voice sounds">&#9654; Voice</button>
+					<button id="turn" type="button" class="ghost small" title="Flip horizontally">Flip</button>
+					<button id="guides" type="button" class="ghost small" title="Toggle body guides">Guides</button>
+					<button id="bg" type="button" class="ghost small" title="Cycle background">Backdrop</button>
+					<button id="zoomOut" type="button" class="ghost small zoom" aria-label="Zoom out" title="Zoom out">&minus;</button>
+					<button id="zoomIn" type="button" class="ghost small zoom" aria-label="Zoom in" title="Zoom in">+</button>
 				</div>
 			</div>
 
@@ -97,9 +96,9 @@
 			</nav>
 
 			<div class="test-pad">
-				<div class="test-pad-head"><span class="test-pad-title">Try it in OBS</span></div>
+				<div class="test-pad-head"><span class="test-pad-title">Test in OBS</span></div>
 				<div class="inline-stretch">
-					<select id="trySel" aria-label="Reaction to try"></select>
+					<select id="trySel" aria-label="Reaction to test"></select>
 					<button id="tryGo" type="button">Play</button>
 				</div>
 			</div>
@@ -110,24 +109,23 @@
 				<div class="sec-head">
 					<div>
 						<h2 class="sec-title">Animations</h2>
-						<p class="sec-sub">Drop an image on a tile, or click one to see and tune it.</p>
 					</div>
 				</div>
 				<div class="sheet-bar" id="sheetBar" hidden></div>
 				<section class="card">
-					<div class="card-hd"><h3>Everyday</h3><span class="card-desc">Idle is the one it needs. The rest borrow it until they're here.</span></div>
+					<div class="card-hd"><h3>Core</h3><span class="card-desc">Idle is required; others fall back to it.</span></div>
 					<div class="card-pad"><div class="slots" id="slots"></div></div>
 				</section>
 				<section class="card">
-					<div class="card-hd"><h3>For reactions</h3><span class="card-desc">No borrowing: a reaction stays off until its animation is here, or one stands in.</span></div>
+					<div class="card-hd"><h3>Reactions</h3><span class="card-desc">Disabled unless assigned or given a stand-in.</span></div>
 					<div class="card-pad"><div class="slots" id="slotsReact"></div></div>
 				</section>
 				<section class="card">
-					<div class="card-hd"><h3>Jump poses</h3><span class="card-desc">One frame each, or a short animation.</span></div>
+					<div class="card-hd"><h3>Jump &amp; Flight Poses</h3></div>
 					<div class="card-pad"><div class="slots poses" id="poses"></div></div>
 				</section>
 				<section class="card">
-					<div class="card-hd"><h3>Spin reward</h3><span class="card-desc">The frame its 3D self is made from. Automatic: the first idle frame.</span></div>
+					<div class="card-hd"><h3>3D Spin Frame</h3></div>
 					<div class="card-pad"><div class="slots poses" id="posesSpin"></div></div>
 				</section>
 				<section class="card">
@@ -139,12 +137,11 @@
 				<div class="sec-head">
 					<div>
 						<h2 class="sec-title">Movement</h2>
-						<p class="sec-sub">How it gets around: walking, jumping and flying. The preview plays what you're changing.</p>
 					</div>
-					<div class="seg" id="moveShow" role="radiogroup" aria-label="What the preview shows"></div>
+					<div class="seg" id="moveShow" role="radiogroup" aria-label="Preview mode"></div>
 				</div>
 				<section class="card">
-					<div class="card-hd"><div><h3>Walking and running</h3></div><button id="walkReset" type="button" class="ghost small">Reset</button></div>
+					<div class="card-hd"><div><h3>Walking &amp; Running</h3></div><button id="walkReset" type="button" class="ghost small">Reset</button></div>
 					<div class="card-body" id="moveWalk"></div>
 				</section>
 				<section class="card">
@@ -153,8 +150,8 @@
 				</section>
 				<section class="card" id="flyCard">
 					<div class="card-hd">
-						<div><h3>Flying</h3><span class="card-desc">Its wings come out only while it flies.</span></div>
-						<label class="toggle-label"><span>It can fly</span><span class="toggle"><input type="checkbox" id="flyOn"><span class="toggle-track"></span></span></label>
+						<div><h3>Flying</h3></div>
+						<label class="toggle-label"><span>Can Fly</span><span class="toggle"><input type="checkbox" id="flyOn"><span class="toggle-track"></span></span></label>
 					</div>
 					<div id="flyBody"></div>
 				</section>
@@ -165,18 +162,17 @@
 				<div class="sec-head">
 					<div>
 						<h2 class="sec-title">Sounds</h2>
-						<p class="sec-sub">Drop a sound on a row, or click <b>+ Add</b>. Any format works. Each one is trimmed and set to a stream-friendly volume.</p>
 					</div>
 				</div>
 				<section class="card">
 					<div class="card-pad"><div class="role soundset" id="soundset"></div></div>
 				</section>
 				<section class="card">
-					<div class="card-hd"><h3>Voice</h3><span class="card-desc">What it says to chat and alerts.</span></div>
+					<div class="card-hd"><h3>Voice</h3></div>
 					<div class="list roles" id="voice"></div>
 				</section>
 				<section class="card">
-					<div class="card-hd"><h3>Body</h3><span class="card-desc">Swats, landings, and the chat lines it flings.</span></div>
+					<div class="card-hd"><h3>Sound Effects</h3></div>
 					<div class="list roles" id="foley"></div>
 				</section>
 			</div>
@@ -185,22 +181,21 @@
 				<div class="sec-head">
 					<div>
 						<h2 class="sec-title">Details</h2>
-						<p class="sec-sub">Who it is, and how its body works. How it moves is under <b>Movement</b>.</p>
 					</div>
 				</div>
 				<section class="card">
-					<div class="card-hd"><h3>About</h3></div>
+					<div class="card-hd"><h3>Identity</h3></div>
 					<div class="card-body">
 						<div class="row-item">
 							<div><div class="row-label"><label for="f-name">Name</label></div></div>
 							<div class="row-ctrl"><input id="f-name" maxlength="40"></div>
 						</div>
 						<div class="row-item">
-							<div><div class="row-label"><label for="f-describe">What it is</label></div><div class="row-hint">Chat reactions use this to know what your pet is.</div></div>
+							<div><div class="row-label"><label for="f-describe">Description</label></div><div class="row-hint">Used by AI chat reactions.</div></div>
 							<div class="row-ctrl"><input id="f-describe" maxlength="160" placeholder="a small orange pixel-art fox"></div>
 						</div>
 						<div class="row-item stack">
-							<div><div class="row-label"><label for="f-personality">Personality</label></div><div class="row-hint">How it behaves, and what it loves and fears. Chat reactions follow this.</div></div>
+							<div><div class="row-label"><label for="f-personality">Personality</label></div><div class="row-hint">Guides AI chat reactions.</div></div>
 							<div class="row-ctrl"><textarea id="f-personality" maxlength="500" rows="3" placeholder="playful and nosy, a show-off, scared of thunder"></textarea></div>
 						</div>
 						<div class="row-item">
@@ -208,15 +203,15 @@
 							<div class="row-ctrl"><select id="f-pronouns"><option value="">they</option><option>he</option><option>she</option><option>it</option></select></div>
 						</div>
 						<div class="row-item">
-							<div><div class="row-label">Your drawings face</div><div class="row-hint">Which way the pet looks in your sprite sheet.</div></div>
+							<div><div class="row-label">Sprite Facing Direction</div></div>
 							<div class="row-ctrl"><div class="seg" id="f-faces"><button type="button" data-v="right">Right</button><button type="button" data-v="left">Left</button></div></div>
 						</div>
 					</div>
 				</section>
 				<section class="card">
 					<div class="card-hd">
-						<div><h3>Body</h3><span class="card-desc">Where hearts, marks and sparks appear, and how close it walks to things. Turn on <b>Guides</b> under the preview to see them.</span></div>
-						<label class="toggle-label"><span>Measure from the animations</span><span class="toggle"><input type="checkbox" id="f-auto"><span class="toggle-track"></span></span></label>
+						<div><h3>Body Bounds</h3></div>
+						<label class="toggle-label"><span>Auto-Detect</span><span class="toggle"><input type="checkbox" id="f-auto"><span class="toggle-track"></span></span></label>
 					</div>
 					<div class="card-pad"><div id="bodyFields" class="grid2"></div></div>
 				</section>
@@ -227,15 +222,14 @@
 				<div class="sec-head">
 					<div>
 						<h2 class="sec-title">Colors</h2>
-						<p class="sec-sub">Change the pet's own colors without redrawing it, and pick the colors of the little marks it draws around itself.</p>
 					</div>
 				</div>
 				<section class="card">
-					<div class="card-hd"><h3>The pet</h3></div>
+					<div class="card-hd"><h3>Character</h3></div>
 					<div class="list colors" id="look"></div>
 				</section>
 				<section class="card">
-					<div class="card-hd"><h3>Marks</h3><span class="card-desc">Hearts, sparks, z's and the rest.</span></div>
+					<div class="card-hd"><h3>Emote Marks</h3></div>
 					<div class="list colors" id="colors"></div>
 				</section>
 			</div>
@@ -244,7 +238,6 @@
 				<div class="sec-head">
 					<div>
 						<h2 class="sec-title">Hat</h2>
-						<p class="sec-sub">Pick one and it finds the head in every frame.</p>
 					</div>
 				</div>
 				<section class="card">
@@ -252,15 +245,15 @@
 				</section>
 				<div class="banner hat-tip" id="hatTip" hidden></div>
 				<section class="card" id="hatOwnCard" hidden>
-					<div class="card-hd"><h3 id="hatOwnTitle">This hat</h3><span class="card-desc" id="hatOwnDesc"></span></div>
+					<div class="card-hd"><h3 id="hatOwnTitle">Hat Anchor</h3><span class="card-desc" id="hatOwnDesc"></span></div>
 					<div class="card-pad" id="hatOwn"></div>
 				</section>
 				<section class="card" id="hatFitCard" hidden>
-					<div class="card-hd"><h3 id="hatFitTitle">On this character</h3><span class="card-desc">Every hat sits by this, so it stays when you switch hats. Drag the hat on the preview to move it.</span></div>
+					<div class="card-hd"><h3 id="hatFitTitle">Fit on Character</h3><span class="card-desc">Drag hat on preview to adjust.</span></div>
 					<div class="card-pad" id="hatFit"></div>
 				</section>
 				<section class="card" id="hatAnimsCard" hidden>
-					<div class="card-hd"><h3>Each animation</h3><span class="card-desc">For every hat too. Moves add to the ones above. Hold a frame to move it alone.</span></div>
+					<div class="card-hd"><h3>Per-Animation Offsets</h3></div>
 					<div class="list" id="hatAnims"></div>
 				</section>
 			</div>

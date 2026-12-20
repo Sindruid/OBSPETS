@@ -349,7 +349,7 @@ void Pet::use_pack(const std::string &dir)
 {
 	std::string err;
 	if (dir.empty()) {
-		err = "there are no characters. Install OBSPETS again, or put one in the folder that \"Open my characters folder\" opens.";
+		err = "no characters found. Reinstall OBSPETS or add one via Character Folders → Open Folder in settings.";
 	} else {
 		std::shared_ptr<Pack> P = load_pack(dir, err);
 		if (P) {
@@ -2301,7 +2301,7 @@ std::string add_pet_to_scene()
 
 // Google names YouTube's delete permission by all it allows. Said before its screen, so it's no surprise.
 static const char *YT_DELETE_NOTE =
-	"Google's delete permission sounds broad: OBSPETS only uses it to delete chat spam. Untick it and Auto mod just flags spam.";
+	"Google's delete permission sounds broad: OBSPETS only uses it to delete chat spam. Untick it and Auto Mod only flags spam.";
 
 // Concise account summary for the top of an OBSPETS source's properties dialog.
 static std::string account_text(const HubStatus &st, const std::string &pet)
@@ -2340,10 +2340,10 @@ static std::string account_text(const HubStatus &st, const std::string &pet)
 		if (yt)   // (as on the settings page: YT_LIMITED_NOTE)
 			s += "\nSome YouTube features other than reading chat may be limited if usage is high.";
 		if (!st.moods_server_on)
-			s += "\nChat reactions are turned off in the OBSPETS settings (Reactions & AI).";
+			s += "\nChat reactions are turned off in OBSPETS settings (Reactions & Rewards).";
 		std::string cs = st.credit_state();
 		if (cs == "out")
-			s += "\nOut of credit: it doesn't react to chat, and Auto mod doesn't delete spam. Add credit on sindruid.com/streamtools/obspets and they start again by themselves.";
+			s += "\nOut of credit: chat reactions and Auto Mod are paused. Add credit on sindruid.com/streamtools/obspets to resume.";
 		else if (cs == "low")
 			s += "\nCredit is running low: about " + std::to_string(st.reactions_left()) +
 			     " reactions to chat left. Add some on sindruid.com/streamtools/obspets.";
@@ -2491,7 +2491,7 @@ obs_properties_t *PetSource::properties()
 		prefix = "Character didn't load: " + (pack_err.empty() ? std::string("open Settings to pick one.") : pack_err);
 	add_account_properties(p, nm, prefix, "pet", obs_source_get_name(source) ? obs_source_get_name(source) : "");
 
-	obs_property_t *open_set = obs_properties_add_button(p, "open_settings", "Open settings", [](obs_properties_t *, obs_property_t *, void *d) {
+	obs_property_t *open_set = obs_properties_add_button(p, "open_settings", "Open Settings", [](obs_properties_t *, obs_property_t *, void *d) {
 		auto *pet = static_cast<PetSource *>(d);
 		const char *name = obs_source_get_name(pet->source);
 		open_settings("pet", name ? name : "");
@@ -2499,7 +2499,7 @@ obs_properties_t *PetSource::properties()
 	});
 	obs_property_set_long_description(open_set, "Opens OBSPETS Settings in your browser. All changes save automatically.");
 
-	obs_property_t *ed = obs_properties_add_button(p, "open_editor", "Edit characters", [](obs_properties_t *, obs_property_t *, void *d) {
+	obs_property_t *ed = obs_properties_add_button(p, "open_editor", "Edit Characters", [](obs_properties_t *, obs_property_t *, void *d) {
 		auto *pet = static_cast<PetSource *>(d);
 		std::string id;
 		{

@@ -444,6 +444,15 @@ void stop()
 }
 
 bool is_stopping() { return stopping.load(); }
+void start_if_used()
+{
+	// Once the settings page or the editor has been opened on this PC (server.json has the key), the
+	// server runs from the start, on the same port with the same key, so a page left open finds OBS
+	// again by itself after OBS restarts or updates, signed in or not. Until then nothing listens.
+	Data d(obs_data_create_from_json_file_safe(config_path(SERVER_FILE).c_str(), "bak"));
+	if (d && !str(d.get(), "key").empty())
+		start();
+}
 int port() { return the_port; }
 const std::string &key() { return the_key; }
 std::string base_url() { return "http://127.0.0.1:" + std::to_string(the_port); }

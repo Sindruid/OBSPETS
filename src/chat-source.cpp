@@ -233,7 +233,7 @@ void watch()
 	}
 }
 
-// the settings page, on the first Sintools Chat (or the first source)
+// the settings page, on the first Sintools Chat's Style & Text (or the first source)
 void open_look_settings()
 {
 	std::string name;
@@ -246,7 +246,7 @@ void open_look_settings()
 			return false;
 		},
 		&name);
-	open_settings(name.empty() ? "" : "chat", name);
+	open_settings(name.empty() ? "" : "chat", name, "text");
 }
 
 } // namespace
