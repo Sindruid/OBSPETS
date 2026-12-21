@@ -1301,6 +1301,35 @@ void PetSource::update(obs_data_t *s)
 	for (auto &g : guests)
 		g->update(s);
 	profile_changed();
+
+	// what the channel-point rewards are called: its pets' names and the titles (Hub::want_titles)
+	RewardInfo ri;
+	ri.source = obs_source_get_name(source) ? obs_source_get_name(source) : "";
+	for (auto &p : pets) {
+		if (obs_obj_is_private(source))
+			break;   // (a private copy isn't a pet on stream: no names, so it doesn't count)
+		std::string nm = trim(str(s, p->k("name").c_str()));
+		if (nm.empty() && p->pack)
+			nm = p->pack->name;
+		ri.names.push_back(nm);   // ("" until its character has loaded: the hub waits)
+	}
+	for (const RewardKind &rk : REWARD_KINDS)
+		ri.tmpl[rk.kind] = str(s, rk.key);
+	bool changed;
+	{
+		std::lock_guard<std::mutex> g(reward_mu_);
+		changed = ri.names != reward_info_.names || ri.tmpl != reward_info_.tmpl || ri.source != reward_info_.source;
+		if (changed)
+			reward_info_ = ri;
+	}
+	if (changed)
+		Hub::get().rewards_changed();
+}
+
+PetClient::RewardInfo PetSource::reward_info() const
+{
+	std::lock_guard<std::mutex> g(reward_mu_);
+	return reward_info_;
 }
 
 void PetSource::post(std::function<void(PetSource &)> f)
@@ -1461,17 +1490,18 @@ void PetSource::hub_event(const HubEvent &e)
 			if (!o.lead_->reactions)
 				return;
 			std::string t = lower(trim(e.title));
-			if (!o.lead_->reward.empty() && t == o.lead_->reward) {
+			// the hub knows the reward's kind (by its id or a title it had); else its title now
+			if (e.kind == "pet" || (e.kind.empty() && !o.lead_->reward.empty() && t == o.lead_->reward)) {
 				for (Pet *p : o.reactors("pet")) {
 					p->has_pet = true;
 					p->next_pet_user = e.user;
 					p->next_pet_color = soften(e.color);
 				}
-			} else if (!o.lead_->toy_reward.empty() && t == o.lead_->toy_reward) {
+			} else if (e.kind == "toy" || (e.kind.empty() && !o.lead_->toy_reward.empty() && t == o.lead_->toy_reward)) {
 				o.give_toy(e.user, soften(e.color));
 			} else {
 				for (auto &[kind, title] : o.lead_->stunt_reward)
-					if (!title.empty() && t == title) {
+					if (e.kind == kind || (e.kind.empty() && !title.empty() && t == title)) {
 						o.give_stunt(kind, e.user, soften(e.color));
 						break;
 					}
@@ -2155,7 +2185,11 @@ std::string pet_name_now(PetSource *pet, obs_data_t *s)
 std::string pet_reward_now(PetSource *pet, obs_data_t *s, const std::string &kind)
 {
 	const RewardKind *rk = reward_kind(kind);
-	return rk ? trim(fill_name(str(s, rk->key), pet_name_now(pet, s))) : "";
+	if (!rk)
+		return "";
+	// one reward of each kind for every pet: the hub's title ("a pet" when there are several)
+	std::string t = Hub::get().reward_title(kind);
+	return !t.empty() ? t : trim(fill_name(str(s, rk->key), pet_name_now(pet, s)));
 }
 
 long long pet_reward_cost(obs_data_t *s, const std::string &kind)

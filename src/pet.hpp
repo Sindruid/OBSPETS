@@ -457,6 +457,9 @@ struct PetSource : PetClient {
 	void hub_event(const HubEvent &e) override;
 	void hub_status_changed() override;
 	bool on_screen() const override;
+	RewardInfo reward_info() const override;
+	mutable std::mutex reward_mu_;
+	RewardInfo reward_info_;   // (reward_mu_) set by update()
 
 	// OBS
 	void update(obs_data_t *s);

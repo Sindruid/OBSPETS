@@ -57,6 +57,8 @@ target_sources(
     src/pack.cpp
     src/net.cpp
     src/hub.cpp
+    src/reward-plan.cpp
+    src/reward-plan.hpp
     src/pet.cpp
     src/pet-render.cpp
     src/pet-source.cpp

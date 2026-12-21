@@ -3,6 +3,8 @@
 #include "chat-source.hpp"
 #include "mood-pace.hpp"
 #include "net.hpp"
+#include "reward-plan.hpp"
+#include "settings.hpp" // (settings_obs_phase: rewards are put right only while OBS is up)
 #include "sintools-chat/yt-web.hpp" // (YouTube chat from the public chat page)
 #include "sintools-chat/account.hpp" // (one sign-in for both plugins: ov::borrow, broadcasts)
 #include "sintools-chat/engine.hpp"  // (stream activity in Sintools Chat)
@@ -19,7 +21,13 @@
 
 namespace obspet {
 
-static const char *HELIX = "https://api.twitch.tv/helix";
+static const char *HELIX_URL = "https://api.twitch.tv/helix";
+// (tests: OBSPET_HELIX points Helix at a fake server, like OBSPET_BACKEND does the site)
+static std::string helix_base()
+{
+	const char *h = getenv("OBSPET_HELIX");
+	return h && *h ? h : HELIX_URL;
+}
 static const char *EVENTSUB = "wss://eventsub.wss.twitch.tv/ws";
 static const char *KICK_API = "https://api.kick.com/public/v1";
 static const char *YT_API = "https://www.googleapis.com/youtube/v3";
@@ -191,6 +199,7 @@ void Hub::remove(PetClient *p)
 	std::lock_guard<std::mutex> g(m_);
 	pets_.erase(p);
 	profiles_.erase(p);
+	rewards_due_ = now_s() + 2.5;   // (one pet fewer: the rewards may need "a pet" no more)
 }
 
 void Hub::set_profile(PetClient *p, const MoodProfile &m)
@@ -876,6 +885,7 @@ void Hub::poll_link()
 				kv.second.on.erase(got);
 				kv.second.checked = -1e9;
 			}
+			rewards_due_ = now_s() + 3;   // (and put them right there)
 			fails_of(got) = 0;
 			missing_of(got).clear();
 			scopes_due_ = true;
@@ -980,6 +990,7 @@ void Hub::sync_borrowed()
 				kv.second.on.erase(pf);
 				kv.second.checked = -1e9;
 			}
+			rewards_due_ = now_s() + 3;   // (and put them right there)
 		}
 	}
 	{
@@ -1343,7 +1354,7 @@ long Hub::helix(const std::string &method, const std::string &path, const std::s
 		std::vector<std::string> hs = {"Client-Id: " + cid, "Authorization: Bearer " + access};
 		if (!body.empty())
 			hs.push_back("Content-Type: application/json");
-		HttpResult r = http(method, HELIX + path, hs, body);
+		HttpResult r = http(method, helix_base() + path, hs, body);
 		if (r.status == 401 && attempt == 0 && refresh("twitch", access))
 			continue;
 		if (out)
@@ -1759,62 +1770,30 @@ void Hub::set_reacting(bool on, int gap_s, int daily_cap)
 	});
 }
 
+// The page looked (again: its Recheck button): the rewards are put right now, or soon. The title it
+// passes is the one it shows; the hub works out the one wanted itself (want_titles).
 void Hub::check_reward(const std::string &kind, const std::string &title, bool again)
 {
-	std::vector<std::string> pfs = platforms_on(true);
-	{
-		std::lock_guard<std::mutex> g(m_);
-		if (pfs.empty() || title.empty())
-			return;
-		RewardSlot &sl = rewards_[kind];
-		bool known = title == sl.title &&
-			     std::all_of(pfs.begin(), pfs.end(), [&](const std::string &pf) { return sl.on[pf].r != Reward::Unknown; });
-		// asked again (the Check button: say it was deleted or renamed on Twitch): a fresh look,
-		// at most every few seconds
-		if (again && title == sl.title && now_s() - sl.checked < 3)
-			return;
-		if (!again && (known || (title == sl.title && now_s() - sl.checked < 60)))
-			return;
-		sl.checked = now_s();
-		if (title != sl.title)
-			sl.on.clear();
-		sl.title = title;
-		for (auto &pf : pfs)
-			if (again || sl.on[pf].r == Reward::Unknown)
-				sl.on[pf] = {Reward::Checking, ""};
-	}
-	post_task([this, kind, title, pfs] {
-		for (auto &pf : pfs) {
-			bool look;
-			{
-				std::lock_guard<std::mutex> g(m_);
-				look = rewards_[kind].on[pf].r == Reward::Checking;
-			}
-			if (look) {
-				RewardLook lk;
-				Reward r = look_reward(pf, title, &lk);
-				set_reward(kind, pf, title, r, "", lk);
-			}
-		}
-	});
+	(void)kind;
+	(void)title;
+	std::lock_guard<std::mutex> g(m_);
+	if (!acct_.valid())
+		return;
+	if (again ? now_s() - rewards_done_ < 3 : now_s() - rewards_done_ < 60)
+		return;
+	if (rewards_due_ < 0 || rewards_due_ > now_s() + 0.5)
+		rewards_due_ = now_s() + (again ? 0 : 0.5);
 }
 
+// Makes a reward (once reconcile_rewards has found that there's none): its title, the streamer's
+// price, and the kind's color and cooldown (REWARD_KINDS). Its id is kept.
 void Hub::make_reward(const std::string &kind, const std::string &pf, const std::string &title, long long cost)
 {
-	RewardLook lk;
-	Reward now = look_reward(pf, title, &lk);
-	if (now == Reward::There || now == Reward::NotAllowed) {
-		set_reward(kind, pf, title, now, "", lk);
-		return;
-	}
-	if (now != Reward::Missing) {
-		set_reward(kind, pf, title, Reward::Failed, "Couldn't reach " + pname(pf) + ". Try again in a moment.");
-		return;
-	}
-	std::string uid, out;
+	std::string uid, out, key;
 	{
 		std::lock_guard<std::mutex> g(m_);
 		uid = plat(pf).user_id;
+		key = channel_key(pf);
 	}
 	if (pf != "kick" && !safe_id(uid)) {
 		set_reward(kind, pf, title, Reward::Failed, "Sign in again, then try again.");
@@ -1822,7 +1801,6 @@ void Hub::make_reward(const std::string &kind, const std::string &pf, const std:
 	}
 	Data b = data_new();
 	obs_data_set_string(b.get(), "title", title.c_str());
-	// the streamer's price, and the kind's color and cooldown (REWARD_KINDS)
 	const RewardKind *rk = reward_kind(kind);
 	if (!rk)
 		rk = &REWARD_KINDS[0];
@@ -1838,48 +1816,391 @@ void Hub::make_reward(const std::string &kind, const std::string &pf, const std:
 		obs_data_set_int(b.get(), "global_cooldown_seconds", rk->cooldown);
 		c = helix("POST", "/channel_points/custom_rewards?broadcaster_id=" + uid, obs_data_get_json(b.get()), &out);
 	}
+	RewardLook lk;
 	if (c == 200 || c == 201) {
-		info("made the %s channel-point reward \"%s\"", pname(pf).c_str(), title.c_str());
 		has_title(out, title, &lk);   // (the answer is the new reward)
+		if (lk.id.empty()) {          // (Kick may answer with the reward itself, not a list)
+			Data d = data_json(out);
+			Data one(d ? obs_data_get_obj(d.get(), "data") : nullptr);
+			if (one)
+				lk.id = str(one.get(), "id");
+		}
+		info("made the %s channel-point reward \"%s\" (id %s)", pname(pf).c_str(), title.c_str(), lk.id.c_str());
+		if (!lk.id.empty() && !key.empty()) {
+			std::lock_guard<std::mutex> g(m_);
+			RewardKept &k = kept_[key][kind];
+			k.id = lk.id;
+			k.titles.insert(k.titles.begin(), title);
+		}
+		save_kept();
 		set_reward(kind, pf, title, Reward::Made, "", lk);
-	} else if (c == 400 && (out.find("DUPLICATE") != std::string::npos || out.find("already") != std::string::npos)) {
-		set_reward(kind, pf, title, Reward::There);
 	} else if (c == 403) {
 		set_reward(kind, pf, title, Reward::NotAllowed);
 	} else {
 		warn("making the %s channel-point reward: HTTP %ld %.200s", pname(pf).c_str(), c, out.c_str());
-		std::string why = c == 400 && out.find("title") != std::string::npos
+		std::string why = c == 400 && (out.find("DUPLICATE") != std::string::npos || out.find("already") != std::string::npos)
+					  ? pname(pf) + " already has a reward called “" + title + "”. Press Recheck."
+				  : c == 400 && out.find("title") != std::string::npos
 					  ? pname(pf) + " didn't accept that title. Try a shorter one (45 letters at most), or another word."
 					  : pname(pf) + " said no. Try again in a moment.";
 		set_reward(kind, pf, title, Reward::Failed, why);
+		std::lock_guard<std::mutex> g(m_);
+		rewards_due_ = now_s() + 5;   // (look again: a duplicate is then found and kept)
 	}
 }
 
+// Create Reward on the page: puts the rewards right, and makes this kind's where there's none.
 void Hub::ensure_reward(const std::string &kind, const std::string &title, long long cost)
 {
+	(void)title;
 	std::vector<std::string> pfs = platforms_on(true);
 	{
 		std::lock_guard<std::mutex> g(m_);
 		RewardSlot &sl = rewards_[kind];
-		if (title != sl.title)
-			sl.on.clear();
-		sl.title = title;
 		for (auto &pf : pfs)
 			if (sl.on[pf].r != Reward::There && sl.on[pf].r != Reward::Made)
 				sl.on[pf] = {Reward::Checking, ""};
 	}
 	notify();
-	post_task([this, kind, title, pfs, cost] {
-		for (auto &pf : pfs) {
-			bool make;
+	post_task([this, kind, cost] { reconcile_rewards(kind, cost); });
+}
+
+// ------------------------------------------------------------------ which reward is which
+
+void Hub::rewards_changed(double delay_s)
+{
+	std::lock_guard<std::mutex> g(m_);
+	double at = now_s() + std::max(0.0, delay_s);
+	rewards_due_ = at;   // (a later change moves it later: typing a name renames once, at the end)
+}
+
+std::string Hub::reward_title(const std::string &kind)
+{
+	std::lock_guard<std::mutex> g(m_);
+	auto w = want_titles();
+	auto it = w.find(kind);
+	return it == w.end() ? std::string() : it->second.title;
+}
+
+std::map<std::string, Hub::WantTitle> Hub::want_titles()
+{
+	std::vector<PetClient::RewardInfo> all;
+	std::set<std::string> names;   // (the same pet in several sources, one per scene, is still one pet)
+	for (auto *p : pets_) {
+		PetClient::RewardInfo i = p->reward_info();
+		if (i.names.empty())
+			continue;
+		for (auto &n : i.names) {
+			if (trim(n).empty())
+				return {};   // (a pet whose name isn't known yet: wait for it)
+			names.insert(lower(trim(n)));
+		}
+		all.push_back(std::move(i));
+	}
+	if (all.empty())
+		return {};
+	// several sources: the titles of the one first by name (one reward of each kind for all of them)
+	std::sort(all.begin(), all.end(), [](const auto &a, const auto &b) { return a.source < b.source; });
+	const PetClient::RewardInfo &first = all[0];
+	std::string name = names.size() == 1 ? trim(first.names[0]) : std::string("a pet");
+	std::map<std::string, WantTitle> out;
+	for (const RewardKind &rk : REWARD_KINDS) {
+		auto t = first.tmpl.find(rk.kind);
+		std::string tmpl = t == first.tmpl.end() || trim(t->second).empty() ? std::string(rk.title) : t->second;
+		std::string title = rewards::fill(tmpl, name);
+		if (!title.empty())
+			out[rk.kind] = {title, tmpl};
+	}
+	return out;
+}
+
+std::string Hub::channel_key(const std::string &pf)
+{
+	const Platform &P = plat(pf);
+	if (!P.on())
+		return "";
+	std::string who = !P.user_id.empty() ? P.user_id : lower(P.login);
+	return who.empty() ? "" : pf + ":" + who;
+}
+
+// rewards.json: {"channels": {"twitch:123": {"pet": {"id": "...", "titles": "Pet Yuki\nPet Mochi"}}}}
+void Hub::load_kept()
+{
+	if (kept_loaded_)
+		return;
+	kept_loaded_ = true;
+	Data d(obs_data_create_from_json_file_safe(config_path("rewards.json").c_str(), "bak"));
+	Data ch(d ? obs_data_get_obj(d.get(), "channels") : nullptr);
+	if (!ch)
+		return;
+	for (obs_data_item_t *it = obs_data_first(ch.get()); it; obs_data_item_next(&it)) {
+		Data kinds(obs_data_item_get_obj(it));
+		if (!kinds)
+			continue;
+		std::string key = obs_data_item_get_name(it);
+		for (const RewardKind &rk : REWARD_KINDS) {
+			Data one(obs_data_get_obj(kinds.get(), rk.kind));
+			if (!one)
+				continue;
+			RewardKept k;
+			k.id = str(one.get(), "id");
+			for (auto &t : split(str(one.get(), "titles"), '\n'))
+				if (!trim(t).empty())
+					k.titles.push_back(t);
+			if (!k.id.empty())
+				kept_[key][rk.kind] = k;
+		}
+	}
+}
+
+void Hub::save_kept()
+{
+	Data d = data_new(), ch = data_new();
+	{
+		std::lock_guard<std::mutex> g(m_);
+		for (auto &[key, kinds] : kept_) {
+			Data kd = data_new();
+			for (auto &[kind, k] : kinds) {
+				Data one = data_new();
+				obs_data_set_string(one.get(), "id", k.id.c_str());
+				std::string titles;
+				for (size_t i = 0; i < k.titles.size() && i < 8; i++)
+					titles += (i ? "\n" : "") + k.titles[i];
+				obs_data_set_string(one.get(), "titles", titles.c_str());
+				obs_data_set_obj(kd.get(), kind.c_str(), one.get());
+			}
+			obs_data_set_obj(ch.get(), key.c_str(), kd.get());
+		}
+	}
+	obs_data_set_obj(d.get(), "channels", ch.get());
+	os_mkdirs(config_path("").c_str());
+	obs_data_save_json_safe(d.get(), config_path("rewards.json").c_str(), "tmp", "bak");
+}
+
+// A redemption's kind: by the reward's id (Twitch), else its title (the one wanted now, or one this
+// OBS gave it before). "" if it isn't one of the pets'.
+std::string Hub::redeem_kind(const std::string &pf, const std::string &id, const std::string &title)
+{
+	std::lock_guard<std::mutex> g(m_);
+	load_kept();
+	std::string key = channel_key(pf);
+	auto ch = kept_.find(key);
+	if (!id.empty()) {
+		if (ch != kept_.end())
+			for (auto &[kind, k] : ch->second)
+				if (k.id == id)
+					return kind;
+		for (const RewardKind &rk : REWARD_KINDS) {
+			auto c = conflict_ids_.find(key + "|" + rk.kind);
+			if (c != conflict_ids_.end() && std::find(c->second.begin(), c->second.end(), id) != c->second.end())
+				return rk.kind;
+		}
+	}
+	for (auto &[kind, w] : want_titles())
+		if (rewards::same(w.title, title))
+			return kind;
+	if (ch != kept_.end())
+		for (auto &[kind, k] : ch->second)
+			for (auto &t : k.titles)
+				if (rewards::same(t, title))
+					return kind;
+	return "";
+}
+
+// A channel's rewards ({"data": [...]}, Helix's and Kick's alike) -> each one's id, title and color,
+// and how it looks (by id)
+static std::vector<rewards::Have> rewards_in(const std::string &json, std::map<std::string, RewardLook> &looks)
+{
+	std::vector<rewards::Have> out;
+	Data d = data_json(json);
+	obs_data_array_t *arr = d ? obs_data_get_array(d.get(), "data") : nullptr;
+	for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
+		obs_data_t *it = obs_data_array_item(arr, i);
+		rewards::Have h;
+		h.id = str(it, "id");
+		h.title = str(it, "title");
+		h.color = str(it, "background_color");
+		if (!h.id.empty()) {
+			RewardLook lk;
+			lk.img = biggest_url(it, "image");
+			lk.custom = !lk.img.empty();
+			if (lk.img.empty())
+				lk.img = biggest_url(it, "default_image");
+			lk.color = h.color;
+			lk.id = h.id;
+			lk.cost = obs_data_get_int(it, "cost");
+			looks[h.id] = lk;
+			out.push_back(h);
+		}
+		obs_data_release(it);
+	}
+	obs_data_array_release(arr);
+	return out;
+}
+
+// Puts each kind's reward right on every channel: finds which reward it is (rewards::plan), renames
+// it when the pets' name or the title changed, and makes it only for Create Reward (make_kind). One
+// at a time (the worker), and only while OBS is up: a scene collection that's closing or loading has
+// half its pets.
+void Hub::reconcile_rewards(const std::string &make_kind, long long make_cost)
+{
+	std::map<std::string, WantTitle> want;
+	std::vector<std::string> pfs = platforms_on(true);
+	{
+		std::lock_guard<std::mutex> g(m_);
+		if (settings_obs_phase() != ObsPhase::Up) {
+			rewards_due_ = now_s() + 3;
+			return;
+		}
+		rewards_done_ = now_s();
+		load_kept();
+		want = want_titles();
+		for (auto &[kind, w] : want) {
+			RewardSlot &sl = rewards_[kind];
+			if (sl.title != w.title)
+				sl.on.clear();
+			sl.title = w.title;
+			sl.checked = now_s();
+		}
+	}
+	if (want.empty() || pfs.empty())
+		return;
+	notify();
+	for (auto &pf : pfs) {
+		std::string uid, key;
+		{
+			std::lock_guard<std::mutex> g(m_);
+			uid = plat(pf).user_id;
+			key = channel_key(pf);
+		}
+		if (key.empty() || (pf != "kick" && !safe_id(uid)))
+			continue;
+		std::string all, mine;
+		long st = pf == "kick" ? kick_api("GET", "/channels/rewards", "", &all)
+				       : helix("GET", "/channel_points/custom_rewards?broadcaster_id=" + uid, "", &all);
+		if (st != 200) {
+			for (auto &[kind, w] : want)
+				set_reward(kind, pf, w.title, st == 403 ? Reward::NotAllowed : make_kind == kind ? Reward::Failed : Reward::Unknown,
+					   st == 403 ? "" : "Couldn't reach " + pname(pf) + ". Try again in a moment.");
+			if (st != 403 && st != 401) {
+				warn("reading the %s channel's rewards: HTTP %ld %.200s", pname(pf).c_str(), st, all.c_str());
+				std::lock_guard<std::mutex> g(m_);
+				rewards_due_ = now_s() + 60;
+			}
+			continue;
+		}
+		std::map<std::string, RewardLook> looks;
+		std::vector<rewards::Have> have = rewards_in(all, looks);
+		if (pf != "kick") {   // (which of them OBSPETS made: only those may it rename)
+			std::map<std::string, RewardLook> unused;
+			if (helix("GET", "/channel_points/custom_rewards?broadcaster_id=" + uid + "&only_manageable_rewards=true", "", &mine) == 200)
+				for (auto &m : rewards_in(mine, unused))
+					for (auto &h : have)
+						if (h.id == m.id)
+							h.ours = true;
+		}
+		std::vector<std::string> taken;   // (ids that are a kind's already: never another's)
+		{
+			std::lock_guard<std::mutex> g(m_);
+			for (auto &[kind, k] : kept_[key])
+				if (std::any_of(have.begin(), have.end(), [&](const rewards::Have &h) { return h.id == k.id; }))
+					taken.push_back(k.id);
+		}
+		for (const RewardKind &rk : REWARD_KINDS) {
+			auto wi = want.find(rk.kind);
+			if (wi == want.end())
+				continue;
+			const std::string kind = rk.kind, &title = wi->second.title;
+			rewards::Want w;
+			w.title = title;
+			w.tmpl = wi->second.tmpl;
+			w.color = rk.color;
+			w.can_tell_ours = pf != "kick";
 			{
 				std::lock_guard<std::mutex> g(m_);
-				make = rewards_[kind].on[pf].r == Reward::Checking;
+				auto k = kept_[key].find(kind);
+				if (k != kept_[key].end()) {
+					w.stored_id = k->second.id;
+					w.known = k->second.titles;
+				}
+				conflict_ids_.erase(key + "|" + kind);
 			}
-			if (make)
-				make_reward(kind, pf, title, cost);
+			for (auto &id : taken)
+				if (id != w.stored_id)
+					w.taken.push_back(id);
+			rewards::Plan p = rewards::plan(w, have);
+			auto keep = [&](const std::string &id, const std::string &as) {
+				std::lock_guard<std::mutex> g(m_);
+				RewardKept &k = kept_[key][kind];
+				if (k.id != id)
+					info("the %s reward on %s is \"%s\" (id %s)", kind.c_str(), pname(pf).c_str(), as.c_str(), id.c_str());
+				k.id = id;
+				k.titles.erase(std::remove_if(k.titles.begin(), k.titles.end(), [&](const std::string &t) { return rewards::same(t, as); }),
+					       k.titles.end());
+				k.titles.insert(k.titles.begin(), as);
+				taken.push_back(id);
+			};
+			RewardLook lk = looks.count(p.id) ? looks[p.id] : RewardLook{};
+			if (p.act == rewards::Act::Keep) {
+				keep(p.id, title);
+				set_reward(kind, pf, title, Reward::There, "", lk);
+			} else if (p.act == rewards::Act::Rename) {
+				Data b = data_new();
+				obs_data_set_string(b.get(), "title", title.c_str());
+				std::string out;
+				long c = !safe_id(p.id) ? 0
+					 : pf == "kick" ? kick_api("PATCH", "/channels/rewards/" + p.id, obs_data_get_json(b.get()), &out)
+							: helix("PATCH", "/channel_points/custom_rewards?broadcaster_id=" + uid + "&id=" + p.id,
+								obs_data_get_json(b.get()), &out);
+				if (c == 200 || c == 204) {
+					info("renamed the %s channel-point reward \"%s\" to \"%s\"", pname(pf).c_str(), p.from.c_str(), title.c_str());
+					keep(p.id, p.from);   // (a redeem under the old title still counts, while Twitch catches up)
+					keep(p.id, title);
+					set_reward(kind, pf, title, Reward::There, "", lk);
+				} else {
+					warn("renaming the %s channel-point reward \"%s\" to \"%s\": HTTP %ld %.200s", pname(pf).c_str(),
+					     p.from.c_str(), title.c_str(), c, out.c_str());
+					keep(p.id, p.from);   // (it's still this kind's: its redeems still reach the pets)
+					std::string why =
+						c == 403 ? "“" + p.from + "” wasn't made by OBSPETS, so " + pname(pf) +
+								   " only lets you rename it to “" + title + "” on " + pname(pf) + "'s own site."
+						: c == 400 && (out.find("DUPLICATE") != std::string::npos || out.find("already") != std::string::npos)
+							? pname(pf) + " already has another reward called “" + title +
+								  "”, so “" + p.from + "” keeps its name. Rename or delete that one, then press Recheck."
+						: c == 400 ? pname(pf) + " didn't accept “" + title + "”. Try a shorter title (45 letters at most)."
+							   : "Couldn't rename “" + p.from + "” on " + pname(pf) + " yet. It tries again in a minute.";
+					set_reward(kind, pf, title, Reward::Failed, why, lk);
+					if (c != 403 && c != 400) {
+						std::lock_guard<std::mutex> g(m_);
+						rewards_due_ = now_s() + 60;
+					}
+				}
+			} else if (p.act == rewards::Act::Conflict) {
+				std::string names;
+				for (size_t i = 0; i < p.candidates.size(); i++)
+					names += (i ? ", “" : "“") + p.candidates[i] + "”";
+				warn("the %s channel has %zu OBSPETS rewards that could be the %s reward: %s", pname(pf).c_str(),
+				     p.candidates.size(), kind.c_str(), names.c_str());
+				{
+					std::lock_guard<std::mutex> g(m_);
+					conflict_ids_[key + "|" + kind] = p.ids;
+				}
+				set_reward(kind, pf, title, Reward::Failed,
+					   pname(pf) + " has more than one OBSPETS reward for this: " + names +
+						   ". Delete the ones you don't want on " + pname(pf) + ", then press Recheck. Redeems of any of them still work.");
+			} else if (make_kind == kind) {
+				{
+					std::lock_guard<std::mutex> g(m_);
+					kept_[key].erase(kind);   // (the one it kept is gone)
+				}
+				make_reward(kind, pf, title, make_cost);
+			} else {
+				set_reward(kind, pf, title, Reward::Missing);
+			}
 		}
-	});
+		save_kept();
+	}
+	notify();
 }
 
 void Hub::set_reward_cost(const std::string &kind, const std::string &title, long long cost)
@@ -2128,6 +2449,16 @@ void Hub::worker_loop()
 			continue;
 		}
 		poll_link();
+		bool rewards_now = false;
+		{
+			std::lock_guard<std::mutex> g(m_);
+			if (rewards_due_ > 0 && now_s() >= rewards_due_ && acct_.valid()) {
+				rewards_due_ = -1;
+				rewards_now = true;
+			}
+		}
+		if (rewards_now)
+			reconcile_rewards();
 		if (sync_due_.exchange(false) || now_s() - synced_at_ > 60) {
 			synced_at_ = now_s();
 			sync_borrowed();
@@ -2759,7 +3090,9 @@ void Hub::handle_notification(obs_data_t *payload)
 		e.t = HubEvent::T::Redeem;
 		obs_data_t *rw = obs_data_get_obj(ev, "reward");
 		e.title = str(rw, "title");
+		e.reward_id = str(rw, "id");
 		obs_data_release(rw);
+		e.kind = redeem_kind("twitch", e.reward_id, e.title);
 		e.user = str(ev, "user_name");
 		e.color = chat_color(str(ev, "user_id"));
 	} else if (type == "channel.chat.message") {
@@ -3146,7 +3479,9 @@ void Hub::kick_event(const std::string &event, const std::string &data)
 	} else if (ev == "RewardRedeemedEvent") {
 		e.t = HubEvent::T::Redeem;
 		e.title = str(o, "reward_title");
+		e.reward_id = str(o, "reward_id");
 		e.user = str(o, "username");
+		e.kind = redeem_kind("kick", e.reward_id, e.title);
 	} else if (ev == "KicksGifted") {
 		// Kicks are Kick's bits (a hundred to the dollar): the pet reacts the same way
 		Data s(obs_data_get_obj(o, "sender"));

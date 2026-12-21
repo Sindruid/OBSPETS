@@ -35,6 +35,8 @@ struct HubEvent {
 	int n = 1;           // how many (gifts, bits or Kicks (a Super Chat in cents), raiders)
 	std::string user, color, text;
 	std::string title;   // Redeem: the reward's title
+	std::string reward_id;   // Redeem: the reward's id (Twitch; "" if not known). Its kind (REWARD_KINDS)
+				 // is in `kind` once the hub knows it ("" otherwise: matched by title)
 	std::string msg_id;  // Mood "yank": the chat message
 	bool remove = false; // Auto mod caught it: it's deleted already, so the pet flings it crossed out
 	int score = 0;       // Mood: what it's worth (1 small, 2 clear, 3 big), which decides if it's heard (mood-pace.hpp)
@@ -67,6 +69,14 @@ public:
 	virtual void hub_event(const HubEvent &e) = 0;   // any thread
 	virtual void hub_status_changed() = 0;           // any thread
 	virtual bool on_screen() const = 0;              // any thread: shown in the program right now
+	// The pets it shows and its rewards' titles, for the channel-point rewards (any thread; called
+	// with the hub's lock held, so it must not call the hub)
+	struct RewardInfo {
+		std::vector<std::string> names;           // each pet's name ("" = not known yet)
+		std::map<std::string, std::string> tmpl;  // kind -> its title with {name} ("Pet {name}")
+		std::string source;                       // the source's name (which one's titles win, if several)
+	};
+	virtual RewardInfo reward_info() const { return {}; }
 };
 
 // A channel-point reward the pets answer to, on one platform, as far as this OBS knows.
@@ -234,6 +244,12 @@ public:
 	// changes the price of the reward with this title, where it's there (a reward made elsewhere
 	// than OBSPETS can only be changed on Twitch's own site)
 	void set_reward_cost(const std::string &kind, const std::string &title, long long cost);
+	// A pet's name, a reward's title or the number of pets changed (or a source came or went): the
+	// rewards get the titles they should, a few seconds later (any thread)
+	void rewards_changed(double delay_s = 2.5);
+	// The title a kind's reward has now: "{name}" is the one pet's name, or "a pet" when there are
+	// more ("" if no pet is set up yet). Any thread.
+	std::string reward_title(const std::string &kind);
 	// The chat tester: how `pet` would take `text` from a viewer, asked right away (blocks up to
 	// ~5 s; not the UI thread). Nothing is deleted and the pet does nothing: the page shows the answer.
 	ChatTry try_chat(PetClient *pet, const std::string &user, const std::string &text);
@@ -352,6 +368,26 @@ private:
 	void yt_strike(const std::string &mid, const std::string &user_id);
 	Reward look_reward(const std::string &pf, const std::string &title, RewardLook *look = nullptr);
 	void make_reward(const std::string &kind, const std::string &pf, const std::string &title, long long cost);
+	// Each kind's reward, as this OBS knows it on each channel ("twitch:<user id>", "kick:<user id>"):
+	// its id and the titles it gave it (rewards.json). The source of truth for which reward is which.
+	struct RewardKept {
+		std::string id;
+		std::vector<std::string> titles;   // newest first
+	};
+	std::map<std::string, std::map<std::string, RewardKept>> kept_;
+	bool kept_loaded_ = false;
+	std::map<std::string, std::vector<std::string>> conflict_ids_;   // "<channel>|<kind>": rewards that may be it
+	double rewards_due_ = -1;          // when to put the rewards right (-1: nothing due)
+	double rewards_done_ = -1e9;       // when it last did
+	struct WantTitle {
+		std::string title, tmpl;
+	};
+	std::map<std::string, WantTitle> want_titles();   // kind -> what it should be (with m_ held; empty: no pets known)
+	std::string channel_key(const std::string &pf);   // with m_ held ("" if not signed in there)
+	void load_kept();   // with m_ held
+	void save_kept();
+	void reconcile_rewards(const std::string &make_kind = "", long long make_cost = 0);   // the worker
+	std::string redeem_kind(const std::string &pf, const std::string &id, const std::string &title);
 
 	std::mutex m_, refresh_m_, pending_m_;
 	std::condition_variable cv_;
